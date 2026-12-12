@@ -174,6 +174,9 @@ def cmd_daily(st: Settings, args) -> None:
     """The daily update: fetch new NSE days, cross-check, validate, then research the portfolio."""
     from .data.pipeline import run_eod
     run_eod(st, use_yahoo=not args.no_yahoo)
+    from .screener.engine import cached_screen
+    n = len(cached_screen(st))
+    print(f"screener refreshed: {n} stocks with indicators")
     from .portfolio.research import snapshots
     from .data.store import Store
     if snapshots(Store(st.data_dir)):
@@ -181,6 +184,29 @@ def cmd_daily(st: Settings, args) -> None:
         _print_portfolio(st)
     else:
         print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
+
+
+def cmd_screen(st: Settings, args) -> None:
+    from .screener.engine import PRESET_BY_ID, PRESETS, apply, cached_screen
+    if args.list:
+        for p in PRESETS:
+            print(f"{p.id:<14} {p.label}: {p.description}")
+        return
+    df = cached_screen(st, force=args.refresh)
+    if df.empty:
+        sys.exit("No NSE data stored yet. Run: tradeos eod")
+    p = PRESET_BY_ID.get(args.preset)
+    if p is None:
+        sys.exit(f"Unknown preset {args.preset!r}. See: tradeos screen --list")
+    if args.universe == "nifty500":
+        df = df[df["in_nifty500"]]
+    elif args.universe == "portfolio":
+        df = df[df["in_portfolio"]]
+    hits = apply(df, p.conditions).sort_values(p.sort, ascending=not p.descending, na_position="last")
+    print(f"{p.label} on {df['date'].iloc[0]} ({args.universe}): {len(hits)} of {len(df)} stocks. {p.description}")
+    print("Screens are a starting point for research, not buy or sell signals.\n")
+    cols = ["symbol", "close", "day_pct", "ret_1m", "rsi14", "volume_ratio", "from_52w_high_pct", "trend"]
+    print(hits[cols].head(args.top).round(2).to_string(index=False) if len(hits) else "no matches")
 
 
 def cmd_dhan_master(st: Settings, args) -> None:
@@ -415,6 +441,12 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--as-of", help="statement date YYYY-MM-DD (default: latest)")
     s = sub.add_parser("daily", help="daily update: tradeos eod, then portfolio research")
     s.add_argument("--no-yahoo", action="store_true")
+    s = sub.add_parser("screen", help="run a stock screen on stored NSE data (tradeos screen --list for presets)")
+    s.add_argument("--preset", default="breakout")
+    s.add_argument("--universe", choices=["all", "nifty500", "portfolio"], default="all")
+    s.add_argument("--top", type=int, default=30)
+    s.add_argument("--list", action="store_true", help="list the presets")
+    s.add_argument("--refresh", action="store_true", help="recompute even if the data has not changed")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
     s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
@@ -445,7 +477,7 @@ def main(argv: list[str] | None = None) -> None:
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
-        "daily": cmd_daily, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "daily": cmd_daily, "screen": cmd_screen, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,

@@ -224,6 +224,37 @@ export type Portfolio = {
 
 export type UploadResult = { as_of: string; holdings: number; replaced: boolean; unmatched: string[]; warnings: string[] }
 
+export interface ScreenRow extends Record<string, unknown> {
+  symbol: string
+  company: string
+  sector: string | null
+  in_nifty500: boolean
+  in_portfolio: boolean
+  date: string
+  close: number
+  day_pct: number | null
+  ret_1w: number | null
+  ret_1m: number | null
+  ret_3m: number | null
+  ret_1y: number | null
+  rsi14: number | null
+  macd_hist: number | null
+  macd_cross_days: number | null
+  golden_cross_days: number | null
+  death_cross_days: number | null
+  above_sma50: boolean | null
+  above_sma200: boolean | null
+  volume_ratio: number | null
+  traded_value_cr: number
+  from_52w_high_pct: number
+  breakout_55: boolean | null
+  trend: string
+}
+
+export type ScreenCondition = { field: string; op: '>=' | '<=' | '=='; value: number | boolean }
+export type ScreenPreset = { id: string; label: string; description: string; sort: string; descending: boolean; conditions: ScreenCondition[] }
+export type Screener = { date: string | null; presets: ScreenPreset[]; rows: ScreenRow[] }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -247,6 +278,7 @@ export const api = {
     if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
     return data as UploadResult
   },
+  screener: () => get<Screener>('/api/screener'),
   providers: () => get<Providers>('/api/providers'),
   quality: () => get<Quality>('/api/quality'),
   qualityRows: (status: string, symbol: string) =>
