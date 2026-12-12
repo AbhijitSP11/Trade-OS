@@ -144,6 +144,30 @@ def create_app(st: Settings) -> FastAPI:
         return {"date": None if df.empty else df["date"].iloc[0], "presets": preset_dicts(),
                 "rows": [] if df.empty else _records(df.round(4))}
 
+    @app.get("/api/sectors")
+    def sectors():
+        from .screener.sectors import sector_map
+        return sector_map(st)
+
+    @app.get("/api/sectors/{sector}")
+    def sector(sector: str):
+        from .screener.sectors import sector_detail
+        d = sector_detail(st, sector)
+        if d is None:
+            raise HTTPException(404, f"no stocks in sector {sector!r}")
+        series = d["series"].assign(date=d["series"]["date"].dt.strftime("%Y-%m-%d"))
+        return {"sector": d["sector"], "benchmark_name": d["benchmark_name"], "series": _records(series.round(3)),
+                "stocks": _records(d["stocks"].round(4))}
+
+    @app.get("/api/radar")
+    def radar():
+        from .screener.radar import SETUPS, run_radar, summarize_history
+        res = run_radar(st)
+        return {"date": res["date"],
+                "setup_types": [{"id": s.id, "label": s.label, "description": s.description, "trigger_rule": s.trigger_rule} for s in SETUPS],
+                "setups": _records(res["setups"].round(4)), "history": _records(res["history"].round(4)),
+                "history_summary": summarize_history(res["history"])}
+
     @app.get("/api/portfolio")
     def portfolio(as_of: str = ""):
         from .portfolio.research import portfolio_report
