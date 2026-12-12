@@ -137,6 +137,13 @@ def create_app(st: Settings) -> FastAPI:
         h["bars"] = _records(h["bars"].round(4))
         return h
 
+    @app.get("/api/screener")
+    def screener(refresh: bool = False):
+        from .screener.engine import cached_screen, preset_dicts
+        df = cached_screen(st, force=refresh)
+        return {"date": None if df.empty else df["date"].iloc[0], "presets": preset_dicts(),
+                "rows": [] if df.empty else _records(df.round(4))}
+
     @app.get("/api/portfolio")
     def portfolio(as_of: str = ""):
         from .portfolio.research import portfolio_report

@@ -21,6 +21,7 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 | Free EOD pipeline (BRD) | `tradeos eod`: NSE Bhavcopy (primary) -> Yahoo cross-check (secondary) -> validate (VERIFIED / UNVERIFIED / INVALID) -> store actual and adjusted prices. Raw files kept. Dhan and Moneycontrol off. |
 | Stock lookup | Search by symbol, company name or former symbol; price and volume chart, daily rows with quality status. `tradeos nse-masters` loads company names and symbol changes. |
 | Portfolio | Upload your holdings statement (.xlsx/.csv, Groww format) in the dashboard or with `tradeos portfolio-import`; matched to NSE by ISIN; daily research per holding (returns, trend vs 50/200-day averages, 52-week and 5-year view, liquidity, flags); snapshots track changes between statements. `tradeos daily` = `eod` + portfolio research report. Private: stays under data/ and reports/, never committed. |
+| Screener | `tradeos screen` and a Screener tab: RSI(14), MACD(12/26/9), 20/50/200-day averages, golden/death crosses, 20/55-day breakouts, volume vs 20-day average, 52-week position, 1W-1Y returns for every NSE stock. Presets: breakout, near 52-week high, golden cross, MACD cross, pullback in uptrend, oversold, volume surge, momentum, death cross. Filter by Nifty 500 / all / your portfolio. Refreshed by `tradeos daily`. |
 | Data quality page | Status counts, last 30 days, reasons, rows to review, data sources, last run log |
 | Not yet | Paper-trading loop, Telegram, Groww holdings, fundamentals |
 

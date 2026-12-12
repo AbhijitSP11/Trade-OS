@@ -1,0 +1,230 @@
+"""Screener: one row of indicators per stock for the latest trading day, plus presets.
+
+Data: NSE end-of-day bars from the store (split-adjusted using the validation table's split
+factor; rows marked INVALID are dropped). Only measurements: a stock passing a filter is a
+starting point for research, not a buy signal. No AI/LLM, no orders.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from ..config import Settings
+from ..data.pipeline import EOD, VALIDATED
+from ..data.store import Store
+from .indicators import crossed_above, days_since, macd, rsi, sma
+
+LOOKBACK_CALENDAR_DAYS = 420      # enough for a 200-day average plus a 52-week window
+RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
+
+
+def latest_snapshot(bars: pd.DataFrame) -> dict | None:
+    """Indicators for one symbol's last bar. bars: date-sorted, split-adjusted OHLCV."""
+    if len(bars) < 30:
+        return None
+    c, h, l, v = bars["close"], bars["high"], bars["low"], bars["volume"].astype(float)
+    s20, s50, s200 = sma(c, 20), sma(c, 50), sma(c, 200)
+    r = rsi(c)
+    m_line, m_sig, m_hist = macd(c)
+    vavg = v.shift(1).rolling(20, min_periods=20).mean()
+    hi55 = c.shift(1).rolling(55, min_periods=55).max()
+    hi20 = c.shift(1).rolling(20, min_periods=20).max()
+    w = min(len(bars), 252)
+    hi52, lo52 = h.iloc[-w:].max(), l.iloc[-w:].min()
+    last = len(bars) - 1
+
+    def at(s, i=last):
+        x = s.iloc[i]
+        return None if pd.isna(x) else float(x)
+
+    def ret(n):
+        return None if len(c) <= n else float((c.iloc[-1] / c.iloc[-1 - n] - 1) * 100)
+
+    golden = crossed_above(s50, s200)
+    death = crossed_above(s200, s50)
+    macd_up = crossed_above(m_line, m_sig)
+    close = float(c.iloc[-1])
+    sma200_20ago = at(s200, last - 20) if last >= 20 else None
+    return {
+        "close": close,
+        "day_pct": ret(1), "ret_1w": ret(5), "ret_1m": ret(21), "ret_3m": ret(63), "ret_1y": ret(252),
+        "sma20": at(s20), "sma50": at(s50), "sma200": at(s200),
+        "above_sma20": None if at(s20) is None else close > at(s20),
+        "above_sma50": None if at(s50) is None else close > at(s50),
+        "above_sma200": None if at(s200) is None else close > at(s200),
+        "sma200_rising": None if at(s200) is None or sma200_20ago is None else at(s200) > sma200_20ago,
+        "golden_cross_days": days_since(golden), "death_cross_days": days_since(death),
+        "rsi14": at(r),
+        "macd": at(m_line), "macd_signal": at(m_sig), "macd_hist": at(m_hist),
+        "macd_above_signal": None if at(m_hist) is None else at(m_hist) > 0,
+        "macd_cross_days": days_since(macd_up),
+        "volume": float(v.iloc[-1]),
+        "volume_ratio": None if at(vavg) in (None, 0) else float(v.iloc[-1] / at(vavg)),
+        "traded_value_cr": float((c * v).iloc[-20:].mean() / 1e7),
+        "high_52w": float(hi52), "low_52w": float(lo52),
+        "from_52w_high_pct": float((close / hi52 - 1) * 100),
+        "from_52w_low_pct": float((close / lo52 - 1) * 100),
+        "breakout_55": None if at(hi55) is None else close > at(hi55),
+        "breakout_20": None if at(hi20) is None else close > at(hi20),
+        "history_days": int(len(bars)),
+    }
+
+
+def trend_label(row: dict) -> str:
+    a50, a200, rising = row.get("above_sma50"), row.get("above_sma200"), row.get("sma200_rising")
+    if a200 is None:
+        return "Short history"
+    if a200 and a50 and rising:
+        return "Uptrend"
+    if not a200 and not a50 and rising is False:
+        return "Downtrend"
+    return "Mixed"
+
+
+def load_bars(st: Settings) -> pd.DataFrame:
+    store = Store(st.data_dir)
+    probe = store.read_partitioned(EOD, columns=["date"])
+    if probe.empty:
+        return probe
+    end = probe["date"].max()
+    start = end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS)
+    cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
+    bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
+    val = store.read_partitioned(VALIDATED, start=start, end=end, columns=["date", "symbol", "status", "split_factor"])
+    if not val.empty:
+        bars = bars.merge(val, on=["date", "symbol"], how="left")
+        bars = bars[bars["status"] != "INVALID"]
+        f = bars["split_factor"].fillna(1.0).astype(float)
+        for k in ("open", "high", "low", "close"):
+            bars[k] = bars[k] / f
+        bars["volume"] = bars["volume"] * f
+    return bars.dropna(subset=["close"]).sort_values(["symbol", "date"])
+
+
+def run_screen(st: Settings) -> pd.DataFrame:
+    """Indicator table for every stored symbol that traded on the latest trading day."""
+    bars = load_bars(st)
+    if bars.empty:
+        return pd.DataFrame()
+    latest = bars["date"].max()
+    rows = []
+    for sym, g in bars.groupby("symbol", sort=False):
+        if g["date"].iloc[-1] != latest:
+            continue  # did not trade on the latest day (suspended, delisted, renamed)
+        snap = latest_snapshot(g.reset_index(drop=True))
+        if snap is None:
+            continue
+        snap["symbol"] = sym
+        snap["trend"] = trend_label(snap)
+        rows.append(snap)
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df["date"] = str(pd.Timestamp(latest).date())
+    store = Store(st.data_dir)
+    names, sectors, nifty = {}, {}, set()
+    for t in ("etf_list", "equity_list"):
+        tab = store.read_table(t)
+        if tab is not None:
+            names.update(dict(zip(tab["symbol"], tab["company"])))
+    from ..runs import CONSTITUENTS_FILE
+    cpath = store.manual / CONSTITUENTS_FILE
+    if cpath.exists():
+        from ..data.universe import parse_constituents
+        cons = parse_constituents(cpath.read_text())
+        names.update({k: v for k, v in zip(cons["symbol"], cons["company"]) if v})
+        sectors = dict(zip(cons["symbol"], cons["industry"]))
+        nifty = set(cons["symbol"])
+    held = set()
+    try:
+        from ..portfolio.research import load_snapshot, snapshots
+        snaps = snapshots(store)
+        if snaps:
+            held = set(load_snapshot(store, snaps[-1])[0]["symbol"].dropna())
+    except Exception:  # noqa: BLE001 - portfolio is optional
+        pass
+    df["company"] = df["symbol"].map(names).fillna("")
+    df["sector"] = df["symbol"].map(sectors)
+    df["in_nifty500"] = df["symbol"].isin(nifty)
+    df["in_portfolio"] = df["symbol"].isin(held)
+    return df.replace({np.nan: None})
+
+
+# ---- presets ------------------------------------------------------------------------------
+# Each condition is (field, op, value). The dashboard applies the same list, so the command
+# line and the Screener tab always agree.
+
+@dataclass(frozen=True)
+class Preset:
+    id: str
+    label: str
+    description: str
+    conditions: tuple
+    sort: str
+    descending: bool = True
+
+
+LIQUID = ("traded_value_cr", ">=", 10.0)
+PRESETS = [
+    Preset("breakout", "55-day breakout", "Close above the highest close of the previous 55 days, on 1.5x volume, in an uptrend.",
+           (("breakout_55", "==", True), ("volume_ratio", ">=", 1.5), ("above_sma50", "==", True), LIQUID), "volume_ratio"),
+    Preset("near_high", "Near 52-week high", "Within 5% of the 52-week high and above the 200-day average.",
+           (("from_52w_high_pct", ">=", -5.0), ("above_sma200", "==", True), LIQUID), "from_52w_high_pct"),
+    Preset("golden_cross", "Golden cross", f"50-day average crossed above the 200-day in the last {RECENT_CROSS_DAYS} sessions.",
+           (("golden_cross_days", "<=", RECENT_CROSS_DAYS - 1), LIQUID), "volume_ratio"),
+    Preset("macd_cross", "MACD bullish cross", f"MACD crossed above its signal line in the last {RECENT_CROSS_DAYS} sessions, above the 200-day.",
+           (("macd_cross_days", "<=", RECENT_CROSS_DAYS - 1), ("above_sma200", "==", True), LIQUID), "macd_hist"),
+    Preset("pullback", "Pullback in uptrend", "RSI(14) below 40 while the stock stays above a rising 200-day average.",
+           (("rsi14", "<=", 40.0), ("above_sma200", "==", True), ("sma200_rising", "==", True), LIQUID), "rsi14", False),
+    Preset("oversold", "Oversold", "RSI(14) below 30.", (("rsi14", "<=", 30.0), LIQUID), "rsi14", False),
+    Preset("volume_surge", "Volume surge", "Volume at least 3x the 20-day average.",
+           (("volume_ratio", ">=", 3.0), LIQUID), "volume_ratio"),
+    Preset("momentum", "Strong momentum", "Up over 3 and 12 months, above the 50 and 200-day averages, RSI 55 to 75.",
+           (("ret_3m", ">=", 10.0), ("ret_1y", ">=", 20.0), ("above_sma50", "==", True), ("above_sma200", "==", True),
+            ("rsi14", ">=", 55.0), ("rsi14", "<=", 75.0), LIQUID), "ret_3m"),
+    Preset("death_cross", "Death cross", f"50-day average crossed below the 200-day in the last {RECENT_CROSS_DAYS} sessions.",
+           (("death_cross_days", "<=", RECENT_CROSS_DAYS - 1), LIQUID), "traded_value_cr"),
+]
+PRESET_BY_ID = {p.id: p for p in PRESETS}
+
+_OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b}
+
+
+def apply(df: pd.DataFrame, conditions) -> pd.DataFrame:
+    if df.empty:
+        return df
+    mask = pd.Series(True, index=df.index)
+    for field, op, value in conditions:
+        col = df[field]
+        ok = col.notna() & col.map(lambda x, op=op, value=value: x is not None and bool(_OPS[op](x, value)))
+        mask &= ok
+    return df[mask]
+
+
+def preset_dicts() -> list[dict]:
+    return [{"id": p.id, "label": p.label, "description": p.description, "sort": p.sort, "descending": p.descending,
+             "conditions": [{"field": f, "op": o, "value": v} for f, o, v in p.conditions]} for p in PRESETS]
+
+
+# ---- cache ----------------------------------------------------------------------------------
+
+def _stamp(st: Settings) -> str:
+    store = Store(st.data_dir)
+    files = sorted((store.store / EOD).glob("*.parquet")) + sorted((store.store / VALIDATED).glob("*.parquet"))
+    return "|".join(f"{f.name}:{f.stat().st_mtime_ns}" for f in files)
+
+
+def cached_screen(st: Settings, force: bool = False) -> pd.DataFrame:
+    """The screen for the latest data, recomputed only when the stored EOD data changed."""
+    store = Store(st.data_dir)
+    path, meta = store.store / "screener.parquet", store.store / "screener.stamp"
+    stamp = _stamp(st)
+    if not force and path.exists() and meta.exists() and meta.read_text() == stamp:
+        return pd.read_parquet(path).replace({np.nan: None})
+    df = run_screen(st)
+    if not df.empty:
+        df.to_parquet(path, index=False)
+        meta.write_text(stamp)
+    return df
