@@ -1,0 +1,96 @@
+# Trade OS
+
+Personal research, backtesting and (later) paper-trading system for NSE cash equities.
+
+**Phase 1 places no real orders.** There is no order-placement code in this repository. The Dhan
+client calls only read-only data endpoints. The risk rules are plain deterministic Python
+(`src/tradeos/risk/rules.py`); no AI/LLM generates signals or touches risk decisions.
+
+## What is in this first chunk
+
+| Area | Status |
+|---|---|
+| Config (`config/settings.example.toml`) | All rules in one file: 5 positions, +20% target, 7% stop, 40-trading-day exit, 30% sector cap, Rs 10 cr liquidity floor, Dhan delivery costs |
+| Dhan daily OHLCV | `tradeos dhan-master` + `tradeos dhan-fetch`, incremental, throttled to 4 req/s and 90k/day (official limit 5/s, 100k/day) |
+| NSE delivery % | `tradeos nse-delivery` downloads `sec_bhavdata_full` files, 1 request every 1.5 s |
+| NSE corporate actions | `tradeos import-corp-actions` parses NSE's CSV (dividends, splits, bonuses) |
+| Point-in-time Nifty 500 | Built from today's list plus a hand-kept change log (`data/manual/nifty500_changes.csv`) |
+| Nifty 50 TRI benchmark | `tradeos import-tri` imports the niftyindices CSV |
+| Backtester | `tradeos backtest`: next-day-open entries, gap-through-stop fills, stop-first on ambiguous bars, time exit, sizing, sector cap, costs, slippage, dividends as cash |
+| Not yet | Paper-trading loop, dashboard, Telegram, Groww holdings, fundamentals |
+
+## Setup
+
+```bash
+git clone https://github.com/AbhijitSP11/Trade-OS.git && cd Trade-OS
+python3 -m venv .venv && source .venv/bin/activate     # Python 3.11+
+pip install -e ".[dev]"
+pytest -q                                               # 30 tests
+tradeos init                                            # creates config/settings.toml, .env, data/manual/
+```
+
+## Try it with no data (synthetic)
+
+```bash
+tradeos demo
+```
+
+Runs the full engine on random-walk prices. The numbers mean nothing; it only proves the plumbing.
+Reports go to `reports/<timestamp>-demo/` (`summary.md`, `trades.csv`, `equity.csv`, `skipped.csv`).
+
+## First real backtest
+
+1. **Dhan credentials.** Put `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `.env` (Data API plan needed for
+   historical candles). The token expires; regenerate it on web.dhan.co when calls start failing with 401.
+2. **Current Nifty 500 list.** Download `ind_nifty500list.csv` from niftyindices.com
+   (Indices > Broad Based > Nifty 500 > Index constituents) and run
+   `tradeos import-constituents ~/Downloads/ind_nifty500list.csv`.
+3. **Index change history.** Fill `data/manual/nifty500_changes.csv` from NSE Indices press releases
+   (semi-annual reconstitutions in March and September, plus ad-hoc replacements). Each row is one stock:
+   `effective_date,action,symbol,industry,old_symbol,source`. Start with the last 3 to 5 years.
+   Check with `tradeos universe 2021-06-30`.
+   If you skip this, run backtests with `--universe current` and treat results as optimistic.
+4. **Prices.** `tradeos dhan-master` then `tradeos dhan-fetch --start 2015-01-01`.
+   About 600 symbols x 12 yearly chunks = ~7,000 requests, roughly 30 minutes the first time. Later runs only fetch new days.
+5. **Corporate actions** (for dividends and a split-adjustment check). On nseindia.com >
+   Companies > Corporate Filings > Corporate Actions, choose Equity and a date range, download CSV, then
+   `tradeos import-corp-actions FILE` and `tradeos check-data`.
+6. **Benchmark.** On niftyindices.com > Reports > Historical Data, choose Total Returns Index, NIFTY 50,
+   download CSV(s), then `tradeos import-tri FILE...`.
+7. **Run.** `tradeos backtest --start 2018-01-01 --to 2026-11-30`
+
+Delivery data (`tradeos nse-delivery --start 2026-01-01 --to 2026-12-11`) is stored but not yet used by
+the screen. It is there for the next iteration of research.
+
+## Known gaps (be careful reading results)
+
+- **Delisted stocks.** Dhan's scrip master only lists securities trading today, so stocks that left the
+  market have no Dhan history. `dhan-fetch` lists them; the backtest notes how many members lack prices.
+  A later fix is to rebuild their history from NSE bhavcopy archives.
+- **Dividends** are credited as cash from NSE corporate actions, because Dhan does not document dividend
+  adjustment of prices. Splits and bonuses are trusted to Dhan's adjustment; `check-data` flags exceptions.
+- **Daily bars only.** When one day's range covers both stop and target the engine assumes the stop.
+- **Taxes** (STCG) are not deducted. Costs are Dhan delivery rates from dhan.co/pricing, checked 2026-12-12.
+- **Screen** is a simple 55-day breakout with trend and volume filters, a starting point to iterate on, not advice.
+
+## Layout
+
+```
+config/            settings.example.toml, nifty500_changes.template.csv
+src/tradeos/
+  config.py        settings and .env loader
+  data/            dhan.py, nse.py, universe.py, benchmark.py, store.py (Parquet), ratelimit.py
+  risk/rules.py    deterministic sizing, sector cap, exit rules (shared with paper trading later)
+  backtest/        strategy.py (screen), engine.py, costs.py, metrics.py
+  synthetic.py     demo data
+  cli.py           `tradeos` command
+tests/
+```
+
+## Sources checked (2026-12-12)
+
+- Dhan API v2 docs (docs.dhanhq.co): `POST /v2/charts/historical`, `access-token`/`client-id` headers,
+  `toDate` non-inclusive, Data API limit 5 req/s and 100,000/day.
+- DhanHQ-py official SDK: base URL and scrip master CSV URL.
+- dhan.co/pricing: equity delivery charges.
+- NSE archives: `sec_bhavdata_full_DDMMYYYY.csv` delivery files.

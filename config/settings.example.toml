@@ -1,0 +1,69 @@
+# Trade OS settings. Copy to config/settings.toml and edit.
+# Every number here is a deterministic rule. No AI/LLM reads or writes these at runtime.
+
+[paths]
+data_dir = "data"            # raw/, store/, manual/ live under here
+reports_dir = "reports"
+
+[dhan]
+base_url = "https://api.dhan.co/v2"
+# Official limit for Data APIs: 5 requests/second, 100,000/day (docs.dhanhq.co rate-limits).
+# We stay under it on purpose.
+max_requests_per_second = 4
+max_requests_per_day = 90000
+scrip_master_url = "https://images.dhan.co/api-data/api-scrip-master.csv"
+
+[nse]
+# NSE asks for no more than about 1 request per second from automated clients.
+min_seconds_between_requests = 1.5
+delivery_url_template = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
+
+[universe]
+index = "NIFTY 500"
+min_avg_traded_value_cr = 10.0   # 20-day average daily traded value, Rs crore
+liquidity_lookback_days = 20
+
+[portfolio]
+starting_capital = 1300000       # Rs 13 lakh paper swing capital
+max_positions = 5
+max_sector_weight = 0.30         # of current equity, at entry
+position_size_mode = "equal"     # equal: equity / max_positions per position
+max_position_weight = 0.20
+
+[exits]
+target_pct = 0.20
+stop_pct = 0.07
+time_exit_trading_days = 40
+
+[execution]
+# Signals are computed on day T close and filled at day T+1 open.
+entry = "next_open"
+slippage_bps = 10                # each side, on top of costs
+# If the stock opens beyond the stop (gap down), we fill at the open, not at the stop.
+gap_fill_at_open = true
+# If both stop and target fall inside one day's range, assume the stop hit first.
+same_bar_priority = "stop"
+
+[costs]
+# Dhan equity delivery, from dhan.co/pricing (checked 2026-12-12). Fractions of turnover.
+brokerage_per_order = 0.0
+stt_rate = 0.001                 # buy and sell
+exchange_txn_rate = 0.000030699  # NSE
+sebi_rate = 0.000001
+ipft_rate = 0.000000001
+stamp_duty_buy_rate = 0.00015
+gst_rate = 0.18                  # on brokerage + exchange + SEBI + IPFT
+dp_charge_per_sell = 12.50       # per ISIN per sell instruction, plus GST
+
+[screen]
+# Price and volume only in v1. No fundamentals.
+breakout_lookback = 55           # close above highest close of previous N days
+trend_ma = 50                    # close above N-day simple moving average
+long_trend_ma = 200              # and the N-day SMA must be rising vs 20 days ago
+volume_ma = 20
+volume_surge = 1.5               # today's volume >= 1.5x its 20-day average
+min_price = 50.0
+rank_by = "volume_surge"         # tie-break when more candidates than slots
+
+[benchmark]
+name = "NIFTY 50 TRI"
