@@ -10,6 +10,8 @@ import { ExitReasons } from '../components/ExitReasons'
 import { Panel } from '../components/Panel'
 import { RulesList } from '../components/RulesList'
 import { TradesTable } from '../components/TradesTable'
+import { Checklist, checklistNote } from '../components/Checklist'
+import { Compare } from './Compare'
 import { lakhs, num, pct, rupees, signClass } from '../format'
 
 type Loaded = { summary: Summary; equity: EquityPoint[]; trades: Trade[] }
@@ -36,8 +38,11 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
+  const current = reports?.find((r) => r.id === selected)
+  const isCompare = current?.kind === 'compare'
+
   useEffect(() => {
-    if (!selected) return
+    if (!selected || !current || isCompare) return
     let live = true
     setLoading(true); setError(null)
     Promise.all([api.report(selected), api.equity(selected), api.trades(selected)])
@@ -45,7 +50,7 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
       .catch((e) => { if (live) setError(String(e)) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [selected])
+  }, [selected, isCompare, current]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (reportsError) {
     return <Banner status="error" title="The Trade OS server is not answering" description="Start it with: tradeos serve, then reload this page." collapsible={false} />
@@ -63,12 +68,11 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
     )
   }
 
-  const current = reports.find((r) => r.id === selected)
   const s = data?.summary
   const options = reports.map((r) => ({
     value: r.id,
-    label: `${r.id}${r.synthetic ? ' (synthetic)' : ''}`,
-    description: `${r.start} to ${r.end}, ${pct(r.cagr_pct)} a year`,
+    label: `${r.kind === 'compare' ? 'Strategy comparison' : STRATEGY_NAMES[r.strategy] ?? r.strategy}${r.synthetic ? ' (synthetic)' : ''}`,
+    description: r.kind === 'compare' ? `${r.id}, ${r.start} to ${r.end}` : `${r.id}, ${r.start} to ${r.end}, ${pct(r.cagr_pct)} a year`,
   }))
 
   return (
@@ -78,6 +82,7 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
         <Selector label="Report" isLabelHidden options={options} value={selected ?? undefined} onChange={(v) => v && onSelect(v)} width={360} size="sm" />
       </div>
 
+      {isCompare && selected ? <Compare id={selected} /> : <>
       {current?.synthetic && (
         <Banner status="warning" title="Synthetic demo data" description="Random walks, not real stocks. The figures below only show that the engine works." collapsible={false} />
       )}
@@ -127,6 +132,17 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
             </div>
           </section>
 
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            {s.checklist && (
+              <Panel title="Backtest checklist" note={checklistNote(s.checklist)}>
+                <Checklist items={s.checklist} />
+              </Panel>
+            )}
+            <Panel title="Risk and reliability">
+              <RiskTable s={s} maxWeight={Number(settings?.portfolio?.max_position_weight ?? 0.2)} />
+            </Panel>
+          </div>
+
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="How trades ended" note={`${s.trades} trades`}>
               {s.exit_reasons ? <ExitReasons reasons={s.exit_reasons} /> : <EmptyState title="No trades in this run" isCompact />}
@@ -141,7 +157,38 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
           </Panel>
         </>
       )}
+      </>}
     </div>
+  )
+}
+
+const STRATEGY_NAMES: Record<string, string> = {
+  breakout: 'Swing breakout', ts_momentum: 'Time-series momentum', xs_momentum: 'Cross-sectional momentum', low_vol: 'Low volatility',
+}
+
+function RiskTable({ s, maxWeight }: { s: Summary; maxWeight: number }) {
+  const rows: [string, string, string?][] = [
+    ['Sharpe / Sortino', `${num(s.sharpe)} / ${num(s.sortino ?? null)}`, 'Return per unit of risk, a year'],
+    ['t-stat (daily returns)', num(s.t_stat ?? null), 'Below 2: could easily be luck'],
+    ['t-stat (trades)', num(s.trade_t_stat ?? null)],
+    ['Volatility', pct(s.annual_vol_pct ?? null), 'A year'],
+    ['Longest drawdown', s.max_dd_sessions == null ? '–' : `${s.max_dd_sessions} sessions (${Math.round((s.max_dd_days ?? 0) / 30.4)} months)`,
+      s.dd_ongoing ? 'Still below the peak at the end' : 'Peak to recovery'],
+    ['Calmar', num(s.calmar ?? null), 'Return a year over the worst fall'],
+    ['Net vs before costs', `${pct(s.total_return_pct, 0, true)} vs ${pct(s.gross_total_return_pct ?? null, 0, true)}`,
+      s.cost_drag_pct != null ? `Costs and slippage: ${pct(s.cost_drag_pct, 0)} of starting capital` : undefined],
+    ['Kelly fraction', s.kelly_fraction == null ? '–' : `${pct(s.kelly_fraction * 100, 0)} (half: ${pct((s.half_kelly_fraction ?? 0) * 100, 0)})`,
+      `Information only. Your setting puts ${pct(maxWeight * 100, 0)} in each position.`],
+  ]
+  return (
+    <dl className="divide-y divide-[var(--color-rule)]">
+      {rows.map(([k, v, note]) => (
+        <div key={k} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2">
+          <dt className="text-sm">{k}{note && <div className="text-xs is-muted">{note}</div>}</dt>
+          <dd className="measured text-right">{v}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

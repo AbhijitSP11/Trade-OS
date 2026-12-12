@@ -93,5 +93,16 @@ volume_surge = 1.5               # today's volume >= 1.5x its 20-day average
 min_price = 50.0
 rank_by = "volume_surge"         # tie-break when more candidates than slots
 
+[research]
+# Overfitting guard. Everything from holdout_start on is held back: backtests and tuning stop the
+# day before, unless you deliberately open it (tradeos compare --holdout). Each opening is logged
+# and counted on the backtest checklist. Pick the date once and leave it.
+holdout_start = "2025-07-01"
+# Walk-forward: choose the best variant on train_years of history, then test it on the next
+# test_months it has not seen; roll forward until holdout_start.
+train_years = 2
+test_months = 6
+min_trades = 30                  # fewer trades than this and the checklist warns the sample is small
+
 [benchmark]
 name = "NIFTY 50 TRI"

@@ -38,6 +38,16 @@ class BacktestRequest(BaseModel):
     end: str = Field("2026-11-30", pattern=r"^\d{4}-\d{2}-\d{2}$")
     universe: str = Field("pit", pattern="^(pit|current)$")
     demo: bool = False
+    strategy: str = Field("breakout", pattern="^(breakout|ts_momentum|xs_momentum|low_vol)$")
+    use_holdout: bool = False
+
+
+class CompareRequest(BaseModel):
+    start: str = Field("2016-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str = Field("2026-11-30", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    universe: str = Field("pit", pattern="^(pit|current)$")
+    demo: bool = False
+    use_holdout: bool = False
 
 
 def create_app(st: Settings) -> FastAPI:
@@ -215,7 +225,54 @@ def create_app(st: Settings) -> FastAPI:
         if (d / "meta.json").exists():
             out["meta"] = json.loads((d / "meta.json").read_text())
         out["id"] = report_id
+        if out.get("kind") != "compare":
+            ck = d / "checklist.json"
+            if ck.exists():
+                out["checklist"] = json.loads(ck.read_text())
+            else:  # older reports: work it out now
+                from .research import checklist
+                out["checklist"] = checklist(st, out, runs.read_csv(d / "trades.csv"), out.get("meta", {}))
         return out
+
+    @app.get("/api/reports/{report_id}/curves")
+    def compare_curves(report_id: str):
+        """Strategy comparison: each default variant and the TRI rebased to 100, plus walk-forward curves."""
+        d = _dir(report_id)
+        eq = runs.read_csv(d / "equity.csv")
+        if eq.empty:
+            return {"in_sample": [], "oos": []}
+        eq["date"] = pd.to_datetime(eq["date"])
+        cols = [c for c in eq.columns if c != "date"]
+        for c in cols:
+            first = eq[c].dropna()
+            eq[c] = eq[c] / first.iloc[0] * 100 if not first.empty else None
+        bench = runs.read_csv(d / "benchmark.csv")
+        if not bench.empty:
+            bench["date"] = pd.to_datetime(bench["date"])
+            eq = eq.merge(bench, on="date", how="left")
+            eq["tri"] = eq["tri"].ffill().bfill()
+            eq["benchmark"] = eq["tri"] / eq["tri"].iloc[0] * 100
+            eq = eq.drop(columns="tri")
+        eq["date"] = eq["date"].dt.strftime("%Y-%m-%d")
+        oos = []
+        for f in sorted(d.glob("oos-*.csv")):
+            o = runs.read_csv(f)
+            if not o.empty:
+                oos.append(o.assign(equity=o["equity"] * 100))
+        wide = pd.DataFrame()
+        if oos:
+            allo = pd.concat(oos).pivot_table(index="date", columns="strategy", values="equity").reset_index()
+            wide = allo.round(2)
+        return {"in_sample": _records(eq.round(2)), "oos": _records(wide)}
+
+    @app.get("/api/strategies")
+    def strategies():
+        from .backtest.strategies import STRATEGIES
+        from .research import research_settings, variant_counts
+        rs = research_settings(st)
+        return {"research": rs, "strategies": [
+            {"id": s.id, "label": s.label, "description": s.description, "defaults": s.defaults,
+             "grid": s.grid, "counts": variant_counts(st, s.id, False)} for s in STRATEGIES]}
 
     @app.get("/api/reports/{report_id}/equity")
     def equity(report_id: str):
@@ -248,12 +305,40 @@ def create_app(st: Settings) -> FastAPI:
         if not run_lock.acquire(blocking=False):
             raise HTTPException(409, "a backtest is already running")
         try:
-            out = runs.run_demo(st, req.start, req.end) if req.demo else runs.run_backtest(st, req.start, req.end, req.universe)
+            out = (runs.run_demo(st, req.start, req.end, strategy=req.strategy, use_holdout=req.use_holdout) if req.demo
+                   else runs.run_backtest(st, req.start, req.end, req.universe, req.strategy, use_holdout=req.use_holdout))
         except runs.SetupError as e:
             raise HTTPException(400, str(e))
         finally:
             run_lock.release()
         return {"id": out.name}
+
+    job: dict = {"running": False, "message": "", "id": None, "error": None}
+
+    @app.post("/api/compare")
+    def start_compare(req: CompareRequest):
+        """Runs in the background (several minutes on real data); poll /api/compare/status."""
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a backtest is already running")
+        job.update(running=True, message="starting", id=None, error=None)
+
+        def work():
+            try:
+                out = runs.compare(st, req.start, req.end, req.universe, demo=req.demo, use_holdout=req.use_holdout,
+                                   progress=lambda m: job.update(message=m))
+                job.update(id=out.name, message="done")
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                job.update(error=str(e))
+            finally:
+                job.update(running=False)
+                run_lock.release()
+
+        threading.Thread(target=work, daemon=True).start()
+        return dict(job)
+
+    @app.get("/api/compare/status")
+    def compare_status():
+        return dict(job)
 
     if UI_DIST.exists():
         app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")

@@ -351,15 +351,66 @@ def _print_report(out: Path) -> None:
     print(f"report: {out}")
 
 
+def _print_checklist(out: Path) -> None:
+    import json
+    path = out / "checklist.json"
+    if not path.exists():
+        return
+    marks = {"pass": "ok  ", "warn": "WARN", "fail": "FAIL", "info": "info"}
+    print("Backtest checklist:")
+    for i in json.loads(path.read_text()):
+        print(f"  [{marks.get(i['status'], i['status'])}] {i['label']}: {i['detail']}")
+
+
+def _confirm_holdout(st: Settings, args) -> bool:
+    if not getattr(args, "holdout", False):
+        return False
+    from .research import holdout_start
+    print(f"Opening the held-back period ({holdout_start(st).date()} onward). Each look is logged and makes it "
+          "less trustworthy as a final test.")
+    return True
+
+
 def cmd_backtest(st: Settings, args) -> None:
     try:
-        _print_report(runs.run_backtest(st, args.start, args.to, args.universe))
-    except runs.SetupError as e:
+        out = runs.run_backtest(st, args.start, args.to, args.universe, args.strategy, use_holdout=_confirm_holdout(st, args))
+    except (runs.SetupError, ValueError) as e:
         sys.exit(str(e))
+    _print_report(out)
+    _print_checklist(out)
 
 
 def cmd_demo(st: Settings, args) -> None:
-    _print_report(runs.run_demo(st, args.start, args.to, args.seed))
+    try:
+        out = runs.run_demo(st, args.start, args.to, args.seed, args.strategy, use_holdout=_confirm_holdout(st, args))
+    except (runs.SetupError, ValueError) as e:
+        sys.exit(str(e))
+    _print_report(out)
+    _print_checklist(out)
+
+
+def cmd_compare(st: Settings, args) -> None:
+    """All strategies, every variant, walk-forward; optionally one final held-back test."""
+    try:
+        out = runs.compare(st, args.start, args.to, args.universe, demo=args.demo, use_holdout=_confirm_holdout(st, args),
+                           strategies=args.strategies or None, progress=lambda m: print(f"  running {m}", flush=True))
+    except runs.SetupError as e:
+        sys.exit(str(e))
+    print()
+    _print_report(out)
+
+
+def cmd_variants(st: Settings, args) -> None:
+    from .research import read_variants
+    v = read_variants(st)
+    if v.empty:
+        print("No backtests logged yet.")
+        return
+    if args.strategy:
+        v = v[v["strategy"] == args.strategy]
+    cols = ["created", "kind", "strategy", "params", "start", "end", "synthetic", "cagr_pct", "sharpe", "trades"]
+    print(v[cols].tail(args.top).to_string(index=False))
+    print(f"\n{len(v)} runs logged in {st.reports_dir / 'variants.csv'}")
 
 
 def _uvicorn():
@@ -446,6 +497,9 @@ def cmd_dev(st: Settings, args) -> None:
             vite.kill()
 
 
+STRATEGY_IDS = ["breakout", "ts_momentum", "xs_momentum", "low_vol"]
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="tradeos", description="Trade OS Phase 1: data, backtests (paper only).")
     p.add_argument("--config", help="settings TOML (default config/settings.toml or the example)")
@@ -500,9 +554,21 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("backtest", help="run the swing backtest on stored data")
     s.add_argument("--start", default="2016-01-01"); s.add_argument("--to", default=str(date.today()))
     s.add_argument("--universe", choices=["pit", "current"], default="pit")
+    s.add_argument("--strategy", choices=STRATEGY_IDS, default="breakout")
+    s.add_argument("--holdout", action="store_true", help="include the held-back period (logged; use sparingly)")
     s = sub.add_parser("demo", help="run the backtest on SYNTHETIC data (no API key needed)")
     s.add_argument("--start", default="2017-01-01"); s.add_argument("--to", default="2026-11-30")
     s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--strategy", choices=STRATEGY_IDS, default="breakout")
+    s.add_argument("--holdout", action="store_true", help="include the held-back period (logged; use sparingly)")
+    s = sub.add_parser("compare", help="compare all strategies: every variant, walk-forward, optional held-back test")
+    s.add_argument("--start", default="2016-01-01"); s.add_argument("--to", default=str(date.today()))
+    s.add_argument("--universe", choices=["pit", "current"], default="pit")
+    s.add_argument("--strategies", nargs="*", choices=STRATEGY_IDS)
+    s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s.add_argument("--holdout", action="store_true", help="also run the final test on the held-back period (logged)")
+    s = sub.add_parser("variants", help="list every backtest variant tried (reports/variants.csv)")
+    s.add_argument("--strategy", choices=STRATEGY_IDS); s.add_argument("--top", type=int, default=50)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
     s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
     s.add_argument("--reload", action="store_true", help="restart the API when code or settings change")
@@ -519,7 +585,7 @@ def main(argv: list[str] | None = None) -> None:
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 
