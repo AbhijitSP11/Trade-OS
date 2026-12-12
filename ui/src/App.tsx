@@ -11,6 +11,8 @@ import { Quality } from './pages/Quality'
 import { Lookup } from './pages/Lookup'
 import { Portfolio } from './pages/Portfolio'
 import { Screener } from './pages/Screener'
+import { Sectors } from './pages/Sectors'
+import { Radar } from './pages/Radar'
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
@@ -57,6 +59,8 @@ export default function App() {
                 <Tab value="run" label="Run" />
                 <Tab value="portfolio" label="Portfolio" />
                 <Tab value="screener" label="Screener" />
+                <Tab value="sectors" label="Sectors" />
+                <Tab value="radar" label="Radar" />
                 <Tab value="stock" label="Stock lookup" />
                 <Tab value="quality" label="Data quality" />
                 <Tab value="data" label="Setup" />
@@ -77,6 +81,8 @@ export default function App() {
         )}
         {tab === 'portfolio' && <Portfolio onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'screener' && <Screener onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
+        {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
+        {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
         {tab === 'quality' && <Quality />}
         {tab === 'data' && <Data status={status} error={serverError} />}

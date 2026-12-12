@@ -177,6 +177,10 @@ def cmd_daily(st: Settings, args) -> None:
     from .screener.engine import cached_screen
     n = len(cached_screen(st))
     print(f"screener refreshed: {n} stocks with indicators")
+    from .screener.radar import run_radar, write_report
+    res = run_radar(st)
+    if res["date"]:
+        print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
     from .portfolio.research import snapshots
     from .data.store import Store
     if snapshots(Store(st.data_dir)):
@@ -207,6 +211,38 @@ def cmd_screen(st: Settings, args) -> None:
     print("Screens are a starting point for research, not buy or sell signals.\n")
     cols = ["symbol", "close", "day_pct", "ret_1m", "rsi14", "volume_ratio", "from_52w_high_pct", "trend"]
     print(hits[cols].head(args.top).round(2).to_string(index=False) if len(hits) else "no matches")
+
+
+def cmd_sectors(st: Settings, args) -> None:
+    from .screener.sectors import PERIODS, sector_map
+    m = sector_map(st)
+    if not m["date"]:
+        sys.exit("No NSE data stored yet. Run: tradeos eod")
+    if not m["sectors"]:
+        sys.exit("No sector labels yet: the sector map needs the Nifty 500 constituents file (see README, Setup).")
+    pid = args.period
+    b = m["benchmark"]
+    print(f"Sectors vs {b['name']} on {m['date']}, ranked by {PERIODS[pid][0]}. {b['source']}.")
+    rb = b["returns"].get(pid)
+    print(f"Benchmark {PERIODS[pid][0]}: {'n/a' if rb is None else f'{rb:+.2f}%'}\n")
+    rows = sorted(m["sectors"], key=lambda r: -(r[f"rel_{pid}"] if r[f"rel_{pid}"] is not None else (r[f"ret_{pid}"] or -1e9)))
+    print(f"{'Sector':<40} {'Stocks':>6} {'Median':>8} {'vs Nifty':>9} {'Up %':>6} {'>50d %':>7}")
+    for r in rows:
+        f = lambda v, s="+.2f": "–" if v is None else format(v, s)
+        print(f"{r['sector'][:40]:<40} {r['stocks']:>6} {f(r[f'ret_{pid}']):>8} {f(r[f'rel_{pid}']):>9} "
+              f"{f(r[f'up_{pid}'], '.0f'):>6} {f(r['above_sma50_pct'], '.0f'):>7}")
+
+
+def cmd_radar(st: Settings, args) -> None:
+    from .screener.radar import run_radar, summarize_history, write_report
+    res = run_radar(st)
+    if not res["date"]:
+        sys.exit("No NSE data stored yet. Run: tradeos eod")
+    print(open(write_report(st, res)).read())
+    for s in summarize_history(res["history"]):
+        avg = "–" if s["avg_closed_pct"] is None else f"{s['avg_closed_pct']:+.1f}%"
+        print(f"earlier {s['label']}: {s['total']} setups, {s['triggered']} triggered, {s['target_hit']} hit target, "
+              f"{s['stopped']} stopped, {s['expired']} expired, average closed result {avg}")
 
 
 def cmd_dhan_master(st: Settings, args) -> None:
@@ -439,7 +475,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("file")
     s = sub.add_parser("portfolio", help="research the latest holdings and save a report")
     s.add_argument("--as-of", help="statement date YYYY-MM-DD (default: latest)")
-    s = sub.add_parser("daily", help="daily update: tradeos eod, then portfolio research")
+    s = sub.add_parser("daily", help="daily update: tradeos eod, screener, setup radar, then portfolio research")
     s.add_argument("--no-yahoo", action="store_true")
     s = sub.add_parser("screen", help="run a stock screen on stored NSE data (tradeos screen --list for presets)")
     s.add_argument("--preset", default="breakout")
@@ -447,6 +483,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--top", type=int, default=30)
     s.add_argument("--list", action="store_true", help="list the presets")
     s.add_argument("--refresh", action="store_true", help="recompute even if the data has not changed")
+    s = sub.add_parser("sectors", help="rank Nifty 500 sectors against the Nifty 50 (1 day to 3 months)")
+    s.add_argument("--period", choices=["1d", "1w", "1m", "3m"], default="1m")
+    sub.add_parser("radar", help="evening setup radar: setups forming, with trigger, stop and target")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
     s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
@@ -477,7 +516,7 @@ def main(argv: list[str] | None = None) -> None:
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
-        "daily": cmd_daily, "screen": cmd_screen, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,

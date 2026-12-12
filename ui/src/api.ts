@@ -255,6 +255,47 @@ export type ScreenCondition = { field: string; op: '>=' | '<=' | '=='; value: nu
 export type ScreenPreset = { id: string; label: string; description: string; sort: string; descending: boolean; conditions: ScreenCondition[] }
 export type Screener = { date: string | null; presets: ScreenPreset[]; rows: ScreenRow[] }
 
+export type Leader = { symbol: string; ret: number } | null
+export type PeriodId = '1d' | '1w' | '1m' | '3m'
+export interface SectorRow extends Record<string, unknown> {
+  sector: string
+  stocks: number
+  above_sma50_pct: number | null
+  above_sma200_pct: number | null
+  rank_overall: number
+}
+export type SectorMap = {
+  date: string | null
+  benchmark: { name: string; source: string; returns: Record<PeriodId, number | null> } | null
+  periods?: { id: PeriodId; label: string; sessions: number }[]
+  sectors: SectorRow[]
+}
+export type SectorDetail = {
+  sector: string
+  benchmark_name: string
+  series: { date: string; sector: number; benchmark: number | null }[]
+  stocks: ScreenRow[]
+}
+
+export interface RadarSetup extends Record<string, unknown> {
+  date: string; symbol: string; company: string; sector: string | null
+  setup: string; setup_label: string; close: number; trigger: number; stop: number; target: number
+  to_trigger_pct: number; risk_pct: number; reward_risk: number; rsi14: number | null; trend: string | null
+  traded_value_cr: number; in_portfolio: boolean
+}
+export interface RadarFollowUp extends Record<string, unknown> {
+  date: string; symbol: string; company: string; setup: string; setup_label: string
+  trigger: number; stop: number; target: number; status: string; sessions: number; result_pct: number | null
+}
+export type RadarSummary = { setup: string; label: string; total: number; triggered: number; target_hit: number; stopped: number; expired: number; avg_closed_pct: number | null }
+export type Radar = {
+  date: string | null
+  setup_types: { id: string; label: string; description: string; trigger_rule: string }[]
+  setups: RadarSetup[]
+  history: RadarFollowUp[]
+  history_summary: RadarSummary[]
+}
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -279,6 +320,9 @@ export const api = {
     return data as UploadResult
   },
   screener: () => get<Screener>('/api/screener'),
+  sectors: () => get<SectorMap>('/api/sectors'),
+  sector: (name: string) => get<SectorDetail>(`/api/sectors/${encodeURIComponent(name)}`),
+  radar: () => get<Radar>('/api/radar'),
   providers: () => get<Providers>('/api/providers'),
   quality: () => get<Quality>('/api/quality'),
   qualityRows: (status: string, symbol: string) =>

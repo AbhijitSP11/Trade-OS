@@ -18,6 +18,7 @@ from .indicators import crossed_above, days_since, macd, rsi, sma
 
 LOOKBACK_CALENDAR_DAYS = 420      # enough for a 200-day average plus a 52-week window
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
+SCHEMA = "2"                      # bump when the snapshot gains fields, so old caches are rebuilt
 
 
 def latest_snapshot(bars: pd.DataFrame) -> dict | None:
@@ -68,6 +69,12 @@ def latest_snapshot(bars: pd.DataFrame) -> dict | None:
         "from_52w_low_pct": float((close / lo52 - 1) * 100),
         "breakout_55": None if at(hi55) is None else close > at(hi55),
         "breakout_20": None if at(hi20) is None else close > at(hi20),
+        "prior_high_55": at(hi55), "prior_high_20": at(hi20),
+        "high_10": float(h.iloc[-10:].max()), "low_10": float(l.iloc[-10:].min()),
+        "range_10_pct": float((h.iloc[-10:].max() / l.iloc[-10:].min() - 1) * 100),
+        "low_5": float(l.iloc[-5:].min()),
+        "day_high": float(h.iloc[-1]), "day_low": float(l.iloc[-1]),
+        "rsi14_prev": at(r, last - 1) if last >= 1 else None,
         "history_days": int(len(bars)),
     }
 
@@ -213,7 +220,7 @@ def preset_dicts() -> list[dict]:
 def _stamp(st: Settings) -> str:
     store = Store(st.data_dir)
     files = sorted((store.store / EOD).glob("*.parquet")) + sorted((store.store / VALIDATED).glob("*.parquet"))
-    return "|".join(f"{f.name}:{f.stat().st_mtime_ns}" for f in files)
+    return SCHEMA + "|" + "|".join(f"{f.name}:{f.stat().st_mtime_ns}" for f in files)
 
 
 def cached_screen(st: Settings, force: bool = False) -> pd.DataFrame:
