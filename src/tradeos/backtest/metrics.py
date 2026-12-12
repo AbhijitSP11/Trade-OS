@@ -22,7 +22,61 @@ def _max_dd(series: pd.Series) -> float:
     return float((series / peak - 1).min())
 
 
-def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> dict:
+def drawdown_durations(series: pd.Series, dates: pd.Series) -> tuple[int, int, bool]:
+    """Longest stretch from a peak until it is regained: (sessions, calendar days, still underwater at the end)."""
+    v = series.to_numpy(dtype=float)
+    d = pd.to_datetime(pd.Series(dates)).reset_index(drop=True)
+    best = (0, 0, False)
+    peak_i, peak = 0, v[0] if len(v) else 0.0
+    for i in range(1, len(v)):
+        if v[i] >= peak:
+            n = i - peak_i
+            if n > 1 and n - 1 > best[0]:
+                best = (n - 1, int((d.iloc[i] - d.iloc[peak_i]).days), False)
+            peak_i, peak = i, v[i]
+    n = len(v) - 1 - peak_i
+    if n > best[0]:
+        best = (n, int((d.iloc[len(v) - 1] - d.iloc[peak_i]).days), True)
+    return best
+
+
+def risk_stats(rets: pd.Series) -> dict:
+    """Daily-return statistics: annual volatility, Sharpe, Sortino and the t-stat of the mean."""
+    rets = rets.dropna()
+    if len(rets) < 2 or rets.std() == 0:
+        return {"annual_vol_pct": None, "sharpe": None, "sortino": None, "t_stat": None, "sessions": int(len(rets))}
+    sd = rets.std()
+    down = rets[rets < 0].std()
+    return {
+        "annual_vol_pct": round(float(sd * np.sqrt(TRADING_DAYS) * 100), 2),
+        "sharpe": round(float(rets.mean() / sd * np.sqrt(TRADING_DAYS)), 2),
+        "sortino": round(float(rets.mean() / down * np.sqrt(TRADING_DAYS)), 2) if down and down > 0 else None,
+        # t-stat of the mean daily return: below about 2, the result could easily be luck.
+        "t_stat": round(float(rets.mean() / sd * np.sqrt(len(rets))), 2),
+        "sessions": int(len(rets)),
+    }
+
+
+def kelly(trades: pd.DataFrame) -> dict:
+    """Kelly fraction from trade results, for information only (sizing stays in settings).
+
+    f = W - (1 - W) / R, with W the win rate and R the average win over the average loss.
+    Full Kelly is far too aggressive on estimated numbers; half Kelly is the usual ceiling.
+    """
+    if trades is None or trades.empty:
+        return {}
+    r = trades["return_pct"] / 100
+    wins, losses = r[r > 0], r[r <= 0]
+    if wins.empty or losses.empty or losses.mean() == 0:
+        return {}
+    w, ratio = len(wins) / len(r), wins.mean() / -losses.mean()
+    f = w - (1 - w) / ratio
+    return {"kelly_fraction": round(float(f), 3), "half_kelly_fraction": round(float(f / 2), 3),
+            "win_loss_ratio": round(float(ratio), 2)}
+
+
+def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFrame | None = None,
+              slippage_bps: float = 0.0) -> dict:
     eq = equity.copy()
     eq["date"] = pd.to_datetime(eq["date"])
     rets = eq["equity"].pct_change().dropna()
@@ -34,9 +88,14 @@ def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFram
         "total_return_pct": round((eq["equity"].iloc[-1] / eq["equity"].iloc[0] - 1) * 100, 2) if len(eq) else None,
         "cagr_pct": round(_cagr(eq["equity"], eq["date"]) * 100, 2) if len(eq) else None,
         "max_drawdown_pct": round(_max_dd(eq["equity"]) * 100, 2) if len(eq) else None,
-        "sharpe": round(float(rets.mean() / rets.std() * np.sqrt(TRADING_DAYS)), 2) if len(rets) > 1 and rets.std() > 0 else None,
+        **risk_stats(rets),
         "avg_exposure_pct": round(float((eq["invested"] / eq["equity"]).mean() * 100), 1) if len(eq) else None,
     }
+    if len(eq) > 1:
+        n, days, ongoing = drawdown_durations(eq["equity"], eq["date"])
+        out.update({"max_dd_sessions": n, "max_dd_days": days, "dd_ongoing": ongoing})
+        cagr, mdd = out.get("cagr_pct"), out.get("max_drawdown_pct")
+        out["calmar"] = round(cagr / -mdd, 2) if cagr is not None and mdd and mdd < 0 else None
     if trades is not None and not trades.empty:
         wins = trades[trades["pnl"] > 0]
         losses = trades[trades["pnl"] <= 0]
@@ -55,6 +114,21 @@ def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFram
                 "exit_reasons": trades["exit_reason"].value_counts().to_dict(),
             }
         )
+        # Gross (before costs and slippage) next to net, so cost drag is visible.
+        slippage = 0.0
+        if slippage_bps:
+            # Fill prices already include slippage; this estimates what it cost in rupees.
+            slippage = float(((trades["entry_price"] + trades["exit_price"]) * trades["qty"]).sum() * slippage_bps / 10_000)
+        drag = float(trades["costs"].sum()) + slippage
+        out["total_slippage"] = round(slippage, 2)
+        if len(eq):
+            gross_end = float(eq["equity"].iloc[-1]) + drag
+            out["gross_end_equity"] = round(gross_end, 2)
+            out["gross_total_return_pct"] = round((gross_end / eq["equity"].iloc[0] - 1) * 100, 2)
+            out["cost_drag_pct"] = round(drag / float(eq["equity"].iloc[0]) * 100, 2)
+        r = trades["return_pct"]
+        out["trade_t_stat"] = round(float(r.mean() / r.std() * np.sqrt(len(r))), 2) if len(r) > 1 and r.std() > 0 else None
+        out.update(kelly(trades))
     else:
         out["trades"] = 0
     if benchmark is not None and not benchmark.empty and len(eq):

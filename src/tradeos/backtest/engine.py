@@ -74,6 +74,7 @@ class Backtester:
         execution: ExecConfig,
         starting_capital: float,
         dividends: pd.DataFrame | None = None,
+        signals: dict[str, pd.DataFrame] | None = None,
     ) -> None:
         self.risk = risk
         self.screen = screen
@@ -91,7 +92,7 @@ class Backtester:
                 continue
             d = df.sort_values("date").set_index("date")
             self.bars[sym] = d
-            self.signals[sym] = compute_signals(df, screen)
+            self.signals[sym] = signals[sym] if signals is not None and sym in signals else compute_signals(df, screen)
             self.last_bar[sym] = d.index.max()
         self.div: dict[tuple[str, pd.Timestamp], float] = {}
         if dividends is not None and not dividends.empty:
@@ -107,6 +108,13 @@ class Backtester:
             all_dates = sorted(set().union(*[set(b.index) for b in self.bars.values()])) if self.bars else []
             calendar = pd.DatetimeIndex(all_dates)
         days = calendar[(calendar >= start) & (calendar <= end)]
+
+        # Day -> [(symbol, score)] for every signal, so the evening screen is a lookup.
+        self.by_day: dict[pd.Timestamp, list[tuple[str, float]]] = {}
+        for sym, sg in self.signals.items():
+            hit = sg[sg["signal"].astype(bool)]
+            for day, score in zip(hit.index, hit["score"].astype(float)):
+                self.by_day.setdefault(day, []).append((sym, score))
 
         cash = self.capital
         positions: dict[str, Position] = {}
@@ -218,16 +226,8 @@ class Backtester:
             slots = self.risk.max_positions - len(positions)
             if slots > 0:
                 members = self.universe.members(day)
-                cands = []
-                for sym in members:
-                    if sym in positions:
-                        continue
-                    s = self.signals.get(sym)
-                    if s is None or day not in s.index:
-                        continue
-                    row = s.loc[day]
-                    if bool(row["signal"]):
-                        cands.append((sym, day, float(row["score"])))
+                cands = [(sym, day, score) for sym, score in self.by_day.get(day, ())
+                         if sym in members and sym not in positions]
                 cands.sort(key=lambda x: (-x[2], x[0]))
                 # Queue a few extra in case some are skipped by the sector cap.
                 pending = cands[: slots + 3]

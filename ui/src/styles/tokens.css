@@ -13,6 +13,8 @@
   --color-rule: oklch(31% 0.01 250); --color-rule-2: oklch(42% 0.012 250);
   --color-amber: oklch(82% 0.15 80); --color-accent: var(--color-amber); --color-accent-ink: oklch(18% 0.04 75); --color-accent-soft: oklch(29% 0.05 80); --color-focus: var(--color-amber);
   --color-cool: oklch(77% 0.12 245); --color-cool-soft: oklch(29% 0.05 245);
+  /* Strategy comparison lines: one hue each, all readable on graphite. */
+  --color-series-1: var(--color-cool); --color-series-2: var(--color-amber); --color-series-3: oklch(74% 0.13 320); --color-series-4: oklch(78% 0.11 190);
   --color-ok: oklch(76% 0.15 150); --color-ok-soft: oklch(24.5% 0.03 150); --color-bad: oklch(70% 0.17 25); --color-bad-soft: oklch(24.5% 0.035 25);
   --font-display: "Host Grotesk", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
   --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;

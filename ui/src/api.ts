@@ -2,6 +2,9 @@
 
 export type ReportListItem = {
   id: string
+  kind: 'backtest' | 'compare'
+  strategy: string
+  used_holdout: boolean
   tag: string
   created: string | null
   synthetic: boolean
@@ -40,8 +43,58 @@ export type Summary = {
   excess_cagr_pct?: number
   missing_data_symbols?: string[]
   notes?: string[]
+  annual_vol_pct?: number | null
+  sortino?: number | null
+  t_stat?: number | null
+  trade_t_stat?: number | null
+  max_dd_sessions?: number
+  max_dd_days?: number
+  dd_ongoing?: boolean
+  calmar?: number | null
+  gross_total_return_pct?: number
+  cost_drag_pct?: number
+  total_slippage?: number
+  kelly_fraction?: number
+  half_kelly_fraction?: number
+  win_loss_ratio?: number
+  checklist?: CheckItem[]
   meta?: { tag: string; created: string; params: Record<string, unknown> }
 }
+
+export type CheckItem = { id: string; label: string; status: 'pass' | 'warn' | 'fail' | 'info'; detail: string }
+
+export type CompareStrategy = {
+  id: string
+  label: string
+  description: string
+  defaults: Record<string, number>
+  in_sample: Record<string, number | null>
+  variants: { params: string; cagr_pct: number | null; sharpe: number | null; max_drawdown_pct: number | null; trades: number; is_default: boolean }[]
+  walk_forward: {
+    windows: { train: string; test: string; chosen: string; train_sharpe: number | null; train_return_pct: number | null; test_sharpe: number | null; test_return_pct: number | null; test_trades: number }[]
+    oos: Record<string, number | string | null> | null
+  }
+  holdout?: Record<string, number | string | null>
+  counts: { runs: number; distinct: number; holdout_opened: number }
+}
+export type CompareSummary = {
+  id: string
+  kind: 'compare'
+  start: string
+  end: string
+  holdout_start: string
+  holdout_opened: boolean
+  train_years: number
+  test_months: number
+  windows: number
+  strategies: CompareStrategy[]
+  notes: string[]
+  synthetic: boolean
+}
+export type CompareCurves = { in_sample: Record<string, number | string | null>[]; oos: Record<string, number | string | null>[] }
+export type CompareJob = { running: boolean; message: string; id: string | null; error: string | null }
+export type StrategyInfo = { id: string; label: string; description: string; defaults: Record<string, number> }
+export type Strategies = { research: { holdout_start: string; train_years: number; test_months: number; min_trades: number }; strategies: StrategyInfo[] }
 
 export type EquityPoint = {
   date: string
@@ -328,9 +381,19 @@ export const api = {
   qualityRows: (status: string, symbol: string) =>
     get<QualityRow[]>(`/api/quality/rows?status=${encodeURIComponent(status)}&symbol=${encodeURIComponent(symbol)}`),
   report: (id: string) => get<Summary>(`/api/reports/${encodeURIComponent(id)}`),
+  compareReport: (id: string) => get<CompareSummary>(`/api/reports/${encodeURIComponent(id)}`),
+  curves: (id: string) => get<CompareCurves>(`/api/reports/${encodeURIComponent(id)}/curves`),
+  strategies: () => get<Strategies>('/api/strategies'),
+  compareStatus: () => get<CompareJob>('/api/compare/status'),
+  startCompare: async (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean; use_holdout: boolean }) => {
+    const r = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const data = await r.json()
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+    return data as CompareJob
+  },
   equity: (id: string) => get<EquityPoint[]>(`/api/reports/${encodeURIComponent(id)}/equity`),
   trades: (id: string) => get<Trade[]>(`/api/reports/${encodeURIComponent(id)}/trades`),
-  runBacktest: async (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean }) => {
+  runBacktest: async (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean; strategy: string; use_holdout: boolean }) => {
     const r = await fetch('/api/backtests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
