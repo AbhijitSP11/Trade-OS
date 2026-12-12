@@ -53,7 +53,7 @@ export type EquityPoint = {
   benchmark?: number | null
 }
 
-export type Trade = {
+export interface Trade extends Record<string, unknown> {
   symbol: string
   sector: string
   signal_date: string
@@ -69,6 +69,7 @@ export type Trade = {
   dividends: number
   pnl: number
   return_pct: number
+  id?: string
 }
 
 export type DataStatus = {

@@ -13,8 +13,7 @@ export const pct = (v: number | null | undefined, digits = 1, sign = false) =>
 
 export const num = (v: number | null | undefined, digits = 2) => (v == null ? '–' : v.toFixed(digits))
 
-export const tone = (v: number | null | undefined) =>
-  v == null ? 'text-muted' : v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-ink'
+export const signClass = (v: number | null | undefined) => (v == null || v === 0 ? '' : v > 0 ? 'is-ok' : 'is-bad')
 
 export const EXIT_LABELS: Record<string, string> = {
   target: 'Target hit',
@@ -23,5 +22,9 @@ export const EXIT_LABELS: Record<string, string> = {
   stop_gap: 'Gapped below stop',
   time: '40-day time exit',
   data_end: 'Data ended',
-  end_of_test: 'Open at end',
+  end_of_test: 'Still open at end',
+}
+
+export const EXIT_TONE: Record<string, 'ok' | 'bad' | 'cool' | 'muted'> = {
+  target: 'ok', target_gap: 'ok', stop: 'bad', stop_gap: 'bad', time: 'cool', data_end: 'muted', end_of_test: 'muted',
 }

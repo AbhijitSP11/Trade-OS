@@ -1,21 +1,90 @@
-@import "tailwindcss";
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 2/3, seed personal-trading-research-dashboard-341c·bb848f3d·2026-12-12·r0)
+ * nav: top bar, wordmark and three tabs · signature: the equity record, strategy against Nifty 50 TRI with its readings set large · states: loading, empty, error, full · console: graphite
+ * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P3 H3 E3 S4 R3 V3 · weakest: hierarchy, the lead reading is set at display size in the measured face so one figure leads the screen */
+/* Hallmark · waive 26b · controls are Astryx components (Button, Selector, TabList, Switch, DateInput) · Astryx styles all eight states inside its own layer */
+/* Components come from Astryx (@astryxdesign/core); its tokens are mapped to the Console material below. */
 
-/* Design tokens. Swap these for the shared design system once it is connected. */
-@theme {
-  --color-bg: #0b0f14;
-  --color-panel: #121821;
-  --color-panel-2: #18202b;
-  --color-line: #232d3b;
-  --color-ink: #e6edf3;
-  --color-muted: #8b98a8;
-  --color-accent: #4f8cff;
-  --color-up: #22c55e;
-  --color-down: #ef4444;
-  --color-warn: #f59e0b;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
+@import '@fontsource/host-grotesk/400.css';
+@import '@fontsource/host-grotesk/500.css';
+@import '@fontsource/atkinson-hyperlegible-mono/400.css';
+@import '@fontsource/atkinson-hyperlegible-mono/500.css';
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/preflight.css' layer(base);
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/core/tailwind-theme.css';
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@import './styles/tokens.css';
+@import './styles/base.css' layer(base);
+
+/* Astryx tokens, taken from the Console material. Unlayered so they win over the neutral theme layer. */
+[data-astryx-theme] {
+  --font-family-body: var(--font-body);
+  --font-family-heading: var(--font-display);
+  --font-family-code: var(--font-outlier);
+  --color-background-body: var(--color-paper);
+  --color-background-surface: var(--color-paper-2);
+  --color-background-card: var(--color-paper-2);
+  --color-background-popover: var(--color-paper-2);
+  --color-background-muted: var(--color-paper-3);
+  --color-border: var(--color-rule);
+  --color-border-control: var(--color-rule-2);
+  --color-border-emphasized: var(--color-rule-2);
+  --color-text-primary: var(--color-ink);
+  --color-text-secondary: var(--color-muted);
+  --color-text-accent: var(--color-accent);
+  --color-icon-primary: var(--color-ink);
+  --color-icon-secondary: var(--color-muted);
+  --color-accent: var(--color-amber);
+  --color-on-accent: var(--color-accent-ink);
+  --color-accent-muted: var(--color-accent-soft);
+  --color-icon-accent: var(--color-accent);
+  --color-success: var(--color-ok);
+  --color-success-muted: var(--color-ok-soft);
+  --color-text-success: var(--color-ok);
+  --color-error: var(--color-bad);
+  --color-error-muted: var(--color-bad-soft);
+  --color-text-error: var(--color-bad);
+  --color-info: var(--color-cool);
+  --color-info-muted: var(--color-cool-soft);
+  --color-text-info: var(--color-cool);
+  --color-skeleton: var(--color-rule);
+  --radius-container: var(--radius-card);
+  --radius-element: var(--radius-pill);
+  --radius-inner: 4px;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  min-height: 100%;
 }
 
-html, body, #root { height: 100%; }
-body { @apply bg-bg text-ink font-sans antialiased; }
-.num { font-variant-numeric: tabular-nums; }
+/* ---- the page ---- */
+.shell { max-width: var(--container); margin-inline: auto; padding-inline: var(--space-lg); }
+@media (max-width: 40rem) { .shell { padding-inline: var(--space-md); } }
+
+.topbar { position: sticky; top: 0; z-index: var(--z-sticky-nav); background: var(--color-paper); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.wordmark { font-family: var(--font-display); font-weight: 500; font-size: var(--text-lg); letter-spacing: -0.02em; color: var(--color-ink); }
+
+/* Panels cut from one surface: 1px seams, no shadow. */
+.panels { color: var(--color-ink); display: grid; gap: var(--rule-hair); background: var(--color-rule); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); overflow: hidden; }
+.panels > * { color: var(--color-ink); background: var(--color-paper-2); min-width: 0; }
+.panel { color: var(--color-ink); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); min-width: 0; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.panel-title { font-size: var(--text-md); font-weight: 500; letter-spacing: -0.01em; color: var(--color-ink); max-width: none; }
+.panel-note { font-size: var(--text-sm); color: var(--color-muted); }
+.panel-body { padding: var(--space-md); }
+
+.label { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
+.measured { font-family: var(--font-outlier); font-size: var(--text-sm); font-variant-numeric: tabular-nums slashed-zero; }
+.reading { font-family: var(--font-outlier); font-size: clamp(2.4rem, 4vw, 3.4rem); font-weight: 400; letter-spacing: -0.04em; line-height: 1; color: var(--color-cool); font-variant-numeric: tabular-nums slashed-zero; }
+.reading-s { font-family: var(--font-outlier); font-size: var(--text-xl); letter-spacing: -0.02em; line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums slashed-zero; }
+.is-ok { color: var(--color-ok); } .is-bad { color: var(--color-bad); } .is-cool { color: var(--color-cool); } .is-muted { color: var(--color-muted); }
+.code-line { display: block; font-family: var(--font-outlier); font-size: var(--text-xs); color: var(--color-ink-2); background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule); border-radius: 4px; padding: var(--space-3xs) var(--space-xs); overflow-wrap: anywhere; }
+
+.bar-track { height: 6px; border-radius: 3px; background: var(--color-paper-3); }
+.bar-fill { height: 6px; border-radius: 3px; transform-origin: left; }
+
+.legend-swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-inline-end: var(--space-2xs); }
