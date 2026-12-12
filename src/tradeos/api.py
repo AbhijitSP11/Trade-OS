@@ -59,6 +59,57 @@ def create_app(st: Settings) -> FastAPI:
     def settings():
         return {k: st.section(k) for k in ("portfolio", "exits", "execution", "costs", "screen", "universe")}
 
+    quality_cache: dict = {}
+
+    def _validated() -> pd.DataFrame:
+        from .data.pipeline import VALIDATED
+        from .data.store import Store
+        store = Store(st.data_dir)
+        d = store.store / VALIDATED
+        stamp = tuple(sorted((f.name, f.stat().st_mtime) for f in d.glob("*.parquet"))) if d.exists() else ()
+        if quality_cache.get("stamp") != stamp:
+            quality_cache.update(stamp=stamp, df=store.read_partitioned(VALIDATED))
+        return quality_cache["df"]
+
+    @app.get("/api/providers")
+    def providers():
+        from .data.providers import provider_status
+        try:
+            items = provider_status(st)
+            error = None
+        except ValueError as e:  # a contradictory BRD setting
+            items, error = [], str(e)
+        return {"config": st.data_config(), "providers": items, "config_error": error}
+
+    @app.get("/api/quality")
+    def quality():
+        from .data.pipeline import latest_log
+        from .data.store import Store
+        from .data.validate import summarize_quality
+        out = summarize_quality(_validated())
+        out["last_run"] = latest_log(Store(st.data_dir))
+        out["usable_statuses"] = st.validation()["usable_statuses"]
+        out["tolerance_pct"] = st.validation()["close_tolerance_pct"]
+        return out
+
+    @app.get("/api/quality/rows")
+    def quality_rows(status: str = "", symbol: str = "", limit: int = 500):
+        v = _validated()
+        if v.empty:
+            return []
+        if status:
+            v = v[v["status"] == status.upper()]
+        else:
+            v = v[v["status"] != "VERIFIED"]
+        if symbol:
+            v = v[v["symbol"].str.contains(symbol.upper(), regex=False)]
+        v = v.sort_values(["date", "symbol"], ascending=[False, True]).head(max(1, min(limit, 5000)))
+        cols = ["date", "symbol", "close", "yahoo_close", "diff_pct", "status", "reasons"]
+        out = v[cols].copy()
+        out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
+        out["id"] = out["symbol"] + ":" + out["date"]
+        return _records(out.round({"close": 2, "yahoo_close": 2, "diff_pct": 2}))
+
     @app.get("/api/reports")
     def reports():
         return runs.list_reports(st)

@@ -18,6 +18,8 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 | Nifty 50 TRI benchmark | `tradeos import-tri` imports the niftyindices CSV |
 | Backtester | `tradeos backtest`: next-day-open entries, gap-through-stop fills, stop-first on ambiguous bars, time exit, sizing, sector cap, costs, slippage, dividends as cash |
 | Dashboard | `tradeos serve` opens a local web UI: KPIs vs Nifty 50 TRI, equity and drawdown charts, exit breakdown, trades table, run backtests, data-setup checklist |
+| Free EOD pipeline (BRD) | `tradeos eod`: NSE Bhavcopy (primary) -> Yahoo cross-check (secondary) -> validate (VERIFIED / UNVERIFIED / INVALID) -> store actual and adjusted prices. Raw files kept. Dhan and Moneycontrol off. |
+| Data quality page | Status counts, last 30 days, reasons, rows to review, data sources, last run log |
 | Not yet | Paper-trading loop, Telegram, Groww holdings, fundamentals |
 
 ## Setup
@@ -25,7 +27,7 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 ```bash
 git clone https://github.com/AbhijitSP11/Trade-OS.git && cd Trade-OS
 python3 -m venv .venv && source .venv/bin/activate     # Python 3.11+
-pip install -e ".[dev,ui]"
+pip install -e ".[dev,ui,yahoo]"
 pytest -q
 tradeos init                                            # creates config/settings.toml, .env, data/manual/
 ```
@@ -35,7 +37,7 @@ On Windows (PowerShell), with Python 3.11+ from python.org or `winget install Py
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1      # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -e ".[dev,ui]"
+pip install -e ".[dev,ui,yahoo]"
 tradeos init
 tradeos serve
 ```
@@ -68,7 +70,39 @@ Python code under `src/tradeos` or `config/*.toml` changes. It needs Node.js 20.
 It only listens on your own machine (127.0.0.1). From the page you can run the synthetic demo or a real
 backtest, browse past reports, and see which data inputs are still missing. UI source is in `ui/`.
 
+## Free end-of-day data (default path, no paid service)
+
+Settings live in `[data]` of `config/settings.toml`; any key can be overridden by an environment variable
+of the same name (for example in `.env`). Defaults: `DATA_MODE=EOD`, `PRIMARY_EOD_PROVIDER=NSE`,
+`SECONDARY_EOD_PROVIDER=YAHOO`, `ENABLE_DHAN=false`, `ENABLE_MONEYCONTROL=false`, `REALTIME_DATA_ENABLED=false`,
+`MARKET_TIMEZONE=Asia/Kolkata`, `HISTORICAL_DATA_RANGE=5y`, `DATA_REFRESH_SCHEDULE=18:30`. Check them with
+`tradeos providers`.
+
+1. Import the Nifty 500 list (step 2 below). Yahoo is only asked about those symbols.
+2. `tradeos eod --backfill` fetches 5 years of NSE bhavcopies (about 1,250 files, 1.5 s apart, roughly
+   30 minutes; stop and re-run any time, downloaded days are kept in `data/raw/nse/bhavcopy/`), then the
+   Yahoo history, then validates.
+3. Every evening after about 18:00 IST: `tradeos eod` (fetches only new days). Schedule it with Windows
+   Task Scheduler if you like.
+4. After importing corporate actions, `tradeos validate` recomputes statuses and adjusted prices.
+5. Open the **Data quality** tab.
+
+What the statuses mean: **VERIFIED** = passes sanity checks and Yahoo's close agrees within 0.5%;
+**UNVERIFIED** = looks sane but nothing confirms it (no Yahoo row, a mismatch, an unexplained >20% move, or a
+split inferred from NSE's previous close); **INVALID** = broken (missing/zero prices, high below low, open or
+close outside the range). Backtests read only VERIFIED rows (`usable_statuses` in `[validation]`).
+INVALID rows are never fixed or used. Stored per row: actual OHLC, `split_factor`, and `adj_close`
+(split and dividend adjusted, for analysis). The backtester uses split-adjusted prices and credits
+dividends as cash.
+
+Yahoo (yfinance) is unofficial and for personal research only, so it is used only as a cross-check.
+Intraday is not possible on free data: it needs the paid Dhan plan (`ENABLE_DHAN=true`), and the live feed
+is not built yet.
+
 ## First real backtest
+
+Steps 1 and 4 are the paid Dhan route (`ENABLE_DHAN=true`). On the free route, replace them with
+`tradeos eod --backfill` above.
 
 1. **Dhan credentials.** Put `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `.env` (Data API plan needed for
    historical candles). The token expires; regenerate it on web.dhan.co when calls start failing with 401.
@@ -110,6 +144,9 @@ config/            settings.example.toml, nifty500_changes.template.csv
 src/tradeos/
   config.py        settings and .env loader
   data/            dhan.py, nse.py, universe.py, benchmark.py, store.py (Parquet), ratelimit.py
+  data/providers/  MarketDataProvider + NSE bhavcopy, Yahoo, Dhan (off), Moneycontrol (disabled stub)
+  data/validate.py quality statuses and adjusted prices
+  data/pipeline.py fetch -> validate -> store, run logs in data/logs/
   risk/rules.py    deterministic sizing, sector cap, exit rules (shared with paper trading later)
   backtest/        strategy.py (screen), engine.py, costs.py, metrics.py
   synthetic.py     demo data

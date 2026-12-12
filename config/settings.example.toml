@@ -5,6 +5,34 @@
 data_dir = "data"            # raw/, store/, manual/ live under here
 reports_dir = "reports"
 
+[data]
+# BRD data settings. Each key can also be set as an environment variable of the same name
+# (for example in .env), which wins over this file. Free end-of-day data first; nothing paid
+# is switched on by default.
+DATA_MODE = "EOD"                       # EOD only. Live/intraday needs a paid feed (ENABLE_DHAN).
+PRIMARY_EOD_PROVIDER = "NSE"            # NSE Bhavcopy (official, free)
+SECONDARY_EOD_PROVIDER = "YAHOO"        # yfinance, unofficial, personal research only: cross-check, never a sole source
+ENABLE_MONEYCONTROL = false             # no official API exists; the provider is a disabled stub
+ENABLE_DHAN = false                     # paid Dhan Data API (about Rs 589/month with GST)
+REALTIME_DATA_ENABLED = false           # needs ENABLE_DHAN; the live feed is not built yet
+MARKET_TIMEZONE = "Asia/Kolkata"
+HISTORICAL_DATA_RANGE = "5y"            # backfill depth for `tradeos eod --backfill`
+DATA_REFRESH_SCHEDULE = "18:30"         # IST, after NSE publishes the day's bhavcopy (usually by 18:00)
+
+[validation]
+# A row is VERIFIED only when it passes the sanity checks AND the secondary source agrees.
+# UNVERIFIED rows are shown on the Data quality page but not used for signals or backtests.
+# INVALID rows are kept in the raw store, never used, never silently fixed.
+close_tolerance_pct = 0.5               # NSE close vs Yahoo close (both unadjusted for splits)
+max_unexplained_move_pct = 20.0         # bigger day moves need a corporate action or a matching secondary
+usable_statuses = ["VERIFIED"]          # which rows feed backtests and screens
+
+[yahoo]
+# yfinance pulls in batches to stay gentle. It is not an official Yahoo API.
+batch_size = 50
+seconds_between_batches = 2.0
+symbol_suffix = ".NS"
+
 [dhan]
 base_url = "https://api.dhan.co/v2"
 # Official limit for Data APIs: 5 requests/second, 100,000/day (docs.dhanhq.co rate-limits).

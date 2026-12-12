@@ -66,6 +66,59 @@ class Store:
         return df
 
 
+    # ---- year-partitioned tables (EOD history from the BRD pipeline) -------------
+    def _part_dir(self, name: str) -> Path:
+        return self.store / name
+
+    def upsert_partitioned(self, name: str, df: pd.DataFrame, keys: list[str], date_col: str = "date") -> int:
+        """Insert or replace rows in `store/<name>/<year>.parquet`. Returns rows written."""
+        if df is None or df.empty:
+            return 0
+        df = df.copy()
+        df[date_col] = pd.to_datetime(df[date_col]).dt.normalize()
+        d = self._part_dir(name)
+        d.mkdir(parents=True, exist_ok=True)
+        for year, part in df.groupby(df[date_col].dt.year):
+            path = d / f"{year}.parquet"
+            if path.exists():
+                old = pd.read_parquet(path)
+                part = pd.concat([old, part], ignore_index=True)
+            part = part.drop_duplicates(keys, keep="last").sort_values(keys).reset_index(drop=True)
+            part.to_parquet(path, index=False)
+        return len(df)
+
+    def write_partitioned(self, name: str, df: pd.DataFrame, date_col: str = "date") -> None:
+        """Replace the whole partitioned table with df."""
+        d = self._part_dir(name)
+        d.mkdir(parents=True, exist_ok=True)
+        for old in d.glob("*.parquet"):
+            old.unlink()
+        if df is None or df.empty:
+            return
+        for year, part in df.groupby(pd.to_datetime(df[date_col]).dt.year):
+            part.reset_index(drop=True).to_parquet(d / f"{year}.parquet", index=False)
+
+    def read_partitioned(self, name: str, symbols: list[str] | None = None,
+                         start=None, end=None, columns: list[str] | None = None) -> pd.DataFrame:
+        d = self._part_dir(name)
+        files = sorted(d.glob("*.parquet")) if d.exists() else []
+        if start is not None:
+            files = [f for f in files if int(f.stem) >= pd.Timestamp(start).year]
+        if end is not None:
+            files = [f for f in files if int(f.stem) <= pd.Timestamp(end).year]
+        if not files:
+            return pd.DataFrame(columns=columns or [])
+        filters = [("symbol", "in", list(symbols))] if symbols is not None else None
+        df = pd.concat([pd.read_parquet(f, columns=columns, filters=filters) for f in files], ignore_index=True)
+        if "date" in df:
+            df["date"] = pd.to_datetime(df["date"])
+            if start is not None:
+                df = df[df["date"] >= pd.Timestamp(start)]
+            if end is not None:
+                df = df[df["date"] <= pd.Timestamp(end)]
+        return df.reset_index(drop=True)
+
+
 def normalise_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
     missing = [c for c in OHLCV_COLS if c not in df.columns]
     if missing:

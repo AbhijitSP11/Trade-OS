@@ -37,3 +37,13 @@ def test_demo_run_then_read_report(client):
     assert "benchmark" in eq[0] and "drawdown_pct" in eq[0]
     assert isinstance(client.get(f"/api/reports/{rid}/trades").json(), list)
     assert client.get("/api/reports/../etc").status_code == 404
+
+
+def test_providers_and_quality_endpoints(client):
+    p = client.get("/api/providers").json()
+    names = {x["name"]: x for x in p["providers"]}
+    assert names["NSE"]["enabled"] and not names["DHAN"]["enabled"] and not names["MONEYCONTROL"]["enabled"]
+    assert p["config"]["ENABLE_DHAN"] is False
+    q = client.get("/api/quality").json()
+    assert q["rows"] == 0 and q["usable_statuses"] == ["VERIFIED"]
+    assert client.get("/api/quality/rows").json() == []

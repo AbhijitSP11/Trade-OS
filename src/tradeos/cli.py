@@ -73,7 +73,40 @@ def cmd_universe(st: Settings, args) -> None:
         print("\n".join(m))
 
 
+def _require_dhan(st: Settings) -> None:
+    if not st.data("ENABLE_DHAN"):
+        sys.exit("Dhan is off (ENABLE_DHAN=false). It is a paid plan; the free path is `tradeos eod`. "
+                 "To use Dhan, set ENABLE_DHAN=true in .env or config/settings.toml.")
+
+
+def cmd_providers(st: Settings, args) -> None:
+    from .data.providers import provider_status
+    print("Data settings: " + ", ".join(f"{k}={v}" for k, v in st.data_config().items()))
+    print()
+    for p in provider_status(st):
+        state = "on " if p["enabled"] else "off"
+        official = "official" if p["official"] else "unofficial"
+        print(f"[{state}] {p['label']:<26} {p['role']:<9} {official:<10} {p['cost']:<20} {p['note']}")
+
+
+def cmd_eod(st: Settings, args) -> None:
+    from .data.pipeline import run_eod
+    if args.backfill and args.start:
+        sys.exit("Use either --backfill (HISTORICAL_DATA_RANGE) or --start, not both.")
+    try:
+        run_eod(st, start=_d(args.start) if args.start else None, end=_d(args.to) if args.to else None,
+                backfill=args.backfill, symbols=args.symbols, use_yahoo=not args.no_yahoo)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def cmd_validate(st: Settings, args) -> None:
+    from .data.pipeline import run_validate
+    run_validate(st, symbols=args.symbols)
+
+
 def cmd_dhan_master(st: Settings, args) -> None:
+    _require_dhan(st)
     from .data.dhan import download_scrip_master, nse_equity_ids
     store = _store(st)
     master = download_scrip_master(st.section("dhan")["scrip_master_url"])
@@ -83,6 +116,7 @@ def cmd_dhan_master(st: Settings, args) -> None:
 
 
 def cmd_dhan_fetch(st: Settings, args) -> None:
+    _require_dhan(st)
     from .data.dhan import DhanClient
     store = _store(st)
     ids = store.read_table("dhan_security_ids")
@@ -262,8 +296,17 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("universe", help="show point-in-time index members on a date")
     s.add_argument("date"); s.add_argument("--list", action="store_true")
     s.add_argument("--universe", choices=["pit", "current"], default="pit")
-    sub.add_parser("dhan-master", help="download Dhan scrip master and map NSE symbols to security ids")
-    s = sub.add_parser("dhan-fetch", help="download/refresh daily OHLCV from Dhan (incremental)")
+    sub.add_parser("providers", help="show data providers and the BRD data settings")
+    s = sub.add_parser("eod", help="free EOD pipeline: NSE bhavcopy, Yahoo cross-check, validate, store")
+    s.add_argument("--start", help="first day (default: day after the last stored day)")
+    s.add_argument("--to", help="last day (default: today in IST)")
+    s.add_argument("--backfill", action="store_true", help="fetch HISTORICAL_DATA_RANGE back from --to (default 5y)")
+    s.add_argument("--symbols", nargs="*", help="limit the Yahoo check and validation to these symbols")
+    s.add_argument("--no-yahoo", action="store_true", help="skip the Yahoo download (rows stay UNVERIFIED)")
+    s = sub.add_parser("validate", help="re-run validation on stored EOD rows (after importing corporate actions)")
+    s.add_argument("--symbols", nargs="*")
+    sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
+    s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
     s.add_argument("--to"); s.add_argument("--full", action="store_true", help="refetch from --start")
     s = sub.add_parser("nse-delivery", help="download NSE sec_bhavdata_full delivery files")
@@ -291,6 +334,7 @@ def main(argv: list[str] | None = None) -> None:
     st = load_settings(args.config)
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
+        "providers": cmd_providers, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
