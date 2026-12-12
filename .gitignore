@@ -3,9 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/raw/
-data/store/
-data/cache/
 reports/
 config/settings.toml
-data/logs/
+# Everything under data/ is local and private (prices, logs, your portfolio). Never commit it.
+data/

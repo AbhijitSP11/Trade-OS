@@ -168,6 +168,62 @@ export type StockHistory = {
   bars: StockBar[]
 }
 
+export interface Holding extends Record<string, unknown> {
+  id: string
+  name: string
+  isin: string
+  symbol: string | null
+  match: string
+  sector: string | null
+  qty: number
+  avg_price: number | null
+  cost: number | null
+  price: number | null
+  price_date: string | null
+  value: number
+  pnl: number | null
+  pnl_pct: number | null
+  day_change: number | null
+  day_pct: number | null
+  weight_pct: number
+  trend: string
+  ret_1m: number | null
+  ret_3m: number | null
+  ret_1y: number | null
+  cagr_5y: number | null
+  history_years: number | null
+  from_high_pct: number | null
+  pct_in_5y_range: number | null
+  traded_value_cr: number | null
+  flags: string[]
+}
+
+export type Portfolio = {
+  as_of: string | null
+  snapshots: string[]
+  previous?: string | null
+  meta?: { summary?: Record<string, number | null>; warnings?: string[]; file?: string; uploaded?: string }
+  totals?: {
+    statement_invested: number | null
+    statement_value: number | null
+    statement_pnl: number | null
+    value: number
+    cost: number
+    pnl: number
+    pnl_pct: number | null
+    unknown_cost_value: number
+    day_change: number
+    holdings: number
+    flagged: number
+    market_date: string | null
+  }
+  sectors?: { sector: string; value: number; weight_pct: number }[]
+  changes?: { isin: string; name: string; kind: 'new' | 'sold' | 'added' | 'reduced'; qty_before: number; qty_after: number }[]
+  holdings?: Holding[]
+}
+
+export type UploadResult = { as_of: string; holdings: number; replaced: boolean; unmatched: string[]; warnings: string[] }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -182,6 +238,15 @@ export const api = {
   reports: () => get<ReportListItem[]>('/api/reports'),
   stocks: (q: string) => get<StockHit[]>(`/api/stocks?q=${encodeURIComponent(q)}`),
   stock: (symbol: string) => get<StockHistory>(`/api/stocks/${encodeURIComponent(symbol)}`),
+  portfolio: (asOf = '') => get<Portfolio>(`/api/portfolio?as_of=${encodeURIComponent(asOf)}`),
+  uploadPortfolio: async (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    const r = await fetch('/api/portfolio/upload', { method: 'POST', body })
+    const data = await r.json()
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+    return data as UploadResult
+  },
   providers: () => get<Providers>('/api/providers'),
   quality: () => get<Quality>('/api/quality'),
   qualityRows: (status: string, symbol: string) =>

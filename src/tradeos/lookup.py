@@ -25,9 +25,10 @@ def build_index(st: Settings) -> pd.DataFrame:
     else:
         idx = eod.groupby("symbol")["date"].agg(first_date="min", last_date="max", days="count").reset_index()
     names = {}
-    el = store.read_table("equity_list")
-    if el is not None:
-        names.update(dict(zip(el["symbol"], el["company"])))
+    for table in ("etf_list", "equity_list"):
+        el = store.read_table(table)
+        if el is not None:
+            names.update(dict(zip(el["symbol"], el["company"])))
     nifty = set()
     cpath = store.manual / CONSTITUENTS_FILE
     if cpath.exists():

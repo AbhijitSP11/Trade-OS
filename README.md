@@ -20,6 +20,7 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 | Dashboard | `tradeos serve` opens a local web UI: KPIs vs Nifty 50 TRI, equity and drawdown charts, exit breakdown, trades table, run backtests, data-setup checklist |
 | Free EOD pipeline (BRD) | `tradeos eod`: NSE Bhavcopy (primary) -> Yahoo cross-check (secondary) -> validate (VERIFIED / UNVERIFIED / INVALID) -> store actual and adjusted prices. Raw files kept. Dhan and Moneycontrol off. |
 | Stock lookup | Search by symbol, company name or former symbol; price and volume chart, daily rows with quality status. `tradeos nse-masters` loads company names and symbol changes. |
+| Portfolio | Upload your holdings statement (.xlsx/.csv, Groww format) in the dashboard or with `tradeos portfolio-import`; matched to NSE by ISIN; daily research per holding (returns, trend vs 50/200-day averages, 52-week and 5-year view, liquidity, flags); snapshots track changes between statements. `tradeos daily` = `eod` + portfolio research report. Private: stays under data/ and reports/, never committed. |
 | Data quality page | Status counts, last 30 days, reasons, rows to review, data sources, last run log |
 | Not yet | Paper-trading loop, Telegram, Groww holdings, fundamentals |
 
@@ -102,6 +103,21 @@ dividends as cash.
 Yahoo (yfinance) is unofficial and for personal research only, so it is used only as a cross-check.
 Intraday is not possible on free data: it needs the paid Dhan plan (`ENABLE_DHAN=true`), and the live feed
 is not built yet.
+
+## Portfolio and the daily update
+
+1. Export the holdings statement from Groww as Excel (or save it as CSV) and upload it on the **Portfolio** tab,
+   or run `tradeos portfolio-import holdings.xlsx`. Upload a newer statement whenever your holdings change; the
+   same statement date replaces the earlier copy, and a new date shows what changed.
+2. `tradeos nse-masters` once, so holdings match by ISIN (ETFs included). For anything still unmatched, add
+   `isin,symbol` rows to `data/manual/portfolio_symbols.csv`.
+3. Every evening after about 18:00 IST: `tradeos daily`. It fetches the new NSE day, validates it, and writes
+   `reports/portfolio/<date>.md` and `.csv`. To automate it, add a Windows Task Scheduler task that runs
+   `C:\path\to\Trade-OS\.venv\Scripts\tradeos.exe daily` at 18:30.
+
+The research is measurement, not advice: returns, trend, range position, liquidity and flags such as
+"down 7% or more from your buy price" (the swing stop rule, for reference) or "more than 20% of the portfolio".
+Your statement, snapshots and reports never leave your computer and are git-ignored.
 
 ## First real backtest
 

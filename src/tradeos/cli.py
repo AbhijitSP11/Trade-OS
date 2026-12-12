@@ -107,12 +107,13 @@ def cmd_validate(st: Settings, args) -> None:
 
 def cmd_nse_masters(st: Settings, args) -> None:
     from .data.nse import NseSession
-    from .data.nse_masters import (EQUITY_LIST_URL, SYMBOL_CHANGE_URL, parse_equity_list,
-                                   parse_symbol_changes)
+    from .data.nse_masters import (EQUITY_LIST_URL, ETF_LIST_URL, SYMBOL_CHANGE_URL, parse_equity_list,
+                                   parse_etf_list, parse_symbol_changes)
     store = _store(st)
     raw = store.raw / "nse" / "masters"
     raw.mkdir(parents=True, exist_ok=True)
     jobs = [("equity_list", EQUITY_LIST_URL, parse_equity_list, args.equity_file),
+            ("etf_list", ETF_LIST_URL, parse_etf_list, args.etf_file),
             ("symbol_changes", SYMBOL_CHANGE_URL, parse_symbol_changes, args.changes_file)]
     nse = None
     for name, url, parse, path in jobs:
@@ -135,6 +136,51 @@ def cmd_nse_masters(st: Settings, args) -> None:
             continue
         store.write_table(name, df)
         print(f"{name}: {len(df)} rows")
+
+
+def cmd_portfolio_import(st: Settings, args) -> None:
+    from .portfolio.research import save_statement
+    from .portfolio.statement import StatementError, parse_statement
+    path = Path(args.file)
+    data = path.read_bytes()
+    try:
+        stmt = parse_statement(data, path.name)
+    except StatementError as e:
+        sys.exit(str(e))
+    out = save_statement(st, stmt, data, path.name)
+    print(f"{'replaced' if out['replaced'] else 'saved'} statement as on {out['as_of']}: {out['holdings']} holdings")
+    for w in out["warnings"]:
+        print(f"  note: {w}")
+    if out["unmatched"]:
+        print(f"  not matched to an NSE symbol: {', '.join(out['unmatched'])}")
+        print("  (run tradeos nse-masters, or add isin,symbol rows to data/manual/portfolio_symbols.csv)")
+
+
+def _print_portfolio(st: Settings, as_of: str | None = None) -> None:
+    from .portfolio.research import portfolio_report, write_daily_report
+    rep = portfolio_report(st, as_of)
+    if rep is None:
+        sys.exit("No holdings statement yet. Run: tradeos portfolio-import FILE.xlsx")
+    path = write_daily_report(st, rep)
+    print(path.read_text())
+    print(f"saved: {path} (and .csv)")
+
+
+def cmd_portfolio(st: Settings, args) -> None:
+    _print_portfolio(st, args.as_of)
+
+
+def cmd_daily(st: Settings, args) -> None:
+    """The daily update: fetch new NSE days, cross-check, validate, then research the portfolio."""
+    from .data.pipeline import run_eod
+    run_eod(st, use_yahoo=not args.no_yahoo)
+    from .portfolio.research import snapshots
+    from .data.store import Store
+    if snapshots(Store(st.data_dir)):
+        print()
+        _print_portfolio(st)
+    else:
+        print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
 
 
 def cmd_dhan_master(st: Settings, args) -> None:
@@ -340,6 +386,13 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("nse-masters", help="download NSE company names and symbol changes (for stock search)")
     s.add_argument("--equity-file", help="use a saved EQUITY_L.csv instead of downloading")
     s.add_argument("--changes-file", help="use a saved symbolchange.csv instead of downloading")
+    s.add_argument("--etf-file", help="use a saved eq_etfseclist.csv instead of downloading")
+    s = sub.add_parser("portfolio-import", help="import a holdings statement (.xlsx or .csv, Groww format)")
+    s.add_argument("file")
+    s = sub.add_parser("portfolio", help="research the latest holdings and save a report")
+    s.add_argument("--as-of", help="statement date YYYY-MM-DD (default: latest)")
+    s = sub.add_parser("daily", help="daily update: tradeos eod, then portfolio research")
+    s.add_argument("--no-yahoo", action="store_true")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
     s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
@@ -369,7 +422,8 @@ def main(argv: list[str] | None = None) -> None:
     st = load_settings(args.config)
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
-        "providers": cmd_providers, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
+        "daily": cmd_daily, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
