@@ -73,7 +73,72 @@ def cmd_universe(st: Settings, args) -> None:
         print("\n".join(m))
 
 
+def _require_dhan(st: Settings) -> None:
+    if not st.data("ENABLE_DHAN"):
+        sys.exit("Dhan is off (ENABLE_DHAN=false). It is a paid plan; the free path is `tradeos eod`. "
+                 "To use Dhan, set ENABLE_DHAN=true in .env or config/settings.toml.")
+
+
+def cmd_providers(st: Settings, args) -> None:
+    from .data.providers import provider_status
+    print("Data settings: " + ", ".join(f"{k}={v}" for k, v in st.data_config().items()))
+    print()
+    for p in provider_status(st):
+        state = "on " if p["enabled"] else "off"
+        official = "official" if p["official"] else "unofficial"
+        print(f"[{state}] {p['label']:<26} {p['role']:<9} {official:<10} {p['cost']:<20} {p['note']}")
+
+
+def cmd_eod(st: Settings, args) -> None:
+    from .data.pipeline import run_eod
+    if args.backfill and args.start:
+        sys.exit("Use either --backfill (HISTORICAL_DATA_RANGE) or --start, not both.")
+    try:
+        run_eod(st, start=_d(args.start) if args.start else None, end=_d(args.to) if args.to else None,
+                backfill=args.backfill, symbols=args.symbols, use_yahoo=not args.no_yahoo)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
+def cmd_validate(st: Settings, args) -> None:
+    from .data.pipeline import run_validate
+    run_validate(st, symbols=args.symbols)
+
+
+def cmd_nse_masters(st: Settings, args) -> None:
+    from .data.nse import NseSession
+    from .data.nse_masters import (EQUITY_LIST_URL, SYMBOL_CHANGE_URL, parse_equity_list,
+                                   parse_symbol_changes)
+    store = _store(st)
+    raw = store.raw / "nse" / "masters"
+    raw.mkdir(parents=True, exist_ok=True)
+    jobs = [("equity_list", EQUITY_LIST_URL, parse_equity_list, args.equity_file),
+            ("symbol_changes", SYMBOL_CHANGE_URL, parse_symbol_changes, args.changes_file)]
+    nse = None
+    for name, url, parse, path in jobs:
+        if path:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        else:
+            nse = nse or NseSession(st.section("nse").get("min_seconds_between_requests", 1.5))
+            try:
+                resp = nse.get(url)
+                resp.raise_for_status()
+                text = resp.text
+            except Exception as e:  # noqa: BLE001
+                print(f"{name}: download failed ({e}). Save {url} in a browser and pass it with --file.")
+                continue
+        (raw / f"{name}-{date.today():%Y%m%d}.csv").write_text(text)
+        try:
+            df = parse(text)
+        except Exception as e:  # noqa: BLE001
+            print(f"{name}: could not read the file ({e}); kept the raw copy in {raw}")
+            continue
+        store.write_table(name, df)
+        print(f"{name}: {len(df)} rows")
+
+
 def cmd_dhan_master(st: Settings, args) -> None:
+    _require_dhan(st)
     from .data.dhan import download_scrip_master, nse_equity_ids
     store = _store(st)
     master = download_scrip_master(st.section("dhan")["scrip_master_url"])
@@ -83,6 +148,7 @@ def cmd_dhan_master(st: Settings, args) -> None:
 
 
 def cmd_dhan_fetch(st: Settings, args) -> None:
+    _require_dhan(st)
     from .data.dhan import DhanClient
     store = _store(st)
     ids = store.read_table("dhan_security_ids")
@@ -262,8 +328,20 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("universe", help="show point-in-time index members on a date")
     s.add_argument("date"); s.add_argument("--list", action="store_true")
     s.add_argument("--universe", choices=["pit", "current"], default="pit")
-    sub.add_parser("dhan-master", help="download Dhan scrip master and map NSE symbols to security ids")
-    s = sub.add_parser("dhan-fetch", help="download/refresh daily OHLCV from Dhan (incremental)")
+    sub.add_parser("providers", help="show data providers and the BRD data settings")
+    s = sub.add_parser("eod", help="free EOD pipeline: NSE bhavcopy, Yahoo cross-check, validate, store")
+    s.add_argument("--start", help="first day (default: day after the last stored day)")
+    s.add_argument("--to", help="last day (default: today in IST)")
+    s.add_argument("--backfill", action="store_true", help="fetch HISTORICAL_DATA_RANGE back from --to (default 5y)")
+    s.add_argument("--symbols", nargs="*", help="limit the Yahoo check and validation to these symbols")
+    s.add_argument("--no-yahoo", action="store_true", help="skip the Yahoo download (rows stay UNVERIFIED)")
+    s = sub.add_parser("validate", help="re-run validation on stored EOD rows (after importing corporate actions)")
+    s.add_argument("--symbols", nargs="*")
+    s = sub.add_parser("nse-masters", help="download NSE company names and symbol changes (for stock search)")
+    s.add_argument("--equity-file", help="use a saved EQUITY_L.csv instead of downloading")
+    s.add_argument("--changes-file", help="use a saved symbolchange.csv instead of downloading")
+    sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
+    s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
     s.add_argument("--to"); s.add_argument("--full", action="store_true", help="refetch from --start")
     s = sub.add_parser("nse-delivery", help="download NSE sec_bhavdata_full delivery files")
@@ -291,6 +369,7 @@ def main(argv: list[str] | None = None) -> None:
     st = load_settings(args.config)
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
+        "providers": cmd_providers, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,

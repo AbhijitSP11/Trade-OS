@@ -82,6 +82,90 @@ export type DataStatus = {
   benchmark_range: [string, string] | null
   corporate_actions: number
   delivery_rows: number
+  eod_last_date: string | null
+  dhan_enabled: boolean
+}
+
+export type QualityStatus = 'VERIFIED' | 'UNVERIFIED' | 'INVALID'
+
+export type Provider = {
+  name: string
+  label: string
+  official: boolean
+  cost: string
+  role: string
+  enabled: boolean
+  note: string
+}
+
+export type Providers = {
+  config: Record<string, string | boolean>
+  providers: Provider[]
+  config_error: string | null
+}
+
+export type RunStep = { step: string; [key: string]: unknown }
+
+export type Quality = {
+  rows: number
+  symbols: number
+  counts: Record<QualityStatus, number>
+  first_date: string | null
+  last_date: string | null
+  by_date: ({ date: string } & Record<QualityStatus, number>)[]
+  top_reasons: { reason: string; rows: number }[]
+  last_run: { kind: string; started: string; finished?: string; steps: RunStep[] } | null
+  usable_statuses: QualityStatus[]
+  tolerance_pct: number
+}
+
+export interface QualityRow extends Record<string, unknown> {
+  id: string
+  date: string
+  symbol: string
+  close: number | null
+  yahoo_close: number | null
+  diff_pct: number | null
+  status: QualityStatus
+  reasons: string
+}
+
+export type StockHit = {
+  symbol: string
+  company: string
+  in_nifty500: boolean
+  first_date: string | null
+  last_date: string | null
+  former: string[]
+  matched_former: string | null
+}
+
+export type StockBar = {
+  date: string
+  symbol: string
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  volume: number | null
+  deliv_pct: number | null
+  split_adj_close: number | null
+  adj_close: number | null
+  yahoo_close: number | null
+  status: QualityStatus | null
+  reasons: string | null
+}
+
+export type StockHistory = {
+  symbol: string
+  company: string
+  former: string[]
+  first_date: string
+  last_date: string
+  days: number
+  counts: Record<string, number>
+  has_splits: boolean
+  bars: StockBar[]
 }
 
 export type Settings = Record<string, Record<string, string | number | boolean>>
@@ -96,6 +180,12 @@ export const api = {
   status: () => get<DataStatus>('/api/status'),
   settings: () => get<Settings>('/api/settings'),
   reports: () => get<ReportListItem[]>('/api/reports'),
+  stocks: (q: string) => get<StockHit[]>(`/api/stocks?q=${encodeURIComponent(q)}`),
+  stock: (symbol: string) => get<StockHistory>(`/api/stocks/${encodeURIComponent(symbol)}`),
+  providers: () => get<Providers>('/api/providers'),
+  quality: () => get<Quality>('/api/quality'),
+  qualityRows: (status: string, symbol: string) =>
+    get<QualityRow[]>(`/api/quality/rows?status=${encodeURIComponent(status)}&symbol=${encodeURIComponent(symbol)}`),
   report: (id: string) => get<Summary>(`/api/reports/${encodeURIComponent(id)}`),
   equity: (id: string) => get<EquityPoint[]>(`/api/reports/${encodeURIComponent(id)}/equity`),
   trades: (id: string) => get<Trade[]>(`/api/reports/${encodeURIComponent(id)}/trades`),

@@ -171,4 +171,15 @@ def data_status(st: Settings) -> dict:
             [str(pd.Timestamp(bench["date"].min()).date()), str(pd.Timestamp(bench["date"].max()).date())],
         "corporate_actions": 0 if ca is None else len(ca),
         "delivery_rows": 0 if dl is None else len(dl),
+        "eod_last_date": _eod_last_date(store),
+        "dhan_enabled": bool(st.data("ENABLE_DHAN")),
     }
+
+
+def _eod_last_date(store: Store) -> str | None:
+    d = store.store / "eod"
+    files = sorted(d.glob("*.parquet")) if d.exists() else []
+    if not files:
+        return None
+    last = pd.read_parquet(files[-1], columns=["date"])["date"].max()
+    return str(pd.Timestamp(last).date())

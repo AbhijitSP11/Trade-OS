@@ -33,6 +33,9 @@ BROWSER_HEADERS = {
 }
 
 
+SERIES_KEPT = ["EQ", "BE", "BZ"]
+
+
 class NseSession:
     def __init__(self, min_seconds: float = 1.5, session: requests.Session | None = None) -> None:
         self.session = session or requests.Session()
@@ -100,6 +103,40 @@ def parse_delivery(text: str) -> pd.DataFrame:
             "deliv_pct": pd.to_numeric(df["DELIV_PER"], errors="coerce"),
         }
     )
+    return out.reset_index(drop=True)
+
+
+def parse_bhavcopy_full(text: str) -> pd.DataFrame:
+    """Full EOD bars from sec_bhavdata_full: actual (unadjusted) OHLC, previous close, volume, delivery.
+
+    PREV_CLOSE is NSE's own reference price. On a split or bonus ex-date NSE adjusts it,
+    so it no longer equals the last stored close; validation uses that as a signal.
+    One row per symbol: EQ is preferred when a symbol trades in several series that day.
+    """
+    df = pd.read_csv(io.StringIO(text), skipinitialspace=True, dtype=str)
+    df.columns = [c.strip().upper() for c in df.columns]
+    df = df.apply(lambda col: col.str.strip())
+    df = df[df["SERIES"].isin(SERIES_KEPT)].copy()
+    num = lambda c: pd.to_numeric(df[c], errors="coerce")  # noqa: E731
+    out = pd.DataFrame(
+        {
+            "date": pd.to_datetime(df["DATE1"], format="%d-%b-%Y"),
+            "symbol": df["SYMBOL"].str.upper(),
+            "series": df["SERIES"],
+            "prev_close": num("PREV_CLOSE"),
+            "open": num("OPEN_PRICE"),
+            "high": num("HIGH_PRICE"),
+            "low": num("LOW_PRICE"),
+            "close": num("CLOSE_PRICE"),
+            "volume": num("TTL_TRD_QNTY"),
+            "turnover_lacs": num("TURNOVER_LACS"),
+            "deliv_qty": num("DELIV_QTY"),
+            "deliv_pct": num("DELIV_PER"),
+        }
+    )
+    out["_rank"] = out["series"].map({s: i for i, s in enumerate(SERIES_KEPT)})
+    out = out.sort_values(["symbol", "_rank"]).drop_duplicates("symbol").drop(columns="_rank")
+    out["source"] = "NSE"
     return out.reset_index(drop=True)
 
 

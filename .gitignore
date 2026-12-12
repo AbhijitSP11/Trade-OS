@@ -8,3 +8,4 @@ data/store/
 data/cache/
 reports/
 config/settings.toml
+data/logs/
