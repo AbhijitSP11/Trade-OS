@@ -10,20 +10,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from .backtest.costs import CostModel
-from .backtest.engine import Backtester, ExecConfig
-from .backtest.metrics import summarize, write_report
-from .backtest.strategy import ScreenConfig
+from . import runs
 from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
-from .risk.rules import RiskConfig
-from .data.universe import PointInTimeUniverse, StaticUniverse, parse_changes, parse_constituents
+from .data.universe import parse_constituents
 
 log = logging.getLogger("tradeos")
 
-CHANGES_FILE = "nifty500_changes.csv"
-CONSTITUENTS_FILE = "ind_nifty500list.csv"
+CHANGES_FILE = runs.CHANGES_FILE
+CONSTITUENTS_FILE = runs.CONSTITUENTS_FILE
 
 
 def _d(s: str) -> date:
@@ -34,21 +30,11 @@ def _store(st: Settings) -> Store:
     return Store(st.data_dir)
 
 
-# ---- universe ------------------------------------------------------------------
-
-def load_universe(store: Store, mode: str = "pit") -> PointInTimeUniverse:
-    cpath = store.manual / CONSTITUENTS_FILE
-    if not cpath.exists():
-        sys.exit(f"Missing {cpath}. Download the Nifty 500 list from niftyindices.com and run "
-                 f"`tradeos import-constituents FILE`.")
-    current = parse_constituents(cpath.read_text())
-    if mode == "current":
-        return StaticUniverse(current)
-    chpath = store.manual / CHANGES_FILE
-    if not chpath.exists():
-        sys.exit(f"Missing {chpath}. Copy config/nifty500_changes.template.csv there and fill it in "
-                 f"from NSE Indices press releases, or run with --universe current (biased).")
-    return PointInTimeUniverse(current, parse_changes(chpath.read_text()))
+def load_universe(store: Store, mode: str = "pit"):
+    try:
+        return runs.load_universe(store, mode)
+    except runs.SetupError as e:
+        sys.exit(str(e))
 
 
 # ---- commands --------------------------------------------------------------------
@@ -186,62 +172,30 @@ def cmd_check_data(st: Settings, args) -> None:
     print("no issues found" if not issues else f"{issues} issues")
 
 
-def build_backtester(st: Settings, prices, universe, dividends) -> Backtester:
-    return Backtester(
-        prices=prices,
-        universe=universe,
-        risk=RiskConfig.from_settings(
-            st.section("portfolio"), st.section("exits")),
-        screen=ScreenConfig.from_settings(st.section("screen"), st.section("universe")),
-        costs=CostModel.from_settings(st.section("costs")),
-        execution=ExecConfig.from_settings(st.section("execution")),
-        starting_capital=float(st.section("portfolio")["starting_capital"]),
-        dividends=dividends,
-    )
-
-
-def _report(st: Settings, result, benchmark, notes, tag: str) -> Path:
-    summary = summarize(result.equity, result.trades, benchmark)
-    out = st.reports_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}"
-    write_report(out, result, summary, notes)
+def _print_report(out: Path) -> None:
     print((out / "summary.md").read_text())
     print(f"report: {out}")
-    return out
 
 
 def cmd_backtest(st: Settings, args) -> None:
-    store = _store(st)
-    universe = load_universe(store, args.universe)
-    prices = {s: store.read_ohlcv(s) for s in universe.all_symbols_ever()}
-    have = {s: p for s, p in prices.items() if p is not None}
-    if not have:
-        sys.exit("No price data. Run `tradeos dhan-fetch` first, or try `tradeos demo`.")
-    notes = [f"Universe mode: {args.universe}"]
-    if args.universe == "current":
-        notes.append("WARNING: today's index list applied to the past. Results carry survivorship bias.")
-    missing = sorted(set(prices) - set(have))
-    if missing:
-        notes.append(f"{len(missing)} past/present members have no price data; survivorship gap remains for them.")
-    bench = store.read_table("benchmark_tri")
-    if bench is None:
-        notes.append("No Nifty 50 TRI imported; no benchmark comparison.")
-    divs = store.read_table("corporate_actions")
-    if divs is None:
-        notes.append("No corporate actions imported; dividends not credited.")
-    bt = build_backtester(st, have, universe, divs)
-    result = bt.run(args.start, args.to)
-    _report(st, result, bench, notes, args.universe)
+    try:
+        _print_report(runs.run_backtest(st, args.start, args.to, args.universe))
+    except runs.SetupError as e:
+        sys.exit(str(e))
 
 
 def cmd_demo(st: Settings, args) -> None:
-    from .synthetic import make_dataset
-    prices, current, changes, divs, bench = make_dataset(seed=args.seed)
-    ch_text = changes.to_csv(index=False)
-    universe = PointInTimeUniverse(current, parse_changes(ch_text))
-    bt = build_backtester(st, prices, universe, divs)
-    result = bt.run(args.start, args.to)
-    notes = ["SYNTHETIC DATA. Random walks, not real stocks. This only shows the engine works."]
-    _report(st, result, bench, notes, "demo")
+    _print_report(runs.run_demo(st, args.start, args.to, args.seed))
+
+
+def cmd_serve(st: Settings, args) -> None:
+    try:
+        import uvicorn
+    except ImportError:
+        sys.exit('The UI needs extra packages: pip install -e ".[ui]"')
+    from .api import create_app
+    print(f"Trade OS dashboard: http://{args.host}:{args.port}")
+    uvicorn.run(create_app(st), host=args.host, port=args.port, log_level="warning")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -273,6 +227,8 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("demo", help="run the backtest on SYNTHETIC data (no API key needed)")
     s.add_argument("--start", default="2017-01-01"); s.add_argument("--to", default="2026-11-30")
     s.add_argument("--seed", type=int, default=7)
+    s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
@@ -281,7 +237,7 @@ def main(argv: list[str] | None = None) -> None:
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve,
     }[args.cmd](st, args)
 
 
