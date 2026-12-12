@@ -122,6 +122,8 @@ def create_app(st: Settings) -> FastAPI:
 
         @app.get("/{path:path}")
         def spa(path: str):
+            if path.startswith("api/") or path == "api":
+                raise HTTPException(404, "not found")
             f = UI_DIST / path
             if path and f.is_file() and UI_DIST in f.resolve().parents:
                 return FileResponse(f)
