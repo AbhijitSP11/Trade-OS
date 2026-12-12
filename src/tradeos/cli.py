@@ -289,6 +289,23 @@ def cmd_serve(st: Settings, args) -> None:
     uvicorn.run(create_app(st), host=args.host, port=args.port, log_level="warning")
 
 
+def ui_install_reason(ui: Path) -> str | None:
+    """Why the UI's Node packages need (re)installing, or None if they look complete.
+
+    Checks for Vite itself, not just the node_modules folder: a half-finished or old install
+    leaves the folder behind without the `vite` command ("'vite' is not recognized").
+    """
+    nm = ui / "node_modules"
+    if not nm.exists():
+        return "first run"
+    if not (nm / "vite" / "package.json").exists():
+        return "Vite is missing"
+    lock, installed = ui / "package-lock.json", nm / ".package-lock.json"
+    if lock.exists() and (not installed.exists() or lock.stat().st_mtime > installed.stat().st_mtime):
+        return "package list changed"
+    return None
+
+
 def cmd_dev(st: Settings, args) -> None:
     """Development mode: Vite with hot reload for the UI, and an API that restarts on changes."""
     import os
@@ -299,9 +316,14 @@ def cmd_dev(st: Settings, args) -> None:
     if npm is None:
         sys.exit("Node.js is needed for UI hot reload (https://nodejs.org, version 20.19 or newer). "
                  "Without it, use: tradeos serve --reload")
-    if not (ui / "node_modules").exists():
-        print("Installing UI packages (first run only)...")
-        subprocess.run([npm, "install"], cwd=ui, check=True)
+    reason = ui_install_reason(ui)
+    if reason:
+        print(f"Installing UI packages ({reason})...")
+        try:
+            subprocess.run([npm, "install"], cwd=ui, check=True)
+        except subprocess.CalledProcessError:
+            sys.exit("npm install failed in the ui folder. Run `cd ui; npm install` to see the error, "
+                     "or use `tradeos serve --reload` (no hot reload, needs no Node packages).")
     env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
     vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
     print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")
