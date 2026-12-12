@@ -1,0 +1,5 @@
+# Nifty 500 membership changes, one row per stock per change. Source: NSE Indices press releases
+# (niftyindices.com > Resources > Press Releases / Index changes). effective_date = first trading day it applies.
+# action: add | remove | rename (rename: symbol = new symbol, old_symbol = previous symbol)
+# Lines starting with # are ignored. Add one row per stock below the header.
+effective_date,action,symbol,industry,old_symbol,source

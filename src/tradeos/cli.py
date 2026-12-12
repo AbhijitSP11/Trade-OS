@@ -1,0 +1,301 @@
+"""Command line entry point: `tradeos <command>`. Run `tradeos -h` for the list."""
+from __future__ import annotations
+
+import argparse
+import logging
+import shutil
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+
+from . import runs
+from .config import Settings, load_settings
+from .data.ratelimit import RateLimiter
+from .data.store import Store
+from .data.universe import parse_constituents
+
+log = logging.getLogger("tradeos")
+
+CHANGES_FILE = runs.CHANGES_FILE
+CONSTITUENTS_FILE = runs.CONSTITUENTS_FILE
+
+
+def _d(s: str) -> date:
+    return datetime.strptime(s, "%Y-%m-%d").date()
+
+
+def _store(st: Settings) -> Store:
+    return Store(st.data_dir)
+
+
+def load_universe(store: Store, mode: str = "pit"):
+    try:
+        return runs.load_universe(store, mode)
+    except runs.SetupError as e:
+        sys.exit(str(e))
+
+
+# ---- commands --------------------------------------------------------------------
+
+def cmd_init(st: Settings, args) -> None:
+    store = _store(st)
+    user_cfg = st.root / "config" / "settings.toml"
+    if not user_cfg.exists():
+        shutil.copy(st.root / "config" / "settings.example.toml", user_cfg)
+        print(f"created {user_cfg}")
+    env = st.root / ".env"
+    if not env.exists():
+        shutil.copy(st.root / ".env.example", env)
+        print(f"created {env}: add your Dhan client id and access token")
+    tmpl = st.root / "config" / "nifty500_changes.template.csv"
+    dest = store.manual / CHANGES_FILE
+    if not dest.exists():
+        shutil.copy(tmpl, dest)
+        print(f"created {dest}: fill in index changes from NSE Indices press releases")
+    print(f"data folder: {store.data_dir}")
+
+
+def cmd_import_constituents(st: Settings, args) -> None:
+    store = _store(st)
+    text = Path(args.file).read_text()
+    df = parse_constituents(text)
+    (store.manual / CONSTITUENTS_FILE).write_text(text)
+    print(f"imported {len(df)} constituents, {df['industry'].nunique()} industries")
+
+
+def cmd_universe(st: Settings, args) -> None:
+    uni = load_universe(_store(st), args.universe)
+    m = sorted(uni.members(args.date))
+    print(f"{len(m)} members on {args.date}")
+    if args.list:
+        print("\n".join(m))
+
+
+def cmd_dhan_master(st: Settings, args) -> None:
+    from .data.dhan import download_scrip_master, nse_equity_ids
+    store = _store(st)
+    master = download_scrip_master(st.section("dhan")["scrip_master_url"])
+    ids = nse_equity_ids(master)
+    store.write_table("dhan_security_ids", ids)
+    print(f"saved {len(ids)} NSE equity security ids")
+
+
+def cmd_dhan_fetch(st: Settings, args) -> None:
+    from .data.dhan import DhanClient
+    store = _store(st)
+    ids = store.read_table("dhan_security_ids")
+    if ids is None:
+        sys.exit("Run `tradeos dhan-master` first.")
+    idmap = dict(zip(ids["symbol"], ids["security_id"]))
+    if args.symbols:
+        symbols = [s.upper() for s in args.symbols]
+    else:
+        symbols = load_universe(store, "pit").all_symbols_ever()
+    cfg = st.section("dhan")
+    limiter = RateLimiter(cfg["max_requests_per_second"], cfg["max_requests_per_day"],
+                          state_file=store.data_dir / "cache" / "dhan_ratelimit.json")
+    client = DhanClient(st.dhan_client_id or "", st.dhan_access_token or "", limiter, cfg["base_url"])
+    end = _d(args.to) if args.to else date.today()
+    missing = []
+    try:
+        for i, sym in enumerate(symbols, 1):
+            sid = idmap.get(sym)
+            if sid is None:
+                missing.append(sym)
+                continue
+            last = store.last_date(sym)
+            start = (last.date() + timedelta(days=1)) if (last is not None and not args.full) else _d(args.start)
+            if start > end:
+                continue
+            df = client.daily_candles(sid, start, end)
+            if not df.empty:
+                store.write_ohlcv(sym, df)
+            print(f"[{i}/{len(symbols)}] {sym}: +{len(df)} bars (requests today: {limiter.used_today})")
+    finally:
+        limiter.flush()
+    if missing:
+        print(f"\n{len(missing)} symbols have no Dhan security id (likely delisted or renamed). "
+              f"They cannot be backtested from Dhan data and are a remaining survivorship gap:")
+        print(", ".join(missing))
+        store.write_table("missing_dhan_ids", pd.DataFrame({"symbol": missing}))
+
+
+def cmd_nse_delivery(st: Settings, args) -> None:
+    from .data.nse import NseSession, fetch_delivery_range
+    store = _store(st)
+    cfg = st.section("nse")
+    nse = NseSession(cfg["min_seconds_between_requests"])
+    df = fetch_delivery_range(nse, _d(args.start), _d(args.to), cfg["delivery_url_template"])
+    if df.empty:
+        print("no delivery files fetched (holidays, or NSE blocked the request)")
+        return
+    all_ = store.append_table("delivery", df, ["date", "symbol", "series"])
+    print(f"fetched {len(df)} rows; delivery table now {len(all_)} rows")
+
+
+def cmd_import_corp_actions(st: Settings, args) -> None:
+    from .data.nse import parse_corporate_actions
+    store = _store(st)
+    frames = [parse_corporate_actions(Path(f).read_text()) for f in args.files]
+    df = pd.concat(frames, ignore_index=True)
+    all_ = store.append_table("corporate_actions", df, ["symbol", "ex_date", "kind", "value"])
+    print(f"parsed {len(df)} events ({df['kind'].value_counts().to_dict()}); table now {len(all_)} rows")
+
+
+def cmd_import_tri(st: Settings, args) -> None:
+    from .data.benchmark import parse_tri
+    store = _store(st)
+    df = pd.concat([parse_tri(Path(f).read_text()) for f in args.files])
+    all_ = store.append_table("benchmark_tri", df, ["date"]).sort_values("date")
+    store.write_table("benchmark_tri", all_)
+    print(f"benchmark has {len(all_)} days, {all_['date'].min().date()} to {all_['date'].max().date()}")
+
+
+def cmd_check_data(st: Settings, args) -> None:
+    from .data.nse import find_unadjusted_splits
+    store = _store(st)
+    ca = store.read_table("corporate_actions")
+    syms = store.ohlcv_symbols()
+    print(f"{len(syms)} symbols with prices")
+    issues = 0
+    for sym in syms:
+        df = store.read_ohlcv(sym)
+        bad = df[(df["high"] < df["low"]) | (df["close"] <= 0)]
+        if len(bad):
+            print(f"{sym}: {len(bad)} malformed bars"); issues += 1
+        if ca is not None:
+            flagged = find_unadjusted_splits(df, ca, sym)
+            if flagged:
+                print(f"{sym}: price looks NOT split/bonus adjusted on {[str(d.date()) for d in flagged]}"); issues += 1
+    print("no issues found" if not issues else f"{issues} issues")
+
+
+def _print_report(out: Path) -> None:
+    print((out / "summary.md").read_text())
+    print(f"report: {out}")
+
+
+def cmd_backtest(st: Settings, args) -> None:
+    try:
+        _print_report(runs.run_backtest(st, args.start, args.to, args.universe))
+    except runs.SetupError as e:
+        sys.exit(str(e))
+
+
+def cmd_demo(st: Settings, args) -> None:
+    _print_report(runs.run_demo(st, args.start, args.to, args.seed))
+
+
+def _uvicorn():
+    try:
+        import uvicorn
+    except ImportError:
+        sys.exit('The UI needs extra packages: pip install -e ".[ui]"')
+    return uvicorn
+
+
+def _run_api_with_reload(args, log_level: str = "info") -> None:
+    """Restart the API whenever Python code or the settings file changes."""
+    import os
+    uvicorn = _uvicorn()
+    if args.config:
+        os.environ["TRADEOS_CONFIG"] = str(Path(args.config).resolve())
+    from .config import ROOT
+    uvicorn.run(
+        "tradeos.api:app_factory", factory=True, host=args.host, port=args.port,
+        reload=True,
+        reload_dirs=[str(ROOT / "src" / "tradeos"), str(ROOT / "config")],
+        reload_includes=["*.py", "*.toml"],
+        log_level=log_level,
+    )
+
+
+def cmd_serve(st: Settings, args) -> None:
+    if args.reload:
+        print(f"Trade OS dashboard: http://{args.host}:{args.port} (API restarts on code or settings changes)")
+        _run_api_with_reload(args, "warning")
+        return
+    uvicorn = _uvicorn()
+    from .api import create_app
+    print(f"Trade OS dashboard: http://{args.host}:{args.port}")
+    uvicorn.run(create_app(st), host=args.host, port=args.port, log_level="warning")
+
+
+def cmd_dev(st: Settings, args) -> None:
+    """Development mode: Vite with hot reload for the UI, and an API that restarts on changes."""
+    import os
+    import subprocess
+    from .config import ROOT
+    ui = ROOT / "ui"
+    npm = shutil.which("npm")
+    if npm is None:
+        sys.exit("Node.js is needed for UI hot reload (https://nodejs.org, version 20.19 or newer). "
+                 "Without it, use: tradeos serve --reload")
+    if not (ui / "node_modules").exists():
+        print("Installing UI packages (first run only)...")
+        subprocess.run([npm, "install"], cwd=ui, check=True)
+    env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
+    vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
+    print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")
+    print("Press Ctrl+C to stop both.\n")
+    try:
+        _run_api_with_reload(args)
+    finally:
+        vite.terminate()
+        try:
+            vite.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            vite.kill()
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="tradeos", description="Trade OS Phase 1: data, backtests (paper only).")
+    p.add_argument("--config", help="settings TOML (default config/settings.toml or the example)")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init", help="create settings.toml, .env and the index-changes file")
+    s = sub.add_parser("import-constituents", help="import the current Nifty 500 CSV from niftyindices.com")
+    s.add_argument("file")
+    s = sub.add_parser("universe", help="show point-in-time index members on a date")
+    s.add_argument("date"); s.add_argument("--list", action="store_true")
+    s.add_argument("--universe", choices=["pit", "current"], default="pit")
+    sub.add_parser("dhan-master", help="download Dhan scrip master and map NSE symbols to security ids")
+    s = sub.add_parser("dhan-fetch", help="download/refresh daily OHLCV from Dhan (incremental)")
+    s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
+    s.add_argument("--to"); s.add_argument("--full", action="store_true", help="refetch from --start")
+    s = sub.add_parser("nse-delivery", help="download NSE sec_bhavdata_full delivery files")
+    s.add_argument("--start", required=True); s.add_argument("--to", required=True)
+    s = sub.add_parser("import-corp-actions", help="import NSE corporate actions CSV(s)")
+    s.add_argument("files", nargs="+")
+    s = sub.add_parser("import-tri", help="import Nifty 50 TRI CSV(s) from niftyindices.com")
+    s.add_argument("files", nargs="+")
+    sub.add_parser("check-data", help="sanity-check stored prices (malformed bars, unadjusted splits)")
+    s = sub.add_parser("backtest", help="run the swing backtest on stored data")
+    s.add_argument("--start", default="2016-01-01"); s.add_argument("--to", default=str(date.today()))
+    s.add_argument("--universe", choices=["pit", "current"], default="pit")
+    s = sub.add_parser("demo", help="run the backtest on SYNTHETIC data (no API key needed)")
+    s.add_argument("--start", default="2017-01-01"); s.add_argument("--to", default="2026-11-30")
+    s.add_argument("--seed", type=int, default=7)
+    s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--reload", action="store_true", help="restart the API when code or settings change")
+    s = sub.add_parser("dev", help="development mode: UI hot reload (Vite) plus auto-restarting API")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--ui-port", type=int, default=5173)
+
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
+    st = load_settings(args.config)
+    {
+        "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
+        "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
+        "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
+    }[args.cmd](st, args)
+
+
+if __name__ == "__main__":
+    main()

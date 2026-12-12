@@ -1,0 +1,112 @@
+// Typed client for the local Trade OS API (src/tradeos/api.py).
+
+export type ReportListItem = {
+  id: string
+  tag: string
+  created: string | null
+  synthetic: boolean
+  start: string | null
+  end: string | null
+  cagr_pct: number | null
+  max_drawdown_pct: number | null
+  trades: number | null
+  benchmark_cagr_pct: number | null
+}
+
+export type Summary = {
+  id: string
+  start: string
+  end: string
+  start_equity: number
+  end_equity: number
+  total_return_pct: number
+  cagr_pct: number
+  max_drawdown_pct: number
+  sharpe: number | null
+  avg_exposure_pct: number
+  trades: number
+  win_rate_pct?: number
+  avg_win_pct?: number
+  avg_loss_pct?: number
+  expectancy_pct?: number
+  profit_factor?: number | null
+  avg_days_held?: number
+  total_costs?: number
+  total_dividends?: number
+  exit_reasons?: Record<string, number>
+  benchmark_total_return_pct?: number
+  benchmark_cagr_pct?: number
+  benchmark_max_drawdown_pct?: number
+  excess_cagr_pct?: number
+  missing_data_symbols?: string[]
+  notes?: string[]
+  meta?: { tag: string; created: string; params: Record<string, unknown> }
+}
+
+export type EquityPoint = {
+  date: string
+  cash: number
+  invested: number
+  equity: number
+  positions: number
+  drawdown_pct: number
+  benchmark?: number | null
+}
+
+export interface Trade extends Record<string, unknown> {
+  symbol: string
+  sector: string
+  signal_date: string
+  entry_date: string
+  entry_price: number
+  exit_date: string
+  exit_price: number
+  qty: number
+  days_held: number
+  exit_reason: string
+  gross_return_pct: number
+  costs: number
+  dividends: number
+  pnl: number
+  return_pct: number
+  id?: string
+}
+
+export type DataStatus = {
+  dhan_credentials: boolean
+  price_symbols: number
+  price_last_date: string | null
+  constituents: number
+  index_changes: number
+  benchmark_days: number
+  benchmark_range: [string, string] | null
+  corporate_actions: number
+  delivery_rows: number
+}
+
+export type Settings = Record<string, Record<string, string | number | boolean>>
+
+async function get<T>(path: string): Promise<T> {
+  const r = await fetch(path)
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+  return r.json() as Promise<T>
+}
+
+export const api = {
+  status: () => get<DataStatus>('/api/status'),
+  settings: () => get<Settings>('/api/settings'),
+  reports: () => get<ReportListItem[]>('/api/reports'),
+  report: (id: string) => get<Summary>(`/api/reports/${encodeURIComponent(id)}`),
+  equity: (id: string) => get<EquityPoint[]>(`/api/reports/${encodeURIComponent(id)}/equity`),
+  trades: (id: string) => get<Trade[]>(`/api/reports/${encodeURIComponent(id)}/trades`),
+  runBacktest: async (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean }) => {
+    const r = await fetch('/api/backtests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await r.json()
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+    return data as { id: string }
+  },
+}
