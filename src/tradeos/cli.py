@@ -10,20 +10,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from .backtest.costs import CostModel
-from .backtest.engine import Backtester, ExecConfig
-from .backtest.metrics import summarize, write_report
-from .backtest.strategy import ScreenConfig
+from . import runs
 from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
-from .risk.rules import RiskConfig
-from .data.universe import PointInTimeUniverse, StaticUniverse, parse_changes, parse_constituents
+from .data.universe import parse_constituents
 
 log = logging.getLogger("tradeos")
 
-CHANGES_FILE = "nifty500_changes.csv"
-CONSTITUENTS_FILE = "ind_nifty500list.csv"
+CHANGES_FILE = runs.CHANGES_FILE
+CONSTITUENTS_FILE = runs.CONSTITUENTS_FILE
 
 
 def _d(s: str) -> date:
@@ -34,21 +30,11 @@ def _store(st: Settings) -> Store:
     return Store(st.data_dir)
 
 
-# ---- universe ------------------------------------------------------------------
-
-def load_universe(store: Store, mode: str = "pit") -> PointInTimeUniverse:
-    cpath = store.manual / CONSTITUENTS_FILE
-    if not cpath.exists():
-        sys.exit(f"Missing {cpath}. Download the Nifty 500 list from niftyindices.com and run "
-                 f"`tradeos import-constituents FILE`.")
-    current = parse_constituents(cpath.read_text())
-    if mode == "current":
-        return StaticUniverse(current)
-    chpath = store.manual / CHANGES_FILE
-    if not chpath.exists():
-        sys.exit(f"Missing {chpath}. Copy config/nifty500_changes.template.csv there and fill it in "
-                 f"from NSE Indices press releases, or run with --universe current (biased).")
-    return PointInTimeUniverse(current, parse_changes(chpath.read_text()))
+def load_universe(store: Store, mode: str = "pit"):
+    try:
+        return runs.load_universe(store, mode)
+    except runs.SetupError as e:
+        sys.exit(str(e))
 
 
 # ---- commands --------------------------------------------------------------------
@@ -186,62 +172,82 @@ def cmd_check_data(st: Settings, args) -> None:
     print("no issues found" if not issues else f"{issues} issues")
 
 
-def build_backtester(st: Settings, prices, universe, dividends) -> Backtester:
-    return Backtester(
-        prices=prices,
-        universe=universe,
-        risk=RiskConfig.from_settings(
-            st.section("portfolio"), st.section("exits")),
-        screen=ScreenConfig.from_settings(st.section("screen"), st.section("universe")),
-        costs=CostModel.from_settings(st.section("costs")),
-        execution=ExecConfig.from_settings(st.section("execution")),
-        starting_capital=float(st.section("portfolio")["starting_capital"]),
-        dividends=dividends,
-    )
-
-
-def _report(st: Settings, result, benchmark, notes, tag: str) -> Path:
-    summary = summarize(result.equity, result.trades, benchmark)
-    out = st.reports_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}"
-    write_report(out, result, summary, notes)
+def _print_report(out: Path) -> None:
     print((out / "summary.md").read_text())
     print(f"report: {out}")
-    return out
 
 
 def cmd_backtest(st: Settings, args) -> None:
-    store = _store(st)
-    universe = load_universe(store, args.universe)
-    prices = {s: store.read_ohlcv(s) for s in universe.all_symbols_ever()}
-    have = {s: p for s, p in prices.items() if p is not None}
-    if not have:
-        sys.exit("No price data. Run `tradeos dhan-fetch` first, or try `tradeos demo`.")
-    notes = [f"Universe mode: {args.universe}"]
-    if args.universe == "current":
-        notes.append("WARNING: today's index list applied to the past. Results carry survivorship bias.")
-    missing = sorted(set(prices) - set(have))
-    if missing:
-        notes.append(f"{len(missing)} past/present members have no price data; survivorship gap remains for them.")
-    bench = store.read_table("benchmark_tri")
-    if bench is None:
-        notes.append("No Nifty 50 TRI imported; no benchmark comparison.")
-    divs = store.read_table("corporate_actions")
-    if divs is None:
-        notes.append("No corporate actions imported; dividends not credited.")
-    bt = build_backtester(st, have, universe, divs)
-    result = bt.run(args.start, args.to)
-    _report(st, result, bench, notes, args.universe)
+    try:
+        _print_report(runs.run_backtest(st, args.start, args.to, args.universe))
+    except runs.SetupError as e:
+        sys.exit(str(e))
 
 
 def cmd_demo(st: Settings, args) -> None:
-    from .synthetic import make_dataset
-    prices, current, changes, divs, bench = make_dataset(seed=args.seed)
-    ch_text = changes.to_csv(index=False)
-    universe = PointInTimeUniverse(current, parse_changes(ch_text))
-    bt = build_backtester(st, prices, universe, divs)
-    result = bt.run(args.start, args.to)
-    notes = ["SYNTHETIC DATA. Random walks, not real stocks. This only shows the engine works."]
-    _report(st, result, bench, notes, "demo")
+    _print_report(runs.run_demo(st, args.start, args.to, args.seed))
+
+
+def _uvicorn():
+    try:
+        import uvicorn
+    except ImportError:
+        sys.exit('The UI needs extra packages: pip install -e ".[ui]"')
+    return uvicorn
+
+
+def _run_api_with_reload(args, log_level: str = "info") -> None:
+    """Restart the API whenever Python code or the settings file changes."""
+    import os
+    uvicorn = _uvicorn()
+    if args.config:
+        os.environ["TRADEOS_CONFIG"] = str(Path(args.config).resolve())
+    from .config import ROOT
+    uvicorn.run(
+        "tradeos.api:app_factory", factory=True, host=args.host, port=args.port,
+        reload=True,
+        reload_dirs=[str(ROOT / "src" / "tradeos"), str(ROOT / "config")],
+        reload_includes=["*.py", "*.toml"],
+        log_level=log_level,
+    )
+
+
+def cmd_serve(st: Settings, args) -> None:
+    if args.reload:
+        print(f"Trade OS dashboard: http://{args.host}:{args.port} (API restarts on code or settings changes)")
+        _run_api_with_reload(args, "warning")
+        return
+    uvicorn = _uvicorn()
+    from .api import create_app
+    print(f"Trade OS dashboard: http://{args.host}:{args.port}")
+    uvicorn.run(create_app(st), host=args.host, port=args.port, log_level="warning")
+
+
+def cmd_dev(st: Settings, args) -> None:
+    """Development mode: Vite with hot reload for the UI, and an API that restarts on changes."""
+    import os
+    import subprocess
+    from .config import ROOT
+    ui = ROOT / "ui"
+    npm = shutil.which("npm")
+    if npm is None:
+        sys.exit("Node.js is needed for UI hot reload (https://nodejs.org, version 20.19 or newer). "
+                 "Without it, use: tradeos serve --reload")
+    if not (ui / "node_modules").exists():
+        print("Installing UI packages (first run only)...")
+        subprocess.run([npm, "install"], cwd=ui, check=True)
+    env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
+    vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
+    print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")
+    print("Press Ctrl+C to stop both.\n")
+    try:
+        _run_api_with_reload(args)
+    finally:
+        vite.terminate()
+        try:
+            vite.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            vite.kill()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -273,6 +279,12 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("demo", help="run the backtest on SYNTHETIC data (no API key needed)")
     s.add_argument("--start", default="2017-01-01"); s.add_argument("--to", default="2026-11-30")
     s.add_argument("--seed", type=int, default=7)
+    s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--reload", action="store_true", help="restart the API when code or settings change")
+    s = sub.add_parser("dev", help="development mode: UI hot reload (Vite) plus auto-restarting API")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--ui-port", type=int, default=5173)
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
@@ -281,7 +293,7 @@ def main(argv: list[str] | None = None) -> None:
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 
