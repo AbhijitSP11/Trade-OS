@@ -8,10 +8,12 @@ import { Results } from './pages/Results'
 import { Run } from './pages/Run'
 import { Data } from './pages/Data'
 import { Quality } from './pages/Quality'
+import { Lookup } from './pages/Lookup'
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
   const [report, setReport] = useUrlState('report', '')
+  const [stock, setStock] = useUrlState('stock', '')
   const [reports, setReports] = useState<ReportListItem[] | null>(null)
   const [status, setStatus] = useState<DataStatus | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -51,6 +53,7 @@ export default function App() {
               <TabList value={tab} onChange={setTab} aria-label="Sections">
                 <Tab value="results" label="Results" />
                 <Tab value="run" label="Run" />
+                <Tab value="stock" label="Stock lookup" />
                 <Tab value="quality" label="Data quality" />
                 <Tab value="data" label="Setup" />
               </TabList>
@@ -68,6 +71,7 @@ export default function App() {
         {tab === 'run' && (
           <Run canRunReal={canRunReal} onDone={async (id) => { await refresh(); setReport(id); setTab('results') }} />
         )}
+        {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
         {tab === 'quality' && <Quality />}
         {tab === 'data' && <Data status={status} error={serverError} />}
       </main>

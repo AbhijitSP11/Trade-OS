@@ -130,6 +130,44 @@ export interface QualityRow extends Record<string, unknown> {
   reasons: string
 }
 
+export type StockHit = {
+  symbol: string
+  company: string
+  in_nifty500: boolean
+  first_date: string | null
+  last_date: string | null
+  former: string[]
+  matched_former: string | null
+}
+
+export type StockBar = {
+  date: string
+  symbol: string
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  volume: number | null
+  deliv_pct: number | null
+  split_adj_close: number | null
+  adj_close: number | null
+  yahoo_close: number | null
+  status: QualityStatus | null
+  reasons: string | null
+}
+
+export type StockHistory = {
+  symbol: string
+  company: string
+  former: string[]
+  first_date: string
+  last_date: string
+  days: number
+  counts: Record<string, number>
+  has_splits: boolean
+  bars: StockBar[]
+}
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -142,6 +180,8 @@ export const api = {
   status: () => get<DataStatus>('/api/status'),
   settings: () => get<Settings>('/api/settings'),
   reports: () => get<ReportListItem[]>('/api/reports'),
+  stocks: (q: string) => get<StockHit[]>(`/api/stocks?q=${encodeURIComponent(q)}`),
+  stock: (symbol: string) => get<StockHistory>(`/api/stocks/${encodeURIComponent(symbol)}`),
   providers: () => get<Providers>('/api/providers'),
   quality: () => get<Quality>('/api/quality'),
   qualityRows: (status: string, symbol: string) =>

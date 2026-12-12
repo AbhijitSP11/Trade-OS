@@ -19,6 +19,7 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 | Backtester | `tradeos backtest`: next-day-open entries, gap-through-stop fills, stop-first on ambiguous bars, time exit, sizing, sector cap, costs, slippage, dividends as cash |
 | Dashboard | `tradeos serve` opens a local web UI: KPIs vs Nifty 50 TRI, equity and drawdown charts, exit breakdown, trades table, run backtests, data-setup checklist |
 | Free EOD pipeline (BRD) | `tradeos eod`: NSE Bhavcopy (primary) -> Yahoo cross-check (secondary) -> validate (VERIFIED / UNVERIFIED / INVALID) -> store actual and adjusted prices. Raw files kept. Dhan and Moneycontrol off. |
+| Stock lookup | Search by symbol, company name or former symbol; price and volume chart, daily rows with quality status. `tradeos nse-masters` loads company names and symbol changes. |
 | Data quality page | Status counts, last 30 days, reasons, rows to review, data sources, last run log |
 | Not yet | Paper-trading loop, Telegram, Groww holdings, fundamentals |
 
@@ -86,6 +87,9 @@ of the same name (for example in `.env`). Defaults: `DATA_MODE=EOD`, `PRIMARY_EO
    Task Scheduler if you like.
 4. After importing corporate actions, `tradeos validate` recomputes statuses and adjusted prices.
 5. Open the **Data quality** tab.
+6. `tradeos nse-masters` downloads NSE's company list and symbol-change file, so **Stock lookup** can find a
+   stock by company name or by a symbol it used before (its history under the old symbol is joined on).
+   If NSE blocks the download, save the files in a browser and pass `--equity-file` / `--changes-file`.
 
 What the statuses mean: **VERIFIED** = passes sanity checks and Yahoo's close agrees within 0.5%;
 **UNVERIFIED** = looks sane but nothing confirms it (no Yahoo row, a mismatch, an unexplained >20% move, or a

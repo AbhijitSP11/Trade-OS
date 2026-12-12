@@ -110,6 +110,33 @@ def create_app(st: Settings) -> FastAPI:
         out["id"] = out["symbol"] + ":" + out["date"]
         return _records(out.round({"close": 2, "yahoo_close": 2, "diff_pct": 2}))
 
+    lookup_cache: dict = {}
+
+    def _index():
+        from . import lookup
+        from .data.store import Store
+        store = Store(st.data_dir)
+        files = list((store.store / "eod").glob("*.parquet")) + [store.store / "equity_list.parquet",
+                 store.store / "symbol_changes.parquet", store.manual / runs.CONSTITUENTS_FILE]
+        stamp = tuple(sorted((f.name, f.stat().st_mtime) for f in files if f.exists()))
+        if lookup_cache.get("stamp") != stamp:
+            lookup_cache.update(stamp=stamp, idx=lookup.build_index(st))
+        return lookup_cache["idx"]
+
+    @app.get("/api/stocks")
+    def stock_search(q: str = "", limit: int = 12):
+        from . import lookup
+        return lookup.search(_index(), q, max(1, min(limit, 50)))
+
+    @app.get("/api/stocks/{symbol}")
+    def stock_history(symbol: str):
+        from . import lookup
+        h = lookup.history(st, symbol, _index())
+        if h is None:
+            raise HTTPException(404, f"no stored NSE data for {symbol.upper()}. Run tradeos eod first.")
+        h["bars"] = _records(h["bars"].round(4))
+        return h
+
     @app.get("/api/reports")
     def reports():
         return runs.list_reports(st)
