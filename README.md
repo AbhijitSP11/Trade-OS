@@ -17,16 +17,27 @@ client calls only read-only data endpoints. The risk rules are plain determinist
 | Point-in-time Nifty 500 | Built from today's list plus a hand-kept change log (`data/manual/nifty500_changes.csv`) |
 | Nifty 50 TRI benchmark | `tradeos import-tri` imports the niftyindices CSV |
 | Backtester | `tradeos backtest`: next-day-open entries, gap-through-stop fills, stop-first on ambiguous bars, time exit, sizing, sector cap, costs, slippage, dividends as cash |
-| Not yet | Paper-trading loop, dashboard, Telegram, Groww holdings, fundamentals |
+| Dashboard | `tradeos serve` opens a local web UI: KPIs vs Nifty 50 TRI, equity and drawdown charts, exit breakdown, trades table, run backtests, data-setup checklist |
+| Not yet | Paper-trading loop, Telegram, Groww holdings, fundamentals |
 
 ## Setup
 
 ```bash
 git clone https://github.com/AbhijitSP11/Trade-OS.git && cd Trade-OS
 python3 -m venv .venv && source .venv/bin/activate     # Python 3.11+
-pip install -e ".[dev]"
-pytest -q                                               # 30 tests
+pip install -e ".[dev,ui]"
+pytest -q
 tradeos init                                            # creates config/settings.toml, .env, data/manual/
+```
+
+On Windows (PowerShell), with Python 3.11+ from python.org or `winget install Python.Python.3.12`:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1      # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -e ".[dev,ui]"
+tradeos init
+tradeos serve
 ```
 
 ## Try it with no data (synthetic)
@@ -37,6 +48,15 @@ tradeos demo
 
 Runs the full engine on random-walk prices. The numbers mean nothing; it only proves the plumbing.
 Reports go to `reports/<timestamp>-demo/` (`summary.md`, `trades.csv`, `equity.csv`, `skipped.csv`).
+
+## Dashboard
+
+```bash
+tradeos serve        # then open http://127.0.0.1:8000
+```
+
+It only listens on your own machine (127.0.0.1). From the page you can run the synthetic demo or a real
+backtest, browse past reports, and see which data inputs are still missing. UI source is in `ui/`.
 
 ## First real backtest
 
@@ -83,7 +103,10 @@ src/tradeos/
   risk/rules.py    deterministic sizing, sector cap, exit rules (shared with paper trading later)
   backtest/        strategy.py (screen), engine.py, costs.py, metrics.py
   synthetic.py     demo data
+  runs.py          backtest/report service shared by CLI and API
+  api.py           local FastAPI for the dashboard (no order endpoints)
   cli.py           `tradeos` command
+ui/                React dashboard (built files in ui/dist)
 tests/
 ```
 

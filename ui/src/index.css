@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+/* Design tokens. Swap these for the shared design system once it is connected. */
+@theme {
+  --color-bg: #0b0f14;
+  --color-panel: #121821;
+  --color-panel-2: #18202b;
+  --color-line: #232d3b;
+  --color-ink: #e6edf3;
+  --color-muted: #8b98a8;
+  --color-accent: #4f8cff;
+  --color-up: #22c55e;
+  --color-down: #ef4444;
+  --color-warn: #f59e0b;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-bg text-ink font-sans antialiased; }
+.num { font-variant-numeric: tabular-nums; }
