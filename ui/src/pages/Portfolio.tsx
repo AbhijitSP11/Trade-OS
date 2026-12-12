@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
+import type { TableColumn } from '@astryxdesign/core/Table'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Token } from '@astryxdesign/core/Token'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Banner } from '@astryxdesign/core/Banner'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { api, type Holding, type Portfolio as PortfolioData } from '../api'
+import { Panel } from '../components/Panel'
+import { pct, rupees, signClass } from '../format'
+
+const TREND_TOKEN: Record<string, 'green' | 'red' | 'gray'> = { Uptrend: 'green', Downtrend: 'red', Mixed: 'gray', 'Not enough history': 'gray' }
+const CHANGE_LABEL = { new: 'New', sold: 'Sold', added: 'Added', reduced: 'Reduced' }
+const ACCEPT = '.xlsx,.xls,.csv'
+
+const signedPct = (v: number | null | undefined) => <span className={`measured ${signClass(v)}`}>{pct(v, 1, true)}</span>
+const price = (v: number | null | undefined) => (v == null ? '–' : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+
+function Reading({ label, value, sub, cls = '' }: { label: string; value: string; sub?: string; cls?: string }) {
+  return (
+    <div className="px-4 py-3">
+      <div className="label">{label}</div>
+      <div className={`reading-s mt-1 ${cls}`}>{value}</div>
+      {sub && <div className="measured is-muted mt-0.5">{sub}</div>}
+    </div>
+  )
+}
+
+function columns(onOpenStock: (s: string) => void): TableColumn<Holding>[] {
+  return [
+    { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 170 }), sortable: true, renderCell: (h) => (
+      <div className="min-w-0">
+        {h.symbol
+          ? <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(h.symbol!)}>{h.symbol}</button>
+          : <span className="font-medium is-muted">No NSE symbol</span>}
+        <div className="text-xs is-muted truncate">{h.name}</div>
+      </div>) },
+    { key: 'qty', header: 'Qty', width: pixel(72), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{h.qty.toLocaleString('en-IN')}</span> },
+    { key: 'avg_price', header: 'Avg cost', width: pixel(96), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{h.avg_price == null ? 'unknown' : price(h.avg_price)}</span> },
+    { key: 'price', header: 'Price', width: pixel(96), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{price(h.price)}</span> },
+    { key: 'value', header: 'Value', width: pixel(112), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{rupees(h.value)}</span> },
+    { key: 'weight_pct', header: 'Weight', width: pixel(92), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{pct(h.weight_pct, 1)}</span> },
+    { key: 'pnl', header: 'P&L', width: pixel(104), align: 'end', sortable: true, renderCell: (h) => <span className={`measured ${signClass(h.pnl)}`}>{h.pnl == null ? '–' : rupees(h.pnl)}</span> },
+    { key: 'pnl_pct', header: 'P&L %', width: pixel(80), align: 'end', sortable: true, renderCell: (h) => signedPct(h.pnl_pct) },
+    { key: 'ret_1m', header: '1M', width: pixel(72), align: 'end', sortable: true, renderCell: (h) => signedPct(h.ret_1m) },
+    { key: 'ret_1y', header: '1Y', width: pixel(88), align: 'end', sortable: true, renderCell: (h) => signedPct(h.ret_1y) },
+    { key: 'cagr_5y', header: '5Y/yr', width: pixel(76), align: 'end', sortable: true, renderCell: (h) => signedPct(h.cagr_5y) },
+    { key: 'trend', header: 'Trend', width: pixel(112), sortable: true, renderCell: (h) => <Token label={h.trend === 'Not enough history' ? 'Short history' : h.trend} color={TREND_TOKEN[h.trend] ?? 'gray'} size="sm" /> },
+    { key: 'flags', header: 'Flags', width: proportional(2.6, { minWidth: 260 }), renderCell: (h) => (
+      h.flags.length ? <ul className="text-sm space-y-0.5">{h.flags.map((f) => <li key={f}>{f}</li>)}</ul> : <span className="text-sm is-muted">None</span>) },
+  ]
+}
+
+export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => void }) {
+  const [data, setData] = useState<PortfolioData | null>(null)
+  const [asOf, setAsOf] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [upload, setUpload] = useState<{ status: 'success' | 'error'; text: string } | null>(null)
+  const [q, setQ] = useState('')
+  const [only, setOnly] = useState('all')
+
+  const load = useCallback((date = asOf) => {
+    api.portfolio(date).then(setData).catch((e) => setError(String(e)))
+  }, [asOf])
+  useEffect(() => { load() }, [load])
+
+  const onUpload = async (f: File | File[] | null) => {
+    const one = Array.isArray(f) ? f[0] : f
+    if (!one) return
+    try {
+      const r = await api.uploadPortfolio(one)
+      const extra = r.unmatched.length ? ` ${r.unmatched.length} not matched to NSE: ${r.unmatched.join(', ')}.` : ''
+      setUpload({ status: 'success', text: `${r.replaced ? 'Replaced' : 'Added'} the statement as on ${r.as_of}: ${r.holdings} holdings.${extra}` })
+      setAsOf(''); setFile(null); load('')
+    } catch (e) {
+      setUpload({ status: 'error', text: String(e).replace(/^Error: /, '') })
+    }
+  }
+
+  const rows = useMemo(() => (data?.holdings ?? []).filter((h) =>
+    (only === 'all' || (only === 'flagged' && h.flags.length > 0) || (only === 'loss' && (h.pnl ?? 0) < 0)) &&
+    (!q || `${h.symbol ?? ''} ${h.name}`.toLowerCase().includes(q.toLowerCase()))), [data, q, only])
+  const { sortedData, sortConfig } = useTableSortableState<Holding>({ data: rows, defaultSort: [{ sortKey: 'value', direction: 'descending' }] })
+  const sortable = useTableSortable<Holding>(sortConfig)
+  const cols = useMemo(() => columns(onOpenStock), [onOpenStock])
+
+  const uploader = (mode: 'dropzone' | 'input') => (
+    <FileInput label="Upload holdings statement" isLabelHidden={mode === 'input'} mode={mode} accept={ACCEPT} value={file}
+               onChange={(f) => setFile(Array.isArray(f) ? f[0] ?? null : f)} changeAction={onUpload} maxSize={5_000_000}
+               placeholder={mode === 'input' ? 'Upload new statement' : undefined}
+               description={mode === 'dropzone' ? 'The Groww "Holdings statement for stocks" export, as .xlsx or .csv. Upload a newer one any time; the same date replaces the old copy.' : undefined}
+               width={mode === 'input' ? 260 : '100%'} />
+  )
+
+  if (error) return <Banner status="error" title="Could not load the portfolio" description={error} collapsible={false} />
+  if (!data) return <Skeleton height={420} />
+
+  const t = data.totals
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-[length:var(--text-xl)]">Portfolio</h1>
+          {data.as_of && t && (
+            <p className="measured is-muted mt-1">Statement {data.as_of} · prices to {t.market_date ?? 'statement date'} · stays on this computer</p>
+          )}
+        </div>
+        {data.as_of && (
+          <div className="flex flex-wrap items-end gap-3">
+            {data.snapshots.length > 1 && (
+              <Selector label="Statement date" isLabelHidden size="sm" width={180} value={asOf || data.as_of}
+                        onChange={(v) => setAsOf(v ?? '')}
+                        options={[...data.snapshots].reverse().map((s) => ({ value: s, label: `Statement ${s}` }))} />
+            )}
+            {uploader('input')}
+          </div>
+        )}
+      </div>
+
+      {upload && <Banner status={upload.status} title={upload.status === 'success' ? 'Statement imported' : 'Could not read that file'} description={upload.text} onDismiss={() => setUpload(null)} />}
+
+      {!data.as_of || !t ? (
+        <div className="panel p-6 space-y-4">
+          <EmptyState title="No holdings yet" description="Upload your holdings statement. Trade OS matches each stock to NSE by ISIN, then researches it every day from the NSE data you fetch." />
+          {uploader('dropzone')}
+        </div>
+      ) : (
+        <>
+          <div className="panels grid-cols-2 md:grid-cols-5">
+            <Reading label="Value today" value={rupees(t.value)} cls="is-cool" sub={t.statement_value != null ? `statement ${rupees(t.statement_value)}` : undefined} />
+            <Reading label="Unrealised P&L" value={rupees(t.pnl)} cls={signClass(t.pnl)} sub={`${pct(t.pnl_pct, 1, true)} on ${rupees(t.cost)} cost`} />
+            <Reading label="Today" value={rupees(t.day_change)} cls={signClass(t.day_change)} sub={t.market_date ?? undefined} />
+            <Reading label="Unknown buy price" value={rupees(t.unknown_cost_value)} sub="left out of P&L" />
+            <Reading label="Holdings with flags" value={`${t.flagged} of ${t.holdings}`} sub="see Flags column" />
+          </div>
+
+          <Panel title="Holdings" note="Measurements from NSE data, not advice" bodyClassName="p-2">
+            <div className="flex flex-wrap items-center gap-3 px-2 pb-3 pt-1">
+              <TextInput label="Search holdings" isLabelHidden value={q} onChange={(v) => setQ(v)} placeholder="Symbol or name" width={220} size="sm" />
+              <Selector label="Show" isLabelHidden size="sm" width={180} value={only} onChange={(v) => setOnly(v ?? 'all')}
+                        options={[{ value: 'all', label: 'All holdings' }, { value: 'flagged', label: 'With flags' }, { value: 'loss', label: 'In loss' }]} />
+              <span className="label ml-auto measured">{rows.length} holdings</span>
+            </div>
+            <Table data={sortedData} columns={cols} idKey="id" density="compact" verticalAlign="middle" hasHover plugins={{ sortable }} />
+          </Panel>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Panel title="Where the money is" note="by Nifty 500 industry">
+              <ul className="space-y-3">
+                {(data.sectors ?? []).map((s) => (
+                  <li key={s.sector}>
+                    <div className="mb-1 flex justify-between gap-3 text-sm">
+                      <span>{s.sector}</span>
+                      <span className="measured is-muted">{pct(s.weight_pct, 1)}</span>
+                    </div>
+                    <div className="bar-track"><div className="bar-fill" style={{ width: `${s.weight_pct}%`, background: 'var(--color-cool)' }} /></div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+            <Panel title="Changes" note={data.previous ? `since statement ${data.previous}` : 'upload a newer statement to see changes'}>
+              {data.changes && data.changes.length > 0 ? (
+                <ul className="space-y-2 text-sm">
+                  {data.changes.map((c) => (
+                    <li key={c.isin} className="flex justify-between gap-3">
+                      <span><Token label={CHANGE_LABEL[c.kind]} size="sm" color={c.kind === 'sold' || c.kind === 'reduced' ? 'red' : 'green'} /> <span className="ml-2">{c.name}</span></span>
+                      <span className="measured is-muted">{c.qty_before} → {c.qty_after}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm is-muted">{data.previous ? 'No quantity changes.' : 'This is your first statement.'}</p>}
+              {(data.meta?.warnings?.length ?? 0) > 0 && (
+                <ul className="mt-4 space-y-1 text-sm is-muted">{data.meta!.warnings!.map((w) => <li key={w}>{w}</li>)}</ul>
+              )}
+              <p className="mt-4 text-sm is-muted">
+                A stock with no NSE symbol? Run <code>tradeos nse-masters</code>, or add an <code>isin,symbol</code> row to <code>data/manual/portfolio_symbols.csv</code>.
+              </p>
+            </Panel>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

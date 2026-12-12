@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -136,6 +136,35 @@ def create_app(st: Settings) -> FastAPI:
             raise HTTPException(404, f"no stored NSE data for {symbol.upper()}. Run tradeos eod first.")
         h["bars"] = _records(h["bars"].round(4))
         return h
+
+    @app.get("/api/portfolio")
+    def portfolio(as_of: str = ""):
+        from .portfolio.research import portfolio_report
+        try:
+            rep = portfolio_report(st, as_of or None)
+        except FileNotFoundError:
+            raise HTTPException(404, "no statement for that date")
+        if rep is None:
+            return {"as_of": None, "snapshots": []}
+        h = rep["holdings"]
+        rep["holdings"] = _records(h.drop(columns=["flags"])) if not h.empty else []
+        for row, f in zip(rep["holdings"], h["flags"] if not h.empty else []):
+            row["flags"] = f
+            row["id"] = row["isin"]
+        return rep
+
+    @app.post("/api/portfolio/upload")
+    async def portfolio_upload(file: UploadFile):
+        from .portfolio.research import save_statement
+        from .portfolio.statement import StatementError, parse_statement
+        data = await file.read()
+        if len(data) > 5_000_000:
+            raise HTTPException(413, "file is larger than 5 MB")
+        try:
+            stmt = parse_statement(data, file.filename or "upload.xlsx")
+        except StatementError as e:
+            raise HTTPException(400, str(e))
+        return save_statement(st, stmt, data, file.filename or "upload.xlsx")
 
     @app.get("/api/reports")
     def reports():

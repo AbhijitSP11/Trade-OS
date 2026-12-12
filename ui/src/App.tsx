@@ -9,6 +9,7 @@ import { Run } from './pages/Run'
 import { Data } from './pages/Data'
 import { Quality } from './pages/Quality'
 import { Lookup } from './pages/Lookup'
+import { Portfolio } from './pages/Portfolio'
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
@@ -53,6 +54,7 @@ export default function App() {
               <TabList value={tab} onChange={setTab} aria-label="Sections">
                 <Tab value="results" label="Results" />
                 <Tab value="run" label="Run" />
+                <Tab value="portfolio" label="Portfolio" />
                 <Tab value="stock" label="Stock lookup" />
                 <Tab value="quality" label="Data quality" />
                 <Tab value="data" label="Setup" />
@@ -71,6 +73,7 @@ export default function App() {
         {tab === 'run' && (
           <Run canRunReal={canRunReal} onDone={async (id) => { await refresh(); setReport(id); setTab('results') }} />
         )}
+        {tab === 'portfolio' && <Portfolio onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
         {tab === 'quality' && <Quality />}
         {tab === 'data' && <Data status={status} error={serverError} />}

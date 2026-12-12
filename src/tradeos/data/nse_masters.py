@@ -15,6 +15,7 @@ import re
 import pandas as pd
 
 EQUITY_LIST_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
+ETF_LIST_URL = "https://nsearchives.nseindia.com/content/equities/eq_etfseclist.csv"
 SYMBOL_CHANGE_URL = "https://nsearchives.nseindia.com/content/equities/symbolchange.csv"
 
 
@@ -38,6 +39,17 @@ def parse_equity_list(text: str) -> pd.DataFrame:
         "isin": df[isin_col] if isin_col else "",
         "listed": pd.to_datetime(df[list_col], format="mixed", dayfirst=True, errors="coerce") if list_col else pd.NaT,
     })
+    return out.drop_duplicates("symbol").reset_index(drop=True)
+
+
+def parse_etf_list(text: str) -> pd.DataFrame:
+    """NSE ETF list: Symbol, Underlying, SecurityName, DateofListing, MarketLot, ISINNumber, FaceValue."""
+    df = _clean_cols(pd.read_csv(io.StringIO(text), dtype=str))
+    sym = next(c for c in df.columns if c.replace(" ", "") == "SYMBOL")
+    name = next((c for c in df.columns if "SECURITY" in c and "NAME" in c), None) or next(c for c in df.columns if "NAME" in c)
+    isin = next(c for c in df.columns if "ISIN" in c)
+    out = pd.DataFrame({"symbol": df[sym].str.upper(), "company": df[name], "series": "ETF", "isin": df[isin],
+                        "listed": pd.NaT})
     return out.drop_duplicates("symbol").reset_index(drop=True)
 
 
