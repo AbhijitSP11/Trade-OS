@@ -29,6 +29,13 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh])
 
+  // Pick up new reports and data (a CLI run, or a restarted API) when you come back to the tab.
+  useEffect(() => {
+    const onFocus = () => { refresh() }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refresh])
+
   const selected = report || reports?.[0]?.id || null
   const canRunReal = !!status && status.price_symbols > 0 && status.constituents > 0
 

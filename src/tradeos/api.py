@@ -130,3 +130,13 @@ def create_app(st: Settings) -> FastAPI:
             return FileResponse(UI_DIST / "index.html")
 
     return app
+
+
+def app_factory() -> FastAPI:
+    """Entry point for `uvicorn --factory` (used by `tradeos dev` and `tradeos serve --reload`).
+
+    Settings are read on every (re)start, so edits to config/settings.toml apply on reload.
+    """
+    import os
+    from .config import load_settings
+    return create_app(load_settings(os.environ.get("TRADEOS_CONFIG") or None))

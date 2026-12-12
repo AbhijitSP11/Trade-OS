@@ -188,14 +188,66 @@ def cmd_demo(st: Settings, args) -> None:
     _print_report(runs.run_demo(st, args.start, args.to, args.seed))
 
 
-def cmd_serve(st: Settings, args) -> None:
+def _uvicorn():
     try:
         import uvicorn
     except ImportError:
         sys.exit('The UI needs extra packages: pip install -e ".[ui]"')
+    return uvicorn
+
+
+def _run_api_with_reload(args, log_level: str = "info") -> None:
+    """Restart the API whenever Python code or the settings file changes."""
+    import os
+    uvicorn = _uvicorn()
+    if args.config:
+        os.environ["TRADEOS_CONFIG"] = str(Path(args.config).resolve())
+    from .config import ROOT
+    uvicorn.run(
+        "tradeos.api:app_factory", factory=True, host=args.host, port=args.port,
+        reload=True,
+        reload_dirs=[str(ROOT / "src" / "tradeos"), str(ROOT / "config")],
+        reload_includes=["*.py", "*.toml"],
+        log_level=log_level,
+    )
+
+
+def cmd_serve(st: Settings, args) -> None:
+    if args.reload:
+        print(f"Trade OS dashboard: http://{args.host}:{args.port} (API restarts on code or settings changes)")
+        _run_api_with_reload(args, "warning")
+        return
+    uvicorn = _uvicorn()
     from .api import create_app
     print(f"Trade OS dashboard: http://{args.host}:{args.port}")
     uvicorn.run(create_app(st), host=args.host, port=args.port, log_level="warning")
+
+
+def cmd_dev(st: Settings, args) -> None:
+    """Development mode: Vite with hot reload for the UI, and an API that restarts on changes."""
+    import os
+    import subprocess
+    from .config import ROOT
+    ui = ROOT / "ui"
+    npm = shutil.which("npm")
+    if npm is None:
+        sys.exit("Node.js is needed for UI hot reload (https://nodejs.org, version 20.19 or newer). "
+                 "Without it, use: tradeos serve --reload")
+    if not (ui / "node_modules").exists():
+        print("Installing UI packages (first run only)...")
+        subprocess.run([npm, "install"], cwd=ui, check=True)
+    env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
+    vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
+    print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")
+    print("Press Ctrl+C to stop both.\n")
+    try:
+        _run_api_with_reload(args)
+    finally:
+        vite.terminate()
+        try:
+            vite.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            vite.kill()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -229,6 +281,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--seed", type=int, default=7)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
     s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--reload", action="store_true", help="restart the API when code or settings change")
+    s = sub.add_parser("dev", help="development mode: UI hot reload (Vite) plus auto-restarting API")
+    s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--ui-port", type=int, default=5173)
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
@@ -237,7 +293,7 @@ def main(argv: list[str] | None = None) -> None:
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 

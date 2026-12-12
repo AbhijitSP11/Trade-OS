@@ -55,6 +55,16 @@ Reports go to `reports/<timestamp>-demo/` (`summary.md`, `trades.csv`, `equity.c
 tradeos serve        # then open http://127.0.0.1:8000
 ```
 
+While changing code, use development mode instead:
+
+```bash
+tradeos dev          # then open http://localhost:5173
+```
+
+The UI hot-reloads in the browser as you edit files under `ui/src`, and the API restarts by itself when
+Python code under `src/tradeos` or `config/*.toml` changes. It needs Node.js 20.19 or newer. Without Node,
+`tradeos serve --reload` restarts the API on changes and serves the last built UI.
+
 It only listens on your own machine (127.0.0.1). From the page you can run the synthetic demo or a real
 backtest, browse past reports, and see which data inputs are still missing. UI source is in `ui/`.
 
