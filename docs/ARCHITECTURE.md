@@ -43,6 +43,7 @@ channel was right.
 | Data | `youtube/` | Built | YouTube Data API lists new uploads of followed channels (skips live, private, shorts); Gemini API watches each public video from its link and returns calls, news and strategies as JSON; calls matched to NSE symbols (alias, ticker, then company name) are logged to the journal as source `youtube`, author = channel |
 | Indicators | `screener/` | Built | RSI, MACD, averages, breakouts, 52-week position, returns; cached per data change |
 | Indicators | `patterns/` | Built | 15 candle and chart patterns on daily bars with track records (edge vs any day, found on the first 70% of pre-holdout dates, checked on the rest); look-alike search over every past 20-bar window of every stock, or your own candles from a CSV |
+| Indicators | `patterns/spec.py`, `patterns/library.py` | Built | Your own patterns written as numbers (JSON, from `/chart`): per-candle color, body/wick %, size vs the 20-bar average range, change, gap, volume, engulf/inside, plus trend and average context; vectorized match on every stock, track record with the same 70/30 split and holdout |
 | Indicators | `screener/sectors.py`, `links/` | Built | Sector map; correlation of market-neutral sector moves; lead-lag after unusual moves (proven only if t >= 3 before the split and same sign after); ripple alerts; closest stock peers |
 | Decision | `rules/rulebook.py` | Built | Load, check and version the rulebook |
 | Decision | `rules/scoring.py` | Built | Score 0-100 and verdict per stock, every point shown |
@@ -53,7 +54,7 @@ channel was right.
 | Learning | `backtest/`, `research.py` | Built | Swing backtester, walk-forward compare, checklist, held-back period |
 | Learning | `backtest/rulebook_test.py` | Built | Replay the rulebook at past month-ends (point-in-time prices, members, dated fundamentals); score band and verdict vs 3m/6m/1y excess returns, per-rule pass/fail gap, rank correlation, top-N monthly portfolio after costs; draft-vs-saved compare. Reports in `reports/rulebook/`, logged to `reports/variants.csv` |
 | Interface | `cli.py`, `api.py`, `ui/` | Built, growing | `tradeos <command>`, local API on 127.0.0.1, dashboard tabs |
-| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns` |
+| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns`, `/chart` |
 
 ## Data store
 
@@ -72,6 +73,7 @@ Everything lives under `data/` on your PC. Tables are Parquet; year-partitioned 
 | `store/patterns.parquet` | pattern cards | Named sets of changes, where they came from, proven or not |
 | `store/news.parquet` | news | Headline, source, time, link, sentiment, story thread, sector |
 | `store/research_cache/` | patterns, links | Pattern track records, today's hits and sector links, rebuilt when stored prices change |
+| `manual/chart_patterns/*.json` | you or `/chart` | Your chart patterns as numbers |
 | `manual/fundamentals.csv` | you | Company numbers (template in `config/fundamentals.template.csv`) |
 
 Snapshots start accumulating from the first `tradeos daily` with this version, so the what-changed
@@ -143,7 +145,8 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
    "How these rules did in the past" on the Watchlist tab, with "Test draft against saved rules" in the editor.
    Fundamental rules can only be tested as far back as your dated rows in `data/manual/fundamentals.csv`.
 4. **Patterns and links** (built): `tradeos candles`, `tradeos lookalike`, `tradeos links`, Patterns tab.
-   Chart images are not read; give candles as a CSV (export from your charting tool) instead. Sector links
+   Chart images are not matched as pictures: `/chart` turns a screenshot into a pattern written as numbers
+   (`tradeos chart-pattern`, "My chart patterns" section), or give candles as a CSV to `lookalike`. Sector links
    use market-neutral moves: with few sectors the market average itself carries a follower's move, so a
    strong real link can show a weak mirror image in other sectors.
 5. **YouTube channel calls** (built): `tradeos yt-channel add @handle`, `yt-add URL`, `yt-run`, `yt-calls`, `yt-alias`,

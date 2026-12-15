@@ -451,6 +451,16 @@ export type YouTube = { keys: { youtube: boolean; gemini: boolean }; settings: R
   news: { headline: string; companies: string[]; sector: string; channel_title: string; video_id: string; published: string }[]
   job: { running: boolean; message: string; error: string | null; result: { new: number; processed: number; logged: number; unmatched: number; errors: string[] } | null } }
 
+export type ChartSpec = { slug: string; name: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; source: string
+  context: Record<string, unknown>; candles: Record<string, unknown>[]; saved_at?: string; error?: string }
+export type ChartMatchStat = { n: number; avg: number | null; edge: number | null; up_pct: number | null; base_up_pct: number | null; p10: number | null; p90: number | null }
+export type ChartMatch = { pattern: ChartSpec; matches_total: number; stocks_with_matches: number; stocks_searched: number; cutoff: string; latest: string | null
+  synthetic: boolean; notes: string[]
+  stats: { '5'?: ChartMatchStat; '10'?: ChartMatchStat; '20'?: ChartMatchStat; holds_up?: boolean | null
+    halves?: { split: string | null; find?: { n: number; edge: number | null; t: number | null }; verify?: { n: number; edge: number | null; t: number | null } } }
+  recent: { symbol: string; sector: string; date: string; close: number }[]
+  history: { symbol: string; sector: string; date: string; close: number; ret_5: number | null; ret_10: number | null; ret_20: number | null }[] }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -515,6 +525,10 @@ export const api = {
   lookalike: (symbol: string, bars: number, date: string, demo: boolean) =>
     get<Lookalike>(`/api/lookalike?symbol=${encodeURIComponent(symbol)}&bars=${bars}&demo=${demo}${date ? `&date=${date}` : ''}`),
   lookalikeCsv: (text: string, bars: number, demo: boolean) => post<Lookalike>('/api/lookalike', { text, bars, demo }),
+  chartPatterns: () => get<ChartSpec[]>('/api/chart-patterns'),
+  saveChartPattern: (text: string) => post<ChartSpec>('/api/chart-patterns', { text }),
+  deleteChartPattern: (slug: string) => del(`/api/chart-patterns/${encodeURIComponent(slug)}`),
+  chartPatternMatches: (slug: string, demo: boolean) => get<ChartMatch>(`/api/chart-patterns/${encodeURIComponent(slug)}/matches?demo=${demo}`),
   links: (demo: boolean) => get<Links>(`/api/links?demo=${demo}`),
   peers: (symbol: string, demo: boolean) => get<Peers>(`/api/links/peers/${encodeURIComponent(symbol)}?demo=${demo}`),
   youtube: () => get<YouTube>('/api/youtube'),

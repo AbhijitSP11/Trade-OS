@@ -891,6 +891,55 @@ def cmd_yt_alias(st: Settings, args) -> None:
     print(f"'{args.name}' now means {args.symbol.upper()} for future videos.")
 
 
+def cmd_chart_pattern(st: Settings, args) -> None:
+    """Save, list, delete or search a chart pattern written as numbers (see /chart in Claude Code)."""
+    from .patterns import library
+    from .patterns.spec import SpecError
+    a = args.action
+    try:
+        if a == "add":
+            text = sys.stdin.read() if args.target in ("-", "") else Path(args.target).read_text(encoding="utf-8")
+            s = library.save(st, text)
+            print(f"saved '{s['name']}' as {s['slug']} ({len(s['candles'])} candles). Search it: tradeos chart-pattern match {s['slug']}")
+        elif a == "list":
+            specs = library.all_specs(st)
+            if not specs:
+                print("No saved patterns. In Claude Code, attach a chart screenshot and run /chart.")
+            for s in specs:
+                print(f"{s['slug']:<36} {s.get('direction', ''):<8} {len(s.get('candles', [])):>2} candles  {s.get('error') or s.get('description', '')[:60]}")
+        elif a == "drop":
+            print("deleted" if library.delete(st, args.target) else f"no pattern {args.target}")
+        else:
+            spec = library.load(st, args.target)
+            r = library.match(st, spec, demo=args.demo)
+            _print_chart_match(r)
+    except (SpecError, runs.SetupError) as e:
+        sys.exit(str(e))
+
+
+def _print_chart_match(r: dict) -> None:
+    p, s = r["pattern"], r["stats"]
+    f = lambda v, d=1: "-" if v is None else f"{v:+.{d}f}"  # noqa: E731
+    print(f"'{p['name']}' ({p['direction']}): {r['matches_total']} times in {r['stocks_with_matches']} of "
+          f"{r['stocks_searched']} stocks, outcomes before {r['cutoff']}")
+    if s:
+        print(f"\n{'After':<8}{'Times':>7}{'Avg':>8}{'Edge':>8}{'Up %':>7}{'Any day up %':>14}{'Range 10-90%':>16}")
+        for hz in ("5", "10", "20"):
+            x = s[hz]
+            print(f"{hz + ' days':<8}{x['n']:>7}{f(x['avg']):>8}{f(x['edge']):>8}{(x['up_pct'] or 0):>7.0f}"
+                  f"{(x['base_up_pct'] or 0):>14.0f}{f(x['p10']):>8} to {f(x['p90'])}")
+        hv = s.get("halves", {})
+        if hv.get("find"):
+            print(f"\nFound before {hv['split']}: edge {f(hv['find']['edge'], 2)}% (t {f(hv['find']['t'])}, {hv['find']['n']} times); "
+                  f"after: edge {f(hv['verify']['edge'], 2)}% ({hv['verify']['n']} times). "
+                  f"Track record: {'-' if s.get('holds_up') is None else ('holds up' if s['holds_up'] else 'not proven')}")
+    print(f"\nShowing it in the last 5 sessions to {r['latest']}: {len(r['recent'])}")
+    for m in r["recent"][:30]:
+        print(f"  {m['date']}  {m['symbol']:<14} {m['sector'][:30]}")
+    for n in r.get("notes", []):
+        print(f"Note: {n}")
+
+
 def cmd_variants(st: Settings, args) -> None:
     from .research import read_variants
     v = read_variants(st)
@@ -1116,6 +1165,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--channel"); s.add_argument("--top", type=int, default=60)
     s = sub.add_parser("yt-alias", help="tell Trade OS which NSE symbol a spoken company name means")
     s.add_argument("name"); s.add_argument("symbol")
+    s = sub.add_parser("chart-pattern", help="chart patterns written as numbers: add FILE|-, list, match NAME|FILE, drop NAME")
+    s.add_argument("action", choices=["add", "list", "match", "drop"]); s.add_argument("target", nargs="?", default="")
+    s.add_argument("--demo", action="store_true", help="search SYNTHETIC data")
     s = sub.add_parser("variants", help="list every backtest variant tried (reports/variants.csv)")
     s.add_argument("--strategy", choices=STRATEGY_IDS); s.add_argument("--top", type=int, default=50)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
@@ -1138,7 +1190,7 @@ def main(argv: list[str] | None = None) -> None:
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
         "lookalike": cmd_lookalike, "links": cmd_links,
-        "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
+        "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
         "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
