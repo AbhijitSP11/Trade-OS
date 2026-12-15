@@ -349,12 +349,48 @@ export type Radar = {
   history_summary: RadarSummary[]
 }
 
+export type Verdict = 'Buy candidate' | 'Watch' | 'Not worth it'
+export type RuleInfo = { id: string; label: string; field: string; op: string; value: unknown; points: number; group: string; rule: string }
+export type Rulebook = {
+  version: number | null; label: string; hash: string; source: string; meta: Record<string, string>
+  verdict: { buy_min: number; watch_min: number; missing_data: 'include' | 'exclude'; archive_after_failing_days: number; max_active: number }
+  total_points: number; filters: RuleInfo[]; scores: RuleInfo[]; disqualifiers: RuleInfo[]; warnings: string[]
+}
+export type RulesResponse = {
+  rulebook: Rulebook | null; error: string | null; text: string
+  versions: { version: number; hash: string; name: string; created: string }[]
+  fundamentals_fields: Record<string, string>
+}
+export interface WatchRow extends Record<string, unknown> {
+  entry_id: string; symbol: string; source: 'rules' | 'manual'; added_date: string; added_price: number | null
+  added_rulebook: string; status: 'active' | 'archived'; fail_days: number | null; archived_date: string | null
+  archived_reason: string | null; note: string | null; date: string | null; close: number | null; score: number | null
+  score_if_complete: number | null; verdict: Verdict | null; reason: string | null; incomplete: boolean | null
+  rulebook: string | null; score_change_5d: number | null; days_on_list: number; since_added_pct: number | null
+  bench_since_added_pct: number | null; vs_bench_pct: number | null; company?: string | null; sector?: string | null
+}
+export type WatchlistData = { date: string | null; rulebook: Rulebook; benchmark: string | null; active: WatchRow[]; archived: WatchRow[] }
+export type CheckRow = { id: string; label: string; rule: string; value: unknown; status: 'pass' | 'fail' | 'missing' | 'hit' | 'clear'; group?: string; points?: number; earned?: number }
+export type StockScore = {
+  symbol: string; date: string; close: number; company: string; sector: string | null; score: number; score_if_complete: number
+  verdict: Verdict; reason: string; passes_filters: boolean; incomplete: boolean; disqualified: boolean; rulebook: string
+  breakdown: { filters: CheckRow[]; scores: CheckRow[]; disqualifiers: CheckRow[]; missing: string[] }
+  history: { date: string; entry_id: string; score: number; verdict: Verdict; rulebook: string }[]
+}
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
   return r.json() as Promise<T>
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const data = await r.json()
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+  return data as T
 }
 
 export const api = {
@@ -376,6 +412,13 @@ export const api = {
   sectors: () => get<SectorMap>('/api/sectors'),
   sector: (name: string) => get<SectorDetail>(`/api/sectors/${encodeURIComponent(name)}`),
   radar: () => get<Radar>('/api/radar'),
+  rules: () => get<RulesResponse>('/api/rules'),
+  saveRules: (text: string) => post<Rulebook>('/api/rules', { text }),
+  watchlist: () => get<WatchlistData>('/api/watchlist'),
+  watchStock: (symbol: string) => get<StockScore>(`/api/watchlist/${encodeURIComponent(symbol)}`),
+  watchAdd: (symbol: string, note = '') => post<WatchRow>('/api/watchlist', { symbol, note }),
+  watchDrop: (symbol: string) => post<{ ok: boolean }>(`/api/watchlist/${encodeURIComponent(symbol)}/drop`, {}),
+  watchUpdate: () => post<{ date: string | null; added: string[]; archived: string[]; active: number; rulebook: string }>('/api/watchlist/update', {}),
   providers: () => get<Providers>('/api/providers'),
   quality: () => get<Quality>('/api/quality'),
   qualityRows: (status: string, symbol: string) =>

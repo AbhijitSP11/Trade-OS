@@ -13,6 +13,7 @@ import { Portfolio } from './pages/Portfolio'
 import { Screener } from './pages/Screener'
 import { Sectors } from './pages/Sectors'
 import { Radar } from './pages/Radar'
+import { Watchlist } from './pages/Watchlist'
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
@@ -57,6 +58,7 @@ export default function App() {
               <TabList value={tab} onChange={setTab} aria-label="Sections">
                 <Tab value="results" label="Results" />
                 <Tab value="run" label="Run" />
+                <Tab value="watchlist" label="Watchlist" />
                 <Tab value="portfolio" label="Portfolio" />
                 <Tab value="screener" label="Screener" />
                 <Tab value="sectors" label="Sectors" />
@@ -79,6 +81,7 @@ export default function App() {
         {tab === 'run' && (
           <Run canRunReal={canRunReal} onDone={async (id) => { await refresh(); setReport(id); setTab('results') }} />
         )}
+        {tab === 'watchlist' && <Watchlist onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'portfolio' && <Portfolio onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'screener' && <Screener onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}

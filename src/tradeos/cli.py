@@ -49,6 +49,10 @@ def cmd_init(st: Settings, args) -> None:
     if not env.exists():
         shutil.copy(st.root / ".env.example", env)
         print(f"created {env}: add your Dhan client id and access token")
+    rules = st.root / "config" / "rules.toml"
+    if not rules.exists():
+        shutil.copy(st.root / "config" / "rules.example.toml", rules)
+        print(f"created {rules}: your rulebook (default rules until you change them)")
     tmpl = st.root / "config" / "nifty500_changes.template.csv"
     dest = store.manual / CHANGES_FILE
     if not dest.exists():
@@ -181,6 +185,7 @@ def cmd_daily(st: Settings, args) -> None:
     res = run_radar(st)
     if res["date"]:
         print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
+    _update_watchlist(st)
     from .portfolio.research import snapshots
     from .data.store import Store
     if snapshots(Store(st.data_dir)):
@@ -188,6 +193,99 @@ def cmd_daily(st: Settings, args) -> None:
         _print_portfolio(st)
     else:
         print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
+
+
+def _rulebook(st: Settings):
+    from .rules.rulebook import RulebookError, load_rulebook
+    try:
+        return load_rulebook(st)
+    except RulebookError as e:
+        sys.exit(f"Rulebook problem: {e}")
+
+
+def _update_watchlist(st: Settings) -> None:
+    from .rules.watchlist import update_watchlist
+    rb = _rulebook(st)
+    r = update_watchlist(st, rb)
+    if r["date"]:
+        print(f"watchlist ({rb.label}): {r['active']} active, added {', '.join(r['added']) or 'none'}, "
+              f"archived {', '.join(r['archived']) or 'none'}")
+
+
+def cmd_rules(st: Settings, args) -> None:
+    from .rules.fundamentals import DERIVED, FIELDS
+    from .rules.rulebook import versions
+    rb = _rulebook(st)
+    if args.fields:
+        from .screener.engine import cached_screen
+        scr = cached_screen(st)
+        print("Screener fields:", ", ".join(sorted(c for c in scr.columns if c not in ("symbol", "date", "company"))) or "(run tradeos eod first)")
+        print("Fundamentals (data/manual/fundamentals.csv):")
+        for k, v in {**FIELDS, **DERIVED}.items():
+            print(f"  {k:<22} {v}")
+        return
+    v = rb.verdict
+    print(f"Rulebook {rb.label} from {rb.source}: {rb.meta.get('name', '')}")
+    print(f"Buy candidate at {v['buy_min']}+, Watch at {v['watch_min']}+, missing data: {v['missing_data']}, "
+          f"archive after {v['archive_after_failing_days']} failing sessions, at most {v['max_active']} active\n")
+    for title, rs in (("Filters", rb.filters), ("Score", rb.scores), ("Disqualifiers", rb.disqualifiers)):
+        print(title)
+        for r in rs:
+            pts = f"{r.points:>4g} pts  " if r.kind == "score" else ""
+            print(f"  {pts}{r.label}  [{r.describe()}]")
+        print()
+    for w in rb.warnings:
+        print("warning:", w)
+    print("versions:", ", ".join(f"v{x['version']} ({x['created'][:10]})" for x in versions(st)))
+
+
+def cmd_score(st: Settings, args) -> None:
+    from .rules.watchlist import stock_detail
+    try:
+        d = stock_detail(st, args.symbol)
+    except KeyError:
+        sys.exit(f"{args.symbol.upper()}: no recent NSE data stored for this symbol")
+    print(f"{d['symbol']} {d['company']}  close {d['close']} on {d['date']}  rulebook {d['rulebook']}")
+    print(f"Score {d['score']:g} / 100 (if missing data passed: {d['score_if_complete']:g})  ->  {d['verdict']}: {d['reason']}\n")
+    b = d["breakdown"]
+    mark = {"pass": "ok  ", "fail": "FAIL", "missing": "  ? ", "hit": "HIT ", "clear": "ok  "}
+    for title, key in (("Filters", "filters"), ("Score", "scores"), ("Disqualifiers", "disqualifiers")):
+        print(title)
+        for x in b[key]:
+            pts = f"{x['earned']:>4g}/{x['points']:<3g} " if key == "scores" else ""
+            print(f"  {mark[x['status']]} {pts}{x['label']}  (value: {x['value']})")
+        print()
+
+
+def cmd_watchlist(st: Settings, args) -> None:
+    from .rules.watchlist import watchlist_view
+    if args.update:
+        _update_watchlist(st)
+    v = watchlist_view(st)
+    rows = v["archived"] if args.archived else v["active"]
+    if not rows:
+        sys.exit("Watchlist is empty. Run: tradeos watchlist --update (after tradeos eod)")
+    print(f"{'Archived' if args.archived else 'Active'} watchlist, rulebook {v['rulebook']['label']}, close of {v['date']}. "
+          f"Change since added is compared with {v['benchmark']}.")
+    f = lambda x, s="+.1f": "–" if x is None else format(x, s)
+    print(f"{'Stock':<12} {'Verdict':<14} {'Score':>5} {'5d':>6} {'Added':<10} {'Since':>7} {'vs idx':>7}  Reason")
+    for r in rows:
+        print(f"{r['symbol']:<12} {r['verdict'] or '–':<14} {f(r['score'], '.0f'):>5} {f(r['score_change_5d'], '+.0f'):>6} "
+              f"{r['added_date']:<10} {f(r['since_added_pct']):>7} {f(r['vs_bench_pct']):>7}  {r['reason'] or ''}")
+
+
+def cmd_watch_add(st: Settings, args) -> None:
+    from .rules.watchlist import add_manual
+    try:
+        e = add_manual(st, args.symbol, args.note or "")
+    except ValueError as err:
+        sys.exit(str(err))
+    print(f"added {e['symbol']} at {e['added_price']} on {e['added_date']} (manual; never auto-archived)")
+
+
+def cmd_watch_drop(st: Settings, args) -> None:
+    from .rules.watchlist import drop
+    print("archived" if drop(st, args.symbol) else f"{args.symbol.upper()} is not on the active watchlist")
 
 
 def cmd_screen(st: Settings, args) -> None:
@@ -529,7 +627,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("file")
     s = sub.add_parser("portfolio", help="research the latest holdings and save a report")
     s.add_argument("--as-of", help="statement date YYYY-MM-DD (default: latest)")
-    s = sub.add_parser("daily", help="daily update: tradeos eod, screener, setup radar, then portfolio research")
+    s = sub.add_parser("daily", help="daily update: tradeos eod, screener, setup radar, watchlist, then portfolio research")
     s.add_argument("--no-yahoo", action="store_true")
     s = sub.add_parser("screen", help="run a stock screen on stored NSE data (tradeos screen --list for presets)")
     s.add_argument("--preset", default="breakout")
@@ -540,6 +638,17 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("sectors", help="rank Nifty 500 sectors against the Nifty 50 (1 day to 3 months)")
     s.add_argument("--period", choices=["1d", "1w", "1m", "3m"], default="1m")
     sub.add_parser("radar", help="evening setup radar: setups forming, with trigger, stop and target")
+    s = sub.add_parser("rules", help="show your rulebook (config/rules.toml), its version and any warnings")
+    s.add_argument("--fields", action="store_true", help="list the fields a rule can use")
+    s = sub.add_parser("score", help="score one stock against your rulebook, with every point shown")
+    s.add_argument("symbol")
+    s = sub.add_parser("watchlist", help="show the watchlist: score, verdict, change since added")
+    s.add_argument("--update", action="store_true", help="score today and add/archive first (tradeos daily does this)")
+    s.add_argument("--archived", action="store_true", help="show archived entries instead")
+    s = sub.add_parser("watch-add", help="put a stock on the watchlist by hand")
+    s.add_argument("symbol"); s.add_argument("--note")
+    s = sub.add_parser("watch-drop", help="take a stock off the active watchlist (kept as archived)")
+    s.add_argument("symbol")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
     s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
     s.add_argument("--symbols", nargs="*"); s.add_argument("--start", default="2015-01-01")
@@ -582,7 +691,8 @@ def main(argv: list[str] | None = None) -> None:
     {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
-        "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
+        "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,

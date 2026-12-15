@@ -47,3 +47,25 @@ def test_providers_and_quality_endpoints(client):
     q = client.get("/api/quality").json()
     assert q["rows"] == 0 and q["usable_statuses"] == ["VERIFIED"]
     assert client.get("/api/quality/rows").json() == []
+
+
+def test_rules_and_watchlist_endpoints(tmp_path):
+    from tradeos.config import ROOT
+    st = load_settings()
+    st.raw["paths"] = {"data_dir": str(tmp_path / "data"), "reports_dir": str(tmp_path / "reports")}
+    object.__setattr__(st, "root", tmp_path)
+    (tmp_path / "config").mkdir()
+    text = (ROOT / "config" / "rules.example.toml").read_text()
+    (tmp_path / "config" / "rules.example.toml").write_text(text)
+    c = TestClient(create_app(st))
+    r = c.get("/api/rules").json()
+    assert r["rulebook"]["label"] == "v1" and r["rulebook"]["total_points"] == 100 and "roe" in r["fundamentals_fields"]
+    bad = c.post("/api/rules", json={"text": text.replace('op = "between"', 'op = "~"')})
+    assert bad.status_code == 400 and "op" in bad.json()["detail"]
+    ok = c.post("/api/rules", json={"text": text.replace("buy_min = 70", "buy_min = 72")})
+    assert ok.json()["label"] == "v2" and (tmp_path / "config" / "rules.toml").exists()
+    w = c.get("/api/watchlist").json()
+    assert w["active"] == [] and w["rulebook"]["label"] == "v2"
+    assert c.post("/api/watchlist", json={"symbol": "NOPE"}).status_code == 400
+    assert c.post("/api/watchlist/NOPE/drop").status_code == 404
+    assert c.get("/api/watchlist/NOPE").status_code == 404

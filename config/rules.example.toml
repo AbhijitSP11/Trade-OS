@@ -1,0 +1,221 @@
+# Trade OS rulebook. Copy to config/rules.toml (tradeos init does it) and edit, or edit it on the
+# Watchlist tab. Every change is saved as a new rulebook version (v1, v2, ...), and every score
+# records the version it used, so results from old and new rules are never mixed.
+#
+# Three kinds of rule:
+#   [[filter]]        must pass for a stock to join the watchlist
+#   [[score]]         adds points to the 0-100 score when it passes
+#   [[disqualifier]]  forces "Not worth it" when it is true, whatever the score
+#
+# Each rule: id (unique), label, field, op, value.
+#   op: ">=", "<=", ">", "<", "==", "!=", or "between" (value = [low, high], both included)
+#   field: any screener field (tradeos rules --fields lists them) or a fundamentals column
+#          from data/manual/fundamentals.csv (see config/fundamentals.template.csv).
+# A rule whose field has no value for a stock is "missing": it neither passes nor fails.
+#
+# These are the DEFAULT rules, waiting for your own. Change anything.
+
+[meta]
+name = "Default positional rulebook"
+profile = "positional"            # 3 to 12 month holds; the swing settings in settings.toml are unchanged
+notes = "Defaults proposed on 15 Dec 2026, to be replaced by Abhijit's rules."
+
+[verdict]
+buy_min = 70                      # score at or above this, complete data, no disqualifier: Buy candidate
+watch_min = 50                    # score at or above this: Watch; below: Not worth it
+missing_data = "include"          # "include": a stock with missing filter data can join, flagged incomplete
+                                  #   (it can never be a Buy candidate until the data is there)
+                                  # "exclude": missing filter data keeps it off the watchlist
+archive_after_failing_days = 10   # a rules-added stock that fails a filter this many sessions in a row is archived
+max_active = 50                   # most stocks on the active watchlist; the highest scores join first
+
+# ---- filters: what must be true before you look at a stock ----------------------------------
+
+[[filter]]
+id = "nifty500"
+label = "Nifty 500 member"
+field = "in_nifty500"
+op = "=="
+value = true
+
+[[filter]]
+id = "liquidity"
+label = "At least Rs 10 cr traded per day (20-day average)"
+field = "traded_value_cr"
+op = ">="
+value = 10.0
+
+[[filter]]
+id = "above_200dma"
+label = "Price above its 200-day average"
+field = "above_sma200"
+op = "=="
+value = true
+
+[[filter]]
+id = "near_high"
+label = "Within 25% of its 52-week high"
+field = "from_52w_high_pct"
+op = ">="
+value = -25.0
+
+[[filter]]
+id = "roe"
+label = "ROE at least 15%"
+field = "roe"
+op = ">="
+value = 15.0
+
+[[filter]]
+id = "debt"
+label = "Debt/equity at most 0.5"
+field = "debt_equity"
+op = "<="
+value = 0.5
+
+[[filter]]
+id = "sales_growth"
+label = "Sales growth at least 10% a year over 3 years"
+field = "sales_growth_3y"
+op = ">="
+value = 10.0
+
+[[filter]]
+id = "pledge"
+label = "Promoter pledge under 5%"
+field = "promoter_pledge_pct"
+op = "<"
+value = 5.0
+
+# ---- score: 40 trend, 40 business quality and growth, 20 valuation ----------------------------
+
+[[score]]
+id = "long_trend"
+group = "Trend"
+label = "Above a rising 200-day average"
+field = "sma200_rising"
+op = "=="
+value = true
+points = 10
+
+[[score]]
+id = "mid_trend"
+group = "Trend"
+label = "Above the 50-day average"
+field = "above_sma50"
+op = "=="
+value = true
+points = 8
+
+[[score]]
+id = "momentum_3m"
+group = "Trend"
+label = "Up at least 10% in 3 months"
+field = "ret_3m"
+op = ">="
+value = 10.0
+points = 8
+
+[[score]]
+id = "close_to_high"
+group = "Trend"
+label = "Within 10% of the 52-week high"
+field = "from_52w_high_pct"
+op = ">="
+value = -10.0
+points = 7
+
+[[score]]
+id = "healthy_rsi"
+group = "Trend"
+label = "RSI(14) between 50 and 70"
+field = "rsi14"
+op = "between"
+value = [50.0, 70.0]
+points = 7
+
+[[score]]
+id = "high_roe"
+group = "Quality and growth"
+label = "ROE at least 20%"
+field = "roe"
+op = ">="
+value = 20.0
+points = 10
+
+[[score]]
+id = "sales_growth_fast"
+group = "Quality and growth"
+label = "Sales growth at least 15% a year (3 years)"
+field = "sales_growth_3y"
+op = ">="
+value = 15.0
+points = 10
+
+[[score]]
+id = "profit_growth_fast"
+group = "Quality and growth"
+label = "Profit growth at least 15% a year (3 years)"
+field = "profit_growth_3y"
+op = ">="
+value = 15.0
+points = 10
+
+[[score]]
+id = "low_debt"
+group = "Quality and growth"
+label = "Debt/equity at most 0.3"
+field = "debt_equity"
+op = "<="
+value = 0.3
+points = 5
+
+[[score]]
+id = "promoter_skin"
+group = "Quality and growth"
+label = "Promoters hold at least 50%"
+field = "promoter_holding_pct"
+op = ">="
+value = 50.0
+points = 5
+
+[[score]]
+id = "pe_below_own_avg"
+group = "Valuation"
+label = "P/E at or below its own 5-year average"
+field = "pe_vs_5y_avg"
+op = "<="
+value = 1.0
+points = 10
+
+[[score]]
+id = "peg"
+group = "Valuation"
+label = "PEG at most 1.5"
+field = "peg"
+op = "<="
+value = 1.5
+points = 10
+
+# ---- disqualifiers: any one of these means Not worth it ------------------------------------
+
+[[disqualifier]]
+id = "heavy_pledge"
+label = "Promoter pledge above 10%"
+field = "promoter_pledge_pct"
+op = ">"
+value = 10.0
+
+[[disqualifier]]
+id = "heavy_debt"
+label = "Debt/equity above 2"
+field = "debt_equity"
+op = ">"
+value = 2.0
+
+[[disqualifier]]
+id = "penny"
+label = "Price under Rs 50"
+field = "close"
+op = "<"
+value = 50.0
