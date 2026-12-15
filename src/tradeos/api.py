@@ -59,6 +59,17 @@ class CompareRequest(BaseModel):
     use_holdout: bool = False
 
 
+class RulebookTestRequest(BaseModel):
+    start: str = Field("2016-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str = Field("2026-11-30", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    universe: str = Field("pit", pattern="^(pit|current)$")
+    demo: bool = False
+    use_holdout: bool = False
+    top_n: int = Field(5, ge=1, le=50)
+    rules_text: str | None = Field(None, max_length=200_000)
+    compare_text: str | None = Field(None, max_length=200_000)
+
+
 def create_app(st: Settings) -> FastAPI:
     app = FastAPI(title="Trade OS", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
     # The Vite dev server runs on 5173 during UI development.
@@ -428,6 +439,47 @@ def create_app(st: Settings) -> FastAPI:
     @app.get("/api/compare/status")
     def compare_status():
         return dict(job)
+
+    rjob: dict = {"running": False, "message": "", "id": None, "error": None}
+
+    @app.post("/api/rulebook-tests")
+    def start_rulebook_test(req: RulebookTestRequest):
+        """Replays the rulebook at past month-ends in the background; poll /api/rulebook-tests/status."""
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a backtest is already running")
+        rjob.update(running=True, message="starting", id=None, error=None)
+
+        def work():
+            try:
+                out = runs.rulebook_test(st, req.start, req.end, req.universe, demo=req.demo, use_holdout=req.use_holdout,
+                                         top_n=req.top_n, rules_text=req.rules_text, compare_text=req.compare_text,
+                                         progress=lambda m: rjob.update(message=m))
+                rjob.update(id=out.name, message="done")
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                rjob.update(error=str(e))
+            finally:
+                rjob.update(running=False)
+                run_lock.release()
+
+        threading.Thread(target=work, daemon=True).start()
+        return dict(rjob)
+
+    @app.get("/api/rulebook-tests/status")
+    def rulebook_test_status():
+        return dict(rjob)
+
+    @app.get("/api/rulebook-tests")
+    def rulebook_tests():
+        from .backtest.rulebook_test import list_runs
+        return list_runs(st)
+
+    @app.get("/api/rulebook-tests/{run_id}")
+    def rulebook_test_result(run_id: str):
+        from .backtest.rulebook_test import read_run
+        try:
+            return read_run(st, run_id)
+        except FileNotFoundError:
+            raise HTTPException(404, "run not found")
 
     if UI_DIST.exists():
         app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")

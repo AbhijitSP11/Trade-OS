@@ -403,6 +403,22 @@ export type NewsItem = { id: string; symbol: string; title: string; url: string;
 export type NewsData = { sector?: string | null; items: NewsItem[]; stocks: { symbol: string; headlines: number; avg_sentiment: number; positive: number; negative: number; latest: string }[]
   sectors: { sector: string; headlines: number; stocks: number; avg_sentiment: number }[]; related: { symbol: string; headlines: number; avg_sentiment: number; latest_title: string }[] }
 
+export type GroupStat = { band?: string; verdict?: string; observations: number
+  avg_excess_3m: number | null; avg_excess_6m: number | null; avg_excess_1y: number | null
+  avg_ret_3m: number | null; avg_ret_6m: number | null; avg_ret_1y: number | null; beat_pct_1y: number | null }
+export type RuleStat = { id: string; kind: string; label: string; points: number; measure: string; n_true: number; n_false: number
+  missing_pct: number; avg_when_true: number | null; avg_when_false: number | null; difference: number | null; t_stat: number | null }
+export type IcStat = { mean: number; months: number; positive_pct: number } | null
+export type RulebookPortfolio = { months: number; top_n: number; cagr_pct: number | null; benchmark_cagr_pct: number | null
+  max_drawdown_pct: number | null; monthly_hit_pct: number | null; sharpe: number | null; empty_months: number }
+export type RulebookRunItem = { id: string; rulebook: string; start: string; end: string; created: string; synthetic: boolean
+  cagr_pct: number | null; compare_to: string | null }
+export type RulebookRun = { id: string; rulebook: string; rulebook_hash: string; start: string; end: string; month_ends: number
+  stocks: number; observations: number; bands: GroupStat[]; verdicts: GroupStat[]; rules: RuleStat[]
+  ic: Record<string, IcStat>; portfolio: RulebookPortfolio; notes: string[]
+  curve: { date: string; picks: string; held: number; return_pct: number; equity: number; benchmark_equity: number | null }[]
+  compare?: { rulebook: string; bands: GroupStat[]; verdicts: GroupStat[]; rules: RuleStat[]; ic: Record<string, IcStat>; portfolio: RulebookPortfolio } }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -456,6 +472,11 @@ export const api = {
   curves: (id: string) => get<CompareCurves>(`/api/reports/${encodeURIComponent(id)}/curves`),
   strategies: () => get<Strategies>('/api/strategies'),
   compareStatus: () => get<CompareJob>('/api/compare/status'),
+  rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
+  rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),
+  rulebookTestStatus: () => get<CompareJob>('/api/rulebook-tests/status'),
+  startRulebookTest: (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean; use_holdout: boolean
+    top_n: number; compare_text: string | null }) => post<CompareJob>('/api/rulebook-tests', body),
   startCompare: async (body: { start: string; end: string; universe: 'pit' | 'current'; demo: boolean; use_holdout: boolean }) => {
     const r = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await r.json()

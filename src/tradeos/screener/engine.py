@@ -25,58 +25,72 @@ def latest_snapshot(bars: pd.DataFrame) -> dict | None:
     """Indicators for one symbol's last bar. bars: date-sorted, split-adjusted OHLCV."""
     if len(bars) < 30:
         return None
-    c, h, l, v = bars["close"], bars["high"], bars["low"], bars["volume"].astype(float)
+    return snapshots_at(bars, [len(bars) - 1])[0]
+
+
+def snapshots_at(bars: pd.DataFrame, positions: list[int]) -> list[dict | None]:
+    """Indicators as they stood at each row position (no look-ahead: row i uses rows 0..i only).
+    Series are computed once, so sampling many past dates (rulebook backtest) stays fast."""
+    c, h, l, v = bars["close"].reset_index(drop=True), bars["high"].reset_index(drop=True), \
+        bars["low"].reset_index(drop=True), bars["volume"].astype(float).reset_index(drop=True)
     s20, s50, s200 = sma(c, 20), sma(c, 50), sma(c, 200)
     r = rsi(c)
     m_line, m_sig, m_hist = macd(c)
     vavg = v.shift(1).rolling(20, min_periods=20).mean()
     hi55 = c.shift(1).rolling(55, min_periods=55).max()
     hi20 = c.shift(1).rolling(20, min_periods=20).max()
-    w = min(len(bars), 252)
-    hi52, lo52 = h.iloc[-w:].max(), l.iloc[-w:].min()
-    last = len(bars) - 1
-
-    def at(s, i=last):
-        x = s.iloc[i]
-        return None if pd.isna(x) else float(x)
-
-    def ret(n):
-        return None if len(c) <= n else float((c.iloc[-1] / c.iloc[-1 - n] - 1) * 100)
-
     golden = crossed_above(s50, s200)
     death = crossed_above(s200, s50)
     macd_up = crossed_above(m_line, m_sig)
-    close = float(c.iloc[-1])
-    sma200_20ago = at(s200, last - 20) if last >= 20 else None
-    return {
-        "close": close,
-        "day_pct": ret(1), "ret_1w": ret(5), "ret_1m": ret(21), "ret_3m": ret(63), "ret_1y": ret(252),
-        "sma20": at(s20), "sma50": at(s50), "sma200": at(s200),
-        "above_sma20": None if at(s20) is None else close > at(s20),
-        "above_sma50": None if at(s50) is None else close > at(s50),
-        "above_sma200": None if at(s200) is None else close > at(s200),
-        "sma200_rising": None if at(s200) is None or sma200_20ago is None else at(s200) > sma200_20ago,
-        "golden_cross_days": days_since(golden), "death_cross_days": days_since(death),
-        "rsi14": at(r),
-        "macd": at(m_line), "macd_signal": at(m_sig), "macd_hist": at(m_hist),
-        "macd_above_signal": None if at(m_hist) is None else at(m_hist) > 0,
-        "macd_cross_days": days_since(macd_up),
-        "volume": float(v.iloc[-1]),
-        "volume_ratio": None if at(vavg) in (None, 0) else float(v.iloc[-1] / at(vavg)),
-        "traded_value_cr": float((c * v).iloc[-20:].mean() / 1e7),
-        "high_52w": float(hi52), "low_52w": float(lo52),
-        "from_52w_high_pct": float((close / hi52 - 1) * 100),
-        "from_52w_low_pct": float((close / lo52 - 1) * 100),
-        "breakout_55": None if at(hi55) is None else close > at(hi55),
-        "breakout_20": None if at(hi20) is None else close > at(hi20),
-        "prior_high_55": at(hi55), "prior_high_20": at(hi20),
-        "high_10": float(h.iloc[-10:].max()), "low_10": float(l.iloc[-10:].min()),
-        "range_10_pct": float((h.iloc[-10:].max() / l.iloc[-10:].min() - 1) * 100),
-        "low_5": float(l.iloc[-5:].min()),
-        "day_high": float(h.iloc[-1]), "day_low": float(l.iloc[-1]),
-        "rsi14_prev": at(r, last - 1) if last >= 1 else None,
-        "history_days": int(len(bars)),
-    }
+    tv = (c * v).rolling(20, min_periods=1).mean() / 1e7
+    out: list[dict | None] = []
+    for last in positions:
+        if last < 29 or last >= len(c):
+            out.append(None)
+            continue
+
+        def at(s, i=last):
+            x = s.iloc[i]
+            return None if pd.isna(x) else float(x)
+
+        def ret(n):
+            return None if last < n else float((c.iloc[last] / c.iloc[last - n] - 1) * 100)
+
+        w = min(last + 1, 252)
+        hi52, lo52 = h.iloc[last + 1 - w:last + 1].max(), l.iloc[last + 1 - w:last + 1].min()
+        close = float(c.iloc[last])
+        sma200_20ago = at(s200, last - 20) if last >= 20 else None
+        sl = slice(last - 9, last + 1)
+        out.append({
+            "close": close,
+            "day_pct": ret(1), "ret_1w": ret(5), "ret_1m": ret(21), "ret_3m": ret(63), "ret_1y": ret(252),
+            "sma20": at(s20), "sma50": at(s50), "sma200": at(s200),
+            "above_sma20": None if at(s20) is None else close > at(s20),
+            "above_sma50": None if at(s50) is None else close > at(s50),
+            "above_sma200": None if at(s200) is None else close > at(s200),
+            "sma200_rising": None if at(s200) is None or sma200_20ago is None else at(s200) > sma200_20ago,
+            "golden_cross_days": days_since(golden.iloc[:last + 1]), "death_cross_days": days_since(death.iloc[:last + 1]),
+            "rsi14": at(r),
+            "macd": at(m_line), "macd_signal": at(m_sig), "macd_hist": at(m_hist),
+            "macd_above_signal": None if at(m_hist) is None else at(m_hist) > 0,
+            "macd_cross_days": days_since(macd_up.iloc[:last + 1]),
+            "volume": float(v.iloc[last]),
+            "volume_ratio": None if at(vavg) in (None, 0) else float(v.iloc[last] / at(vavg)),
+            "traded_value_cr": float(tv.iloc[last]),
+            "high_52w": float(hi52), "low_52w": float(lo52),
+            "from_52w_high_pct": float((close / hi52 - 1) * 100),
+            "from_52w_low_pct": float((close / lo52 - 1) * 100),
+            "breakout_55": None if at(hi55) is None else close > at(hi55),
+            "breakout_20": None if at(hi20) is None else close > at(hi20),
+            "prior_high_55": at(hi55), "prior_high_20": at(hi20),
+            "high_10": float(h.iloc[sl].max()), "low_10": float(l.iloc[sl].min()),
+            "range_10_pct": float((h.iloc[sl].max() / l.iloc[sl].min() - 1) * 100),
+            "low_5": float(l.iloc[last - 4:last + 1].min()),
+            "day_high": float(h.iloc[last]), "day_low": float(l.iloc[last]),
+            "rsi14_prev": at(r, last - 1) if last >= 1 else None,
+            "history_days": int(last + 1),
+        })
+    return out
 
 
 def trend_label(row: dict) -> str:
