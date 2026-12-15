@@ -4,6 +4,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { TextArea } from '@astryxdesign/core/TextArea'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { api, type YouTube as YouTubeData, type YtCall } from '../api'
 import { Panel } from '../components/Panel'
@@ -65,7 +66,7 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel title="Channels you follow" note="Each evening, tradeos daily reads their new videos">
-          <AddChannel enabled={data.keys.youtube} onAdded={(t) => { setNotice({ ok: true, text: `Following ${t}.` }); load() }} />
+          <AddChannel onAdded={(t, pending) => { setNotice({ ok: true, text: pending ? `Saved ${t}. Its details and videos are fetched on the first run after YOUTUBE_API_KEY is set.` : `Following ${t}.` }); load() }} />
           {data.channels.length === 0
             ? <p className="mt-3 text-sm is-muted">No channels yet. Add one by its @handle or link.</p>
             : <table className="mt-3 w-full text-sm [&_td]:px-2 [&_th]:px-2">
@@ -73,20 +74,26 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
                   <th className="font-normal text-right">Calls</th><th className="font-normal">Calls right (graded)</th><th /></tr></thead>
                 <tbody>{data.channels.map((c) => (
                   <tr key={c.channel_id} className={`border-t border-[var(--color-rule)] ${c.active ? '' : 'is-muted'}`}>
-                    <td className="py-1"><span className="font-medium">{c.title}</span> <span className="is-muted">{c.handle}</span></td>
+                    <td className="py-1"><span className="font-medium">{c.title}</span> {c.handle !== c.title && <span className="is-muted">{c.handle}</span>}
+                      {' '}<Token size="sm" label={c.pending ? 'Waiting for key' : c.active ? 'Active' : 'Paused'} color={c.pending ? 'yellow' : c.active ? 'blue' : 'gray'} /></td>
                     <td className="text-right measured">{c.read}/{c.videos}</td>
                     <td className="text-right measured">{c.logged}{c.unmatched ? <span className="is-muted"> +{c.unmatched}?</span> : null}</td>
                     <td className="measured pl-3">{(cards.get(c.title) ?? []).map((x) => (
                       <span key={x.h} className="mr-3">{x.h} {pct(x.right, 0)} <span className={signClass(x.excess)}>({pct(x.excess, 1, true)})</span> <span className="is-muted">n{x.graded}</span></span>
                     ))}{!cards.get(c.title) && <span className="is-muted">nothing graded yet</span>}</td>
-                    <td className="text-right">{c.active && <Button label="Stop" size="sm" variant="secondary" onClick={async () => { await api.ytDropChannel(c.channel_id); load() }} />}</td>
+                    <td className="text-right whitespace-nowrap">
+                      {c.active
+                        ? <Button label="Pause" size="sm" variant="secondary" onClick={async () => { await api.ytPauseChannel(c.channel_id); load() }} />
+                        : <Button label="Resume" size="sm" variant="secondary" onClick={async () => { await api.ytResumeChannel(c.channel_id); load() }} />}
+                      {' '}<Button label="Remove" size="sm" variant="secondary" onClick={async () => { await api.ytRemoveChannel(c.channel_id); setNotice({ ok: true, text: `Removed ${c.title}. Calls already logged stay in the journal.` }); load() }} />
+                    </td>
                   </tr>))}
                 </tbody>
               </table>}
         </Panel>
         <Panel title="Read videos now" note={`Up to ${data.settings.max_videos_per_run} per run, ${data.settings.max_minutes_per_day} minutes a day (free tier)`}>
           <div className="space-y-3">
-            <AddVideo onAdded={(t) => { setNotice({ ok: true, text: `Queued ${t}.` }); load() }} />
+            <AddVideos onAdded={(t) => { setNotice({ ok: true, text: t }); load() }} />
             <div className="flex items-center gap-3">
               <Button label={j.running ? 'Reading…' : 'Find and read new videos'} variant="primary" size="sm" isDisabled={j.running || !data.keys.gemini} onClick={run} />
               {j.running && <span className="text-sm measured is-muted" aria-live="polite">{j.message}</span>}
@@ -111,14 +118,18 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
           {data.videos.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No videos yet.</p> : (
             <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
               <thead><tr className="is-muted text-left"><th className="font-normal py-1 px-2">Published</th><th className="font-normal">Channel</th><th className="font-normal">Video</th>
-                <th className="font-normal text-right">Min</th><th className="font-normal">Status</th><th className="font-normal text-right px-2">Calls</th></tr></thead>
+                <th className="font-normal text-right">Min</th><th className="font-normal">Status</th><th className="font-normal text-right">Calls</th><th /></tr></thead>
               <tbody>{data.videos.map((v) => (
                 <tr key={v.video_id} className="border-t border-[var(--color-rule)]">
                   <td className="py-1 px-2 measured">{v.published?.slice(0, 10) ?? '–'}</td><td>{v.channel_title ?? '–'}</td>
                   <td><a className="link" href={v.url} target="_blank" rel="noreferrer">{v.title || v.video_id}</a></td>
                   <td className="text-right measured">{v.minutes == null ? '–' : v.minutes.toFixed(0)}</td>
                   <td>{v.status}{v.error ? <span className="is-muted"> · {v.error}</span> : null}</td>
-                  <td className="text-right measured px-2">{v.calls_logged}/{v.calls_found}</td>
+                  <td className="text-right measured">{v.calls_logged}/{v.calls_found}</td>
+                  <td className="text-right whitespace-nowrap">
+                    {(v.status === 'failed' || v.status === 'skipped') && <Button label="Retry" size="sm" variant="secondary" onClick={async () => { await api.ytRetryVideo(v.video_id); load() }} />}
+                    {' '}{v.status !== 'done' && <Button label="Remove" size="sm" variant="secondary" onClick={async () => { await api.ytRemoveVideo(v.video_id); load() }} />}
+                  </td>
                 </tr>))}
               </tbody>
             </table>)}
@@ -147,32 +158,40 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
   )
 }
 
-function AddChannel({ enabled, onAdded }: { enabled: boolean; onAdded: (title: string) => void }) {
+function AddChannel({ onAdded }: { onAdded: (title: string, pending: boolean) => void }) {
   const [h, setH] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const add = async () => {
-    try { const c = await api.ytAddChannel(h.trim()); setH(''); setErr(null); onAdded(c.title) } catch (e) { setErr(msg(e)) }
+    try { const c = await api.ytAddChannel(h.trim()); setH(''); setErr(null); onAdded(c.title, c.pending) } catch (e) { setErr(msg(e)) }
   }
   return (
     <div className="flex items-end gap-2">
-      <TextInput label="Add a channel" value={h} onChange={setH} placeholder="@handle or channel link" width={260} size="sm" isDisabled={!enabled}
+      <TextInput label="Add a channel" value={h} onChange={setH} placeholder="@handle or channel link" width={260} size="sm"
                  status={err ? { type: 'error', message: err } : undefined} statusVariant="tooltip" />
-      <Button label="Follow" size="sm" variant="secondary" isDisabled={!enabled || !h.trim()} onClick={add} />
+      <Button label="Follow" size="sm" variant="secondary" isDisabled={!h.trim()} onClick={add} />
     </div>
   )
 }
 
-function AddVideo({ onAdded }: { onAdded: (t: string) => void }) {
+function AddVideos({ onAdded }: { onAdded: (text: string) => void }) {
   const [u, setU] = useState('')
+  const [ch, setCh] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const add = async () => {
-    try { const v = await api.ytAddVideo(u.trim()); setU(''); setErr(null); onAdded(v.title || v.url) } catch (e) { setErr(msg(e)) }
+    try {
+      const r = await api.ytAddVideos(u.trim(), ch.trim())
+      setU(''); setErr(r.errors.length ? r.errors.join('; ') : null)
+      onAdded(`Queued ${r.added.length} video${r.added.length === 1 ? '' : 's'}${r.already.length ? `, ${r.already.length} already known` : ''}.`)
+    } catch (e) { setErr(msg(e)) }
   }
   return (
-    <div className="flex items-end gap-2">
-      <TextInput label="Add one video" value={u} onChange={setU} placeholder="YouTube link" width={300} size="sm"
-                 status={err ? { type: 'error', message: err } : undefined} statusVariant="tooltip" />
-      <Button label="Queue" size="sm" variant="secondary" isDisabled={!u.trim()} onClick={add} />
+    <div className="space-y-2">
+      <TextArea label="Add your own videos" description="Paste one or more YouTube links, one per line." value={u} onChange={setU} rows={3} hasSpellCheck={false} />
+      <div className="flex flex-wrap items-end gap-2">
+        <TextInput label="Channel or person (optional)" value={ch} onChange={setCh} placeholder="for the scorecard" width={220} size="sm" />
+        <Button label="Queue" size="sm" variant="secondary" isDisabled={!u.trim()} onClick={add} />
+      </div>
+      {err && <p className="text-sm is-bad">{err}</p>}
     </div>
   )
 }

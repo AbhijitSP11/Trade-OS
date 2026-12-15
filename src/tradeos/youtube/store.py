@@ -65,41 +65,95 @@ def calls(st: Settings) -> pd.DataFrame:
                                               "timeline", "horizon", "timestamp", "reason", "status", "signal_id", "message"])
 
 
+def _norm_handle(h: str) -> str:
+    import re
+    h = h.strip()
+    m = re.search(r"youtube\.com/(?:channel/(UC[\w-]{22})|@([\w.-]+))", h)
+    if m:
+        return m.group(1) or "@" + m.group(2)
+    if re.fullmatch(r"UC[\w-]{22}", h):
+        return h
+    return h if h.startswith("@") else "@" + h
+
+
 def add_channel(st: Settings, handle: str, http=None) -> dict:
+    """Follow a channel by @handle, link or UC... id. Without a YouTube key it is saved as waiting and
+    filled in on the first run that has a key."""
+    h = _norm_handle(handle)
+    if len(h) < 2:
+        raise sources.SourceError("give a channel @handle, a channel link or its UC... id")
     yk, _ = keys()
-    if not yk:
-        raise sources.SourceError("YOUTUBE_API_KEY is not set in .env (free key from Google Cloud console, "
-                                  "YouTube Data API v3). You can still add single videos with tradeos yt-add URL.")
-    info = sources.resolve_channel(handle, yk, http=http or sources.requests)
-    store = Store(st.data_dir)
+    if yk:
+        info = sources.resolve_channel(h, yk, http=http or sources.requests)
+    else:
+        info = {"channel_id": f"pending:{h.lower()}", "title": h, "handle": h, "uploads": None}
     df = channels(st)
-    df = df[df["channel_id"] != info["channel_id"]]
+    same = (df["channel_id"] == info["channel_id"]) | (df["handle"].astype(str).str.lower() == h.lower()) | \
+           (df["handle"].astype(str).str.lower() == str(info["handle"]).lower())
+    df = df[~same]
     row = {**info, "added": _now(), "active": True}
-    store.write_table(CH, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
-    return row
+    Store(st.data_dir).write_table(CH, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    return {**row, "pending": info["uploads"] is None}
 
 
-def drop_channel(st: Settings, handle_or_id: str) -> bool:
+def _find(df: pd.DataFrame, key: str) -> pd.Series:
+    k = key.lower()
+    return (df["channel_id"].astype(str).str.lower() == k) | (df["handle"].astype(str).str.lower() == k) | \
+           (df["handle"].astype(str).str.lower() == _norm_handle(key).lower()) | (df["title"].astype(str).str.lower() == k)
+
+
+def set_channel_active(st: Settings, key: str, active: bool) -> bool:
+    """Pause (stop reading new videos) or resume a channel. Its past calls stay in the journal."""
     df = channels(st)
-    hit = (df["channel_id"] == handle_or_id) | (df["handle"].str.lower() == handle_or_id.lower()) | \
-          (df["title"].str.lower() == handle_or_id.lower())
+    hit = _find(df, key)
     if not hit.any():
         return False
-    df.loc[hit, "active"] = False
+    df.loc[hit, "active"] = active
     Store(st.data_dir).write_table(CH, df)
     return True
+
+
+def drop_channel(st: Settings, key: str) -> bool:
+    return set_channel_active(st, key, False)
+
+
+def remove_channel(st: Settings, key: str) -> bool:
+    """Forget a channel. Videos already read and calls already logged are kept (the journal is locked)."""
+    df = channels(st)
+    hit = _find(df, key)
+    if not hit.any():
+        return False
+    Store(st.data_dir).write_table(CH, df[~hit].reset_index(drop=True))
+    return True
+
+
+def _resolve_pending(st: Settings, yk: str, http, errors: list[str]) -> None:
+    df = channels(st)
+    pend = df["uploads"].isna() | (df["uploads"].astype(str) == "") | df["channel_id"].astype(str).str.startswith("pending:")
+    if not pend.any():
+        return
+    for i in df[pend].index:
+        try:
+            info = sources.resolve_channel(str(df.loc[i, "handle"]), yk, http=http)
+        except sources.SourceError as e:
+            errors.append(f"{df.loc[i, 'handle']}: {e}")
+            continue
+        for k in ("channel_id", "title", "handle", "uploads"):
+            df.loc[i, k] = info[k]
+    Store(st.data_dir).write_table(CH, df.drop_duplicates("channel_id", keep="last").reset_index(drop=True))
 
 
 def _save_videos(st: Settings, df: pd.DataFrame) -> None:
     Store(st.data_dir).write_table(VID, df[VIDEO_COLS].reset_index(drop=True))
 
 
-def add_video(st: Settings, url: str, http=None) -> dict:
-    """Queue one video by link (no YouTube key needed; details filled in if a key is set)."""
+def add_video(st: Settings, url: str, channel: str | None = None, http=None) -> dict:
+    """Queue one video by link (no YouTube key needed; details filled in if a key is set).
+    `channel` names who made the call, for the scorecard; otherwise the key or Gemini fills it in."""
     vid = sources.video_id(url)
     df = videos(st)
     if (df["video_id"] == vid).any():
-        return df[df["video_id"] == vid].iloc[0].to_dict()
+        return {**df[df["video_id"] == vid].iloc[0].to_dict(), "already": True}
     row = {c: None for c in VIDEO_COLS} | {"video_id": vid, "url": sources.watch_url(vid), "found_at": _now(),
                                             "via": "manual", "status": "new", "calls_found": 0, "calls_logged": 0}
     yk, _ = keys()
@@ -107,8 +161,54 @@ def add_video(st: Settings, url: str, http=None) -> dict:
         d = sources.video_details([vid], yk, http=http or sources.requests).get(vid)
         if d:
             row.update({k: d[k] for k in ("title", "channel_id", "channel_title", "published", "minutes")})
+            if not d["public"]:
+                row.update(status="skipped", error="not public: Gemini can only read public videos")
+    if channel and channel.strip():
+        row["channel_title"] = channel.strip()
     _save_videos(st, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
-    return row
+    return {**row, "already": False}
+
+
+def add_videos(st: Settings, text: str, channel: str | None = None, http=None) -> dict:
+    """Queue every YouTube link found in `text` (one per line, or separated by spaces or commas)."""
+    import re
+    parts = [p for p in re.split(r"[\s,]+", text or "") if p]
+    out = {"added": [], "already": [], "errors": []}
+    for p in parts:
+        try:
+            v = add_video(st, p, channel, http)
+        except sources.SourceError as e:
+            out["errors"].append(str(e))
+            continue
+        (out["already"] if v["already"] else out["added"]).append(v["video_id"])
+    if not parts:
+        out["errors"].append("no links given")
+    return out
+
+
+def remove_video(st: Settings, video_id: str) -> bool:
+    """Take a video off the queue. A video already read stays, because its calls are locked in the journal."""
+    vid = sources.video_id(video_id)
+    df = videos(st)
+    hit = (df["video_id"] == vid) & (df["status"] != "done")
+    if not hit.any():
+        return False
+    _save_videos(st, df[~hit])
+    return True
+
+
+def retry_video(st: Settings, video_id: str) -> bool:
+    """Put a failed or skipped video back in the queue."""
+    vid = sources.video_id(video_id)
+    df = videos(st)
+    hit = (df["video_id"] == vid) & df["status"].isin(["failed", "skipped"])
+    if not hit.any():
+        return False
+    df.loc[hit, ["status", "error"]] = ["new", None]
+    if "minutes" in df:
+        df.loc[hit & (pd.to_numeric(df["minutes"], errors="coerce") > float(settings(st)["max_minutes_per_video"])), "minutes"] = None
+    _save_videos(st, df)
+    return True
 
 
 def discover(st: Settings, http=None) -> dict:
@@ -119,9 +219,10 @@ def discover(st: Settings, http=None) -> dict:
         return {"new": 0, "errors": ["YOUTUBE_API_KEY not set: channel discovery skipped"]}
     http = http or sources.requests
     df, new, errors = videos(st), [], []
+    _resolve_pending(st, yk, http, errors)
     seen = set(df["video_id"])
     for ch in channels(st).to_dict(orient="records"):
-        if not ch.get("active"):
+        if not ch.get("active") or not ch.get("uploads") or str(ch["channel_id"]).startswith("pending:"):
             continue
         try:
             ups = sources.recent_uploads(ch["uploads"], yk, int(cfg["lookback_videos"]), http=http)
@@ -303,10 +404,11 @@ def overview(st: Settings) -> dict:
         for n in ex.get("news", []):
             news.append({**n, "channel_title": v["channel_title"], "video_id": v["video_id"], "published": v["published"]})
     per = []
-    for c in ch.to_dict(orient="records"):
+    for c in json.loads(ch.to_json(orient="records")):
         mine = vd[vd["channel_id"] == c["channel_id"]]
         cc = cl[cl["channel_title"] == c["title"]]
-        per.append({**c, "videos": int(len(mine)), "read": int((mine["status"] == "done").sum()),
+        mine = mine if len(mine) else vd[vd["channel_title"] == c["title"]]
+        per.append({**c, "pending": str(c["channel_id"]).startswith("pending:"), "videos": int(len(mine)), "read": int((mine["status"] == "done").sum()),
                     "calls": int(len(cc)), "logged": int((cc["status"] == "logged").sum()),
                     "unmatched": int((cc["status"] == "unmatched").sum())})
     clean_ = lambda df: json.loads(df.to_json(orient="records"))  # noqa: E731  (NaN -> null)

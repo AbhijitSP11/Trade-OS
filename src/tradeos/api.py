@@ -75,7 +75,8 @@ class ChannelRequest(BaseModel):
 
 
 class VideoRequest(BaseModel):
-    url: str = Field(..., min_length=11, max_length=300)
+    url: str = Field(..., min_length=11, max_length=20_000)     # one link, or many separated by lines/spaces
+    channel: str | None = Field(None, max_length=120)
 
 
 class AliasRequest(BaseModel):
@@ -518,21 +519,58 @@ def create_app(st: Settings) -> FastAPI:
         except SourceError as e:
             raise HTTPException(400, str(e))
 
-    @app.post("/api/youtube/channels/{channel}/drop")
-    def youtube_drop_channel(channel: str):
-        from .youtube.store import drop_channel
-        if not drop_channel(st, channel):
+    def _ch(fn, channel):
+        if not fn(st, channel):
             raise HTTPException(404, "not following that channel")
         return {"ok": True}
 
+    @app.post("/api/youtube/channels/{channel}/drop")
+    @app.post("/api/youtube/channels/{channel}/pause")
+    def youtube_pause_channel(channel: str):
+        from .youtube.store import drop_channel
+        return _ch(drop_channel, channel)
+
+    @app.post("/api/youtube/channels/{channel}/resume")
+    def youtube_resume_channel(channel: str):
+        from .youtube.store import set_channel_active
+        return _ch(lambda s, c: set_channel_active(s, c, True), channel)
+
+    @app.delete("/api/youtube/channels/{channel}")
+    def youtube_remove_channel(channel: str):
+        from .youtube.store import remove_channel
+        return _ch(remove_channel, channel)
+
     @app.post("/api/youtube/videos")
     def youtube_add_video(req: VideoRequest):
+        from .youtube.store import add_videos
+        r = add_videos(st, req.url, req.channel)
+        if not r["added"] and not r["already"]:
+            raise HTTPException(400, "; ".join(r["errors"]) or "no YouTube links found")
+        return r
+
+    @app.delete("/api/youtube/videos/{video_id}")
+    def youtube_remove_video(video_id: str):
         from .youtube.sources import SourceError
-        from .youtube.store import add_video
+        from .youtube.store import remove_video
         try:
-            return {k: (None if isinstance(v, float) and v != v else v) for k, v in add_video(st, req.url).items()}
+            ok = remove_video(st, video_id)
         except SourceError as e:
             raise HTTPException(400, str(e))
+        if not ok:
+            raise HTTPException(409, "only videos not yet read can be removed (read ones have locked calls)")
+        return {"ok": True}
+
+    @app.post("/api/youtube/videos/{video_id}/retry")
+    def youtube_retry_video(video_id: str):
+        from .youtube.sources import SourceError
+        from .youtube.store import retry_video
+        try:
+            ok = retry_video(st, video_id)
+        except SourceError as e:
+            raise HTTPException(400, str(e))
+        if not ok:
+            raise HTTPException(409, "only failed or skipped videos can be retried")
+        return {"ok": True}
 
     @app.post("/api/youtube/aliases")
     def youtube_alias(req: AliasRequest):
