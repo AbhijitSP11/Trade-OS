@@ -9,6 +9,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { NewsList } from './Journal'
+import { RulebookTest } from './RulebookTest'
 import { api, type NewsData, type CheckRow, type RulesResponse, type StockScore, type Verdict, type WatchlistData, type WatchRow } from '../api'
 import { Panel } from '../components/Panel'
 import { pct, signClass } from '../format'
@@ -29,6 +30,7 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
   const [selected, setSelected] = useUrlState('watch', '')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [draft, setDraft] = useState<string | null>(null)
 
   const load = useCallback(() => api.watchlist().then((d) => { setData(d); setError(null) }).catch((e) => setError(String(e))), [])
   useEffect(() => { load() }, [load])
@@ -88,7 +90,8 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
       {selected && <Breakdown symbol={selected} onClose={() => setSelected('')} onDropped={() => { setSelected(''); load() }} onOpenStock={onOpenStock} />}
 
       <Archived rows={data.archived} onOpenStock={onOpenStock} />
-      <Rules onSaved={load} />
+      <Rules onSaved={load} onTestDraft={setDraft} />
+      <RulebookTest draft={draft} onDraftHandled={() => setDraft(null)} />
 
       <p className="text-sm is-muted max-w-[80ch]">
         The score and verdict are plain arithmetic on your rulebook, so the same data always gives the same answer. A Buy candidate is a stock
@@ -227,7 +230,7 @@ function Archived({ rows, onOpenStock }: { rows: WatchRow[]; onOpenStock: (s: st
   )
 }
 
-function Rules({ onSaved }: { onSaved: () => void }) {
+function Rules({ onSaved, onTestDraft }: { onSaved: () => void; onTestDraft: (text: string) => void }) {
   const [r, setR] = useState<RulesResponse | null>(null)
   const [text, setText] = useState('')
   const [editing, setEditing] = useState(false)
@@ -270,6 +273,8 @@ function Rules({ onSaved }: { onSaved: () => void }) {
                     value={text} onChange={(v) => setText(v)} rows={24} hasSpellCheck={false} />
           <div className="flex gap-2">
             <Button label="Save as new version" size="sm" variant="primary" onClick={save} />
+            <Button label="Test draft against saved rules" size="sm" variant="secondary"
+                    onClick={() => { onTestDraft(text); setMsg({ ok: true, text: 'Testing your draft beside the saved rules in the past. Results appear in the panel below.' }) }} />
             <Button label="Cancel" size="sm" variant="secondary" onClick={() => { setEditing(false); setText(r.text); setMsg(null) }} />
           </div>
           <p className="text-xs is-muted">Fundamentals fields (from data/manual/fundamentals.csv): {Object.keys(r.fundamentals_fields).join(', ')}.</p>

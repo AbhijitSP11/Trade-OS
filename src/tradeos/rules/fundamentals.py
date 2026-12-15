@@ -29,6 +29,17 @@ DERIVED = {"pe_vs_5y_avg": "P/E divided by its 5-year average (below 1 = cheaper
 
 def load_fundamentals(st: Settings) -> pd.DataFrame:
     """One row per symbol: the FIELDS that are present, plus derived ratios and as_of."""
+    df = fundamentals_history(st)
+    if df.empty:
+        return df
+    df = df.sort_values("fund_as_of").drop_duplicates("symbol", keep="last")
+    df["fund_as_of"] = df["fund_as_of"].dt.strftime("%Y-%m-%d")
+    return df.reset_index(drop=True)
+
+
+def fundamentals_history(st: Settings) -> pd.DataFrame:
+    """Every dated row in the file (as_of = the day the numbers were public), for point-in-time
+    use in the rulebook backtest. Rows without a valid as_of are dropped from history."""
     path = Store(st.data_dir).manual / FILE
     if not path.exists():
         return pd.DataFrame(columns=["symbol", "fund_as_of", *FIELDS, *DERIVED])
@@ -41,8 +52,6 @@ def load_fundamentals(st: Settings) -> pd.DataFrame:
     for c in FIELDS:
         df[c] = pd.to_numeric(df[c], errors="coerce") if c in df else float("nan")
     df["fund_as_of"] = pd.to_datetime(df["as_of"], errors="coerce") if "as_of" in df else pd.NaT
-    df = df.sort_values("fund_as_of").drop_duplicates("symbol", keep="last")
     pe, avg = df["pe"], df["pe_5y_avg"]
     df["pe_vs_5y_avg"] = (pe / avg).where((avg > 0) & (pe > 0))
-    df["fund_as_of"] = df["fund_as_of"].dt.strftime("%Y-%m-%d")
-    return df[["symbol", "fund_as_of", *FIELDS, *DERIVED]].reset_index(drop=True)
+    return df[["symbol", "fund_as_of", *FIELDS, *DERIVED]].sort_values("fund_as_of").reset_index(drop=True)

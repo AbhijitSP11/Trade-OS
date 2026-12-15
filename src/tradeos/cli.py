@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shutil
 import sys
@@ -626,6 +627,53 @@ def cmd_compare(st: Settings, args) -> None:
     _print_report(out)
 
 
+def cmd_rulebook_test(st: Settings, args) -> None:
+    """Replay the rulebook at past month-ends: did higher scores do better afterwards?"""
+    rules_text = Path(args.rules).read_text() if args.rules else None
+    compare_text = Path(args.compare).read_text() if args.compare else None
+    try:
+        out = runs.rulebook_test(st, args.start, args.to, args.universe, demo=args.demo,
+                                 use_holdout=_confirm_holdout(st, args), top_n=args.top,
+                                 rules_text=rules_text, compare_text=compare_text,
+                                 progress=lambda m: print(f"  {m}", flush=True))
+    except runs.SetupError as e:
+        sys.exit(str(e))
+    _print_rulebook_test(json.loads((out / "summary.json").read_text()))
+    print(f"\nSaved to {out}")
+
+
+def _print_rulebook_test(s: dict) -> None:
+    def f(v, d=1):
+        return "-" if v is None else f"{v:+.{d}f}"
+    print(f"\nRulebook {s.get('rulebook')} replayed at {s.get('month_ends')} month-ends, "
+          f"{s.get('start')} to {s.get('end')}, {s.get('stocks')} stocks")
+    print("\nScore band   obs    3m excess  6m excess  1y excess  beat Nifty 1y")
+    for b in s.get("bands", []):
+        print(f"  {b['band']:<9} {b['observations']:>5}  {f(b.get('avg_excess_3m')):>9}  {f(b.get('avg_excess_6m')):>9}  "
+              f"{f(b.get('avg_excess_1y')):>9}  {(b.get('beat_pct_1y') or 0):>6.0f}%")
+    print("\nVerdict           obs    3m excess  1y excess")
+    for b in s.get("verdicts", []):
+        print(f"  {b['verdict']:<14} {b['observations']:>5}  {f(b.get('avg_excess_3m')):>9}  {f(b.get('avg_excess_1y')):>9}")
+    ic = s.get("ic", {})
+    print("\nScore vs later return (rank correlation, mean over month-ends): " +
+          ", ".join(f"{h} {f(v.get('mean'), 2)}" for h, v in ic.items() if v))
+    p = s.get("portfolio", {})
+    if p.get("months"):
+        print(f"Top {p['top_n']} each month: CAGR {f(p.get('cagr_pct'))}% vs benchmark {f(p.get('benchmark_cagr_pct'))}%, "
+              f"max drawdown {f(p.get('max_drawdown_pct'))}%")
+    c = s.get("compare")
+    if c:
+        cp = c.get("portfolio") or {}
+        print(f"Proposed rulebook: top {cp.get('top_n')} CAGR {f(cp.get('cagr_pct'))}%, "
+              f"3m rank correlation {f((c.get('ic') or {}).get('3m', {}).get('mean'), 2)}")
+    print("\nRules (3-month excess return when the rule passed vs failed):")
+    for r in s.get("rules", []):
+        print(f"  {r['label'][:52]:<52} {f(r.get('difference')):>7}  t={f(r.get('t_stat'), 1):>5}  "
+              f"no data {r.get('missing_pct', 0):.0f}%")
+    for n in s.get("notes", []):
+        print(f"Note: {n}")
+
+
 def cmd_variants(st: Settings, args) -> None:
     from .research import read_variants
     v = read_variants(st)
@@ -819,6 +867,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--strategies", nargs="*", choices=STRATEGY_IDS)
     s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s.add_argument("--holdout", action="store_true", help="also run the final test on the held-back period (logged)")
+    s = sub.add_parser("rulebook-test", help="replay your rulebook in the past: did higher scores do better?")
+    s.add_argument("--start", default="2016-01-01"); s.add_argument("--to", default=str(date.today()))
+    s.add_argument("--universe", choices=["pit", "current"], default="pit")
+    s.add_argument("--top", type=int, default=5, help="stocks held in the monthly top-scores portfolio")
+    s.add_argument("--rules", help="test this rulebook TOML file instead of config/rules.toml")
+    s.add_argument("--compare", help="also test this rulebook TOML file side by side (a proposed change)")
+    s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s.add_argument("--holdout", action="store_true", help="include the held-back period (logged; use sparingly)")
     s = sub.add_parser("variants", help="list every backtest variant tried (reports/variants.csv)")
     s.add_argument("--strategy", choices=STRATEGY_IDS); s.add_argument("--top", type=int, default=50)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
@@ -839,7 +895,7 @@ def main(argv: list[str] | None = None) -> None:
         "review": cmd_review, "pattern": cmd_pattern, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 

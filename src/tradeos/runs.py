@@ -258,3 +258,53 @@ def _eod_last_date(store: Store) -> str | None:
         return None
     last = pd.read_parquet(files[-1], columns=["date"])["date"].max()
     return str(pd.Timestamp(last).date())
+
+
+# ---- rulebook backtest ------------------------------------------------------------------------
+
+def rulebook_test(st: Settings, start: str, end: str, universe_mode: str = "pit", demo: bool = False,
+                  use_holdout: bool = False, top_n: int = 5, rules_text: str | None = None,
+                  compare_text: str | None = None, progress=None) -> Path:
+    """Replay a rulebook (default: the current one) at past month-ends; optionally a second one
+    side by side (a proposed change). Saves under reports/rulebook/."""
+    from .backtest.rulebook_test import Inputs, run, save
+    from .research import clip_to_holdout
+    from .rules.fundamentals import fundamentals_history
+    from .rules.rulebook import RulebookError, load_rulebook, parse_rulebook
+    try:
+        s0, e0, clip_note = clip_to_holdout(st, start, end, use_holdout)
+    except ValueError as e:
+        raise SetupError(str(e))
+    try:
+        rb = parse_rulebook(rules_text, "proposed") if rules_text else load_rulebook(st)
+        other = parse_rulebook(compare_text, "proposed") if compare_text else None
+    except RulebookError as e:
+        raise SetupError(f"Rulebook problem: {e}")
+    if demo:
+        prices, universe, _, bench_df = _demo_inputs()
+        notes = ["SYNTHETIC data: random walks, not real prices. The numbers mean nothing."]
+        fund = fundamentals_history(st).iloc[0:0]
+    else:
+        prices, universe, _, bench_df, notes = _real_inputs(st, universe_mode)
+        fund = fundamentals_history(st)
+        if bench_df is None:
+            etf = Store(st.data_dir).read_ohlcv("NIFTYBEES")
+            if etf is not None:
+                bench_df = etf.rename(columns={"close": "tri"})[["date", "tri"]]
+                notes.append("Benchmark: NIFTYBEES ETF close (no Nifty 50 TRI imported).")
+    bench = None
+    if bench_df is not None and not bench_df.empty:
+        bench = bench_df.assign(date=pd.to_datetime(bench_df["date"])).set_index("date")["tri"].astype(float).sort_index()
+    if clip_note:
+        notes.append(clip_note)
+    inp = Inputs(prices=prices, universe=universe, bench=bench, fundamentals=fund, notes=notes)
+    used_holdout = bool(use_holdout and clip_note is None and e0 >= _h(st))
+    params = {"start": str(s0.date()), "end": str(e0.date()), "universe": universe_mode, "top_n": top_n,
+              "synthetic": demo, "used_holdout": used_holdout}
+    res = run(st, rb, inp, s0, e0, top_n, progress)
+    if other is not None:
+        res2 = run(st, other, inp, s0, e0, top_n, progress)
+        res["summary"]["compare"] = {k: res2["summary"].get(k) for k in ("rulebook", "rulebook_hash", "bands", "verdicts", "rules", "ic", "portfolio")}
+        res["summary"]["compare"]["rulebook"] = "proposed"
+        params["compare_to"] = "proposed"
+    return save(st, res, ("demo-" if demo else "") + rb.label, params)

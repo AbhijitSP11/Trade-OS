@@ -51,7 +51,7 @@ channel was right.
 | Tracking | `journal/store.py`, `journal/grading.py` | Built | Locked signals (SHA-256 per entry, `tradeos journal --verify`); grading at 3m/6m/1y, target/stop first, Brier, scorecards per source and channel |
 | Learning | `journal/changes.py` | Built | What changed before hits and misses (from snapshots); pattern cards; daily matches across the watchlist |
 | Learning | `backtest/`, `research.py` | Built | Swing backtester, walk-forward compare, checklist, held-back period |
-| Learning | `backtest/rulebook.py` | Planned (part 3) | Replay the rulebook at past month-ends; score band vs 3m/6m/1y returns |
+| Learning | `backtest/rulebook_test.py` | Built | Replay the rulebook at past month-ends (point-in-time prices, members, dated fundamentals); score band and verdict vs 3m/6m/1y excess returns, per-rule pass/fail gap, rank correlation, top-N monthly portfolio after costs; draft-vs-saved compare. Reports in `reports/rulebook/`, logged to `reports/variants.csv` |
 | Interface | `cli.py`, `api.py`, `ui/` | Built, growing | `tradeos <command>`, local API on 127.0.0.1, dashboard tabs |
 | Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns` |
 
@@ -138,7 +138,8 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
 1. **Rules, score, verdict, watchlist** (built).
 2. **Signals journal** (built): `/predict`, locked store, grading, Forecasts tab; what-changed reviews and
    pattern matches; news with sentiment and story threads.
-3. Rulebook backtest: score-band replay, rule-by-rule report, top-5 paper portfolio, before/after
-   test for rule changes.
+3. **Rulebook backtest** (built): `tradeos rulebook-test [--rules FILE] [--compare FILE] [--demo]`, panel
+   "How these rules did in the past" on the Watchlist tab, with "Test draft against saved rules" in the editor.
+   Fundamental rules can only be tested as far back as your dated rows in `data/manual/fundamentals.csv`.
 4. Candle and chart patterns, look-alike search; stock and sector links with ripple alerts.
 5. YouTube channel calls via Gemini, channel scorecards.
