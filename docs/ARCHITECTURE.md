@@ -42,8 +42,8 @@ channel was right.
 | Data | `news/` | Built | GDELT + Business Standard RSS headlines per watched stock (headline, source, time, link only), sentiment, story threads, sector mood |
 | Data | `youtube/` | Planned (part 5) | YouTube Data API lists new videos; Gemini API reads each and returns calls in a fixed form |
 | Indicators | `screener/` | Built | RSI, MACD, averages, breakouts, 52-week position, returns; cached per data change |
-| Indicators | `patterns/` | Planned (part 4) | Candle and chart patterns, look-alike search over past Nifty 500 candles, hit rates |
-| Indicators | `screener/sectors.py`, `links/` | Sectors built; links planned (part 4) | Sector map; rolling correlation, lead-lag, ripple alerts |
+| Indicators | `patterns/` | Built | 15 candle and chart patterns on daily bars with track records (edge vs any day, found on the first 70% of pre-holdout dates, checked on the rest); look-alike search over every past 20-bar window of every stock, or your own candles from a CSV |
+| Indicators | `screener/sectors.py`, `links/` | Built | Sector map; correlation of market-neutral sector moves; lead-lag after unusual moves (proven only if t >= 3 before the split and same sign after); ripple alerts; closest stock peers |
 | Decision | `rules/rulebook.py` | Built | Load, check and version the rulebook |
 | Decision | `rules/scoring.py` | Built | Score 0-100 and verdict per stock, every point shown |
 | Decision | `risk/rules.py` | Built | Position and sector limits for backtests and the paper loop |
@@ -71,7 +71,7 @@ Everything lives under `data/` on your PC. Tables are Parquet; year-partitioned 
 | `store/grades.parquet` | grading | Outcome per signal and horizon: return, vs Nifty, in range, call right, Brier, target or stop first (recomputed daily) |
 | `store/patterns.parquet` | pattern cards | Named sets of changes, where they came from, proven or not |
 | `store/news.parquet` | news | Headline, source, time, link, sentiment, story thread, sector |
-| `store/candles/` | patterns (planned, part 4) | Detected candle/chart patterns per day and their historical hit rates |
+| `store/research_cache/` | patterns, links | Pattern track records, today's hits and sector links, rebuilt when stored prices change |
 | `manual/fundamentals.csv` | you | Company numbers (template in `config/fundamentals.template.csv`) |
 
 Snapshots start accumulating from the first `tradeos daily` with this version, so the what-changed
@@ -110,7 +110,8 @@ Market-hours polling (news every 15 minutes and price/volume jump alerts) is pla
 5. Portfolio research.
 6. **Journal**: re-grade every signal, list pattern-card matches, pull news for watched stocks
    (`--no-news` skips it).
-7. Planned: candle/chart pattern scan and ripple alerts (part 4), YouTube call extraction (part 5).
+7. **Patterns and links**: refresh pattern track records and today's hits; print ripple alerts.
+8. Planned: YouTube call extraction (part 5).
 
 Market-hours jobs (news polling every 15 minutes, price/volume alerts) run from Windows Task
 Scheduler on your PC; nothing runs in the cloud.
@@ -141,5 +142,8 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
 3. **Rulebook backtest** (built): `tradeos rulebook-test [--rules FILE] [--compare FILE] [--demo]`, panel
    "How these rules did in the past" on the Watchlist tab, with "Test draft against saved rules" in the editor.
    Fundamental rules can only be tested as far back as your dated rows in `data/manual/fundamentals.csv`.
-4. Candle and chart patterns, look-alike search; stock and sector links with ripple alerts.
+4. **Patterns and links** (built): `tradeos candles`, `tradeos lookalike`, `tradeos links`, Patterns tab.
+   Chart images are not read; give candles as a CSV (export from your charting tool) instead. Sector links
+   use market-neutral moves: with few sectors the market average itself carries a follower's move, so a
+   strong real link can show a weak mirror image in other sectors.
 5. YouTube channel calls via Gemini, channel scorecards.

@@ -187,6 +187,7 @@ def cmd_daily(st: Settings, args) -> None:
     if res["date"]:
         print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
     _update_watchlist(st)
+    _patterns_daily(st)
     _journal_daily(st, fetch_news=not args.no_news)
     from .portfolio.research import snapshots
     from .data.store import Store
@@ -195,6 +196,27 @@ def cmd_daily(st: Settings, args) -> None:
         _print_portfolio(st)
     else:
         print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
+
+
+def _patterns_daily(st: Settings) -> None:
+    """Refresh pattern track records and sector links; print today's ripple alerts."""
+    from .patterns.service import links_overview, patterns_overview
+    try:
+        o = patterns_overview(st)
+        print(f"patterns: {len(o['hits'])} in the last 3 sessions "
+              f"({sum(1 for h in o['hits'] if h['holds_up'])} with a track record that holds up)")
+        lk = links_overview(st)
+    except runs.SetupError as e:
+        print(f"patterns and links skipped: {e}")
+        return
+    movers = (lk.get("ripples") or {}).get("movers", [])
+    if movers:
+        for m in movers:
+            proven = [f["sector"] for f in m["followers"] if f["proven"]]
+            print(f"ripple: {m['sector']} {m['direction']} {m['excess_pct']:+.2f}% vs market"
+                  + (f"; historically followed by {', '.join(proven)}" if proven else "; no proven followers"))
+    else:
+        print("ripple alerts: no unusual sector move today")
 
 
 def _rulebook(st: Settings):
@@ -674,6 +696,92 @@ def _print_rulebook_test(s: dict) -> None:
         print(f"Note: {n}")
 
 
+def cmd_candles(st: Settings, args) -> None:
+    """Candle and chart patterns on the latest bars, with each pattern's past track record."""
+    from .patterns.service import patterns_overview
+    try:
+        o = patterns_overview(st, demo=args.demo)
+    except runs.SetupError as e:
+        sys.exit(str(e))
+    f = lambda v, d=2: "-" if v is None else f"{v:+.{d}f}"  # noqa: E731
+    if args.stats or not o["hits"]:
+        print(f"Pattern track records, {o['horizon']} sessions later, {o['stats'][0]['period']['from'] if o['stats'] else ''} "
+              f"to {o['cutoff']} ({o['stocks']} stocks)")
+        print(f"{'Pattern':<28}{'Dir':<9}{'Events':>8}{'Edge':>8}{'Up %':>7}{'Base up':>8}{'t find':>8}{'Verify':>8}  Holds up")
+        for r in o["stats"]:
+            print(f"{r['label']:<28}{r['direction']:<9}{r['all_n']:>8}{f(r['all_edge']):>8}{(r['all_up_pct'] or 0):>7.0f}"
+                  f"{(r['all_base_up_pct'] or 0):>8.0f}{f(r['find_t'], 1):>8}{f(r['verify_edge']):>8}  "
+                  f"{'-' if r['holds_up'] is None else ('yes' if r['holds_up'] else 'no')}")
+        print()
+    hits = [h for h in o["hits"] if not args.symbol or h["symbol"] == args.symbol.upper()]
+    print(f"Patterns in the last 3 sessions up to {o['date']}: {len(hits)}")
+    for h in hits[: args.top]:
+        print(f"  {h['date']}  {h['symbol']:<12} {h['label']:<28} {h['direction']:<8} past edge {f(h['edge_10'])}%  "
+              f"{'holds up' if h['holds_up'] else 'not proven'}")
+    for n in o["notes"]:
+        print(f"Note: {n}")
+
+
+def cmd_lookalike(st: Settings, args) -> None:
+    """Past charts with the same shape as this one, and what followed them."""
+    from .patterns.service import lookalike_candles, lookalike_stock
+    try:
+        if args.csv:
+            r = lookalike_candles(st, Path(args.csv).read_text(), args.bars, demo=args.demo, k=args.top)
+        elif args.symbol:
+            r = lookalike_stock(st, args.symbol, args.date, args.bars, demo=args.demo, k=args.top)
+        else:
+            sys.exit("Give a SYMBOL or --csv FILE.")
+    except (KeyError, ValueError, runs.SetupError) as e:
+        sys.exit(f"Could not search: {e}")
+    q = r["query"]
+    print(f"Charts that looked like {q['symbol']}'s last {r['bars']} closes"
+          f"{' to ' + q['end_date'] if q.get('end_date') else ''} ({r['windows_searched']:,} past windows before {r['cutoff']})")
+    print(f"\n{'After':<8}{'Avg':>8}{'Median':>8}{'Up %':>7}{'Any day':>9}{'Any up %':>9}{'Worst 10%':>10}{'Best 10%':>9}")
+    for n, s in r["summary"].items():
+        f = lambda v: "-" if v is None else f"{v:+.1f}"  # noqa: E731
+        print(f"{n + ' days':<8}{f(s['avg']):>8}{f(s['median']):>8}{(s['up_pct'] or 0):>7.0f}{f(s['base_avg']):>9}"
+              f"{(s['base_up_pct'] or 0):>9.0f}{f(s['p10']):>10}{f(s['p90']):>9}")
+    print("\nClosest matches:")
+    for m in r["matches"][:10]:
+        print(f"  {m['symbol']:<12} to {m['end_date']}  distance {m['distance']:.2f}  then {m['ret_5']:+.1f}% / "
+              f"{m['ret_10']:+.1f}% / {m['ret_20']:+.1f}% (5/10/20 days)")
+    for n in r.get("notes", []):
+        print(f"Note: {n}")
+
+
+def cmd_links(st: Settings, args) -> None:
+    """Sector lead-lag links (tested on past data), today's ripple alerts, or a stock's closest peers."""
+    from .patterns.service import links_overview, peers
+    try:
+        if args.peers:
+            p = peers(st, args.peers, demo=args.demo)
+            print(f"Stocks that moved most like {p['symbol']} ({p.get('sector') or 'no sector'}), net of the market, "
+                  f"last {p.get('sessions', 0)} sessions:")
+            for x in p["peers"]:
+                print(f"  {x['symbol']:<12} {x['sector'][:30]:<30} correlation {x['correlation']:.2f}"
+                      f"{'  same sector' if x['same_sector'] else ''}")
+            return
+        o = links_overview(st, demo=args.demo)
+    except (KeyError, runs.SetupError) as e:
+        sys.exit(f"Could not run: {e}")
+    if not o.get("date"):
+        sys.exit("; ".join(o.get("notes", [])))
+    rp = o["ripples"]
+    print(f"Ripple alerts for {rp['date']}: {len(rp['movers']) or 'no'} sector(s) made an unusual move")
+    for m in rp["movers"]:
+        print(f"  {m['sector']} {m['direction']} {m['excess_pct']:+.2f}% vs market (z {m['z']:+.1f})")
+        for fo in m["followers"]:
+            print(f"     -> {fo['sector']}: {fo['kind']}, typical next 5 days {fo['expected_5d_pct']:+.2f}% "
+                  f"({fo['events']} past events, {'proven' if fo['proven'] else 'not proven'})")
+    print(f"\n{o['proven']} of {o['pairs_tested']} sector pairs proven (found before, held up after the split):")
+    for l in [x for x in o["links"] if x["proven"]][:20]:
+        print(f"  {l['leader']} -> {l['follower']}: {l['kind']}, {l['all_avg']:+.2f}% over 5 days, "
+              f"t {l['find_t']:+.1f} then {l['verify_t']:+.1f}, {l['all_n']} events")
+    for n in o["notes"]:
+        print(f"Note: {n}")
+
+
 def cmd_variants(st: Settings, args) -> None:
     from .research import read_variants
     v = read_variants(st)
@@ -875,6 +983,16 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--compare", help="also test this rulebook TOML file side by side (a proposed change)")
     s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s.add_argument("--holdout", action="store_true", help="include the held-back period (logged; use sparingly)")
+    s = sub.add_parser("candles", help="candle and chart patterns on the latest bars, with past track records")
+    s.add_argument("--symbol"); s.add_argument("--stats", action="store_true", help="show every pattern's track record")
+    s.add_argument("--top", type=int, default=40); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s = sub.add_parser("lookalike", help="past charts shaped like this one, and what followed")
+    s.add_argument("symbol", nargs="?"); s.add_argument("--date", help="end the chart on this day (default: latest)")
+    s.add_argument("--csv", help="your own chart's candles: CSV with date, open, high, low, close")
+    s.add_argument("--bars", type=int, default=20); s.add_argument("--top", type=int, default=30)
+    s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s = sub.add_parser("links", help="sector lead-lag links, ripple alerts, or --peers SYMBOL")
+    s.add_argument("--peers", metavar="SYMBOL"); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s = sub.add_parser("variants", help="list every backtest variant tried (reports/variants.csv)")
     s.add_argument("--strategy", choices=STRATEGY_IDS); s.add_argument("--top", type=int, default=50)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
@@ -895,7 +1013,8 @@ def main(argv: list[str] | None = None) -> None:
         "review": cmd_review, "pattern": cmd_pattern, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
-        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
+        "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
+        "lookalike": cmd_lookalike, "links": cmd_links, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 
