@@ -438,7 +438,7 @@ export type Links = { date: string | null; synthetic?: boolean; cutoff?: string;
   correlation?: { sectors: string[]; sessions: number; matrix: (number | null)[][] }; links?: SectorLink[]; ripples?: { date: string | null; movers: Ripple[] } }
 export type Peers = { symbol: string; sector?: string; sessions?: number; peers: { symbol: string; sector: string; same_sector: boolean; correlation: number; last_day_excess_pct: number | null }[] }
 
-export type YtChannel = { handle: string; channel_id: string; title: string; uploads: string; added: string; active: boolean
+export type YtChannel = { handle: string; channel_id: string; title: string; uploads: string | null; added: string; active: boolean; pending: boolean
   videos: number; read: number; calls: number; logged: number; unmatched: number }
 export type YtVideo = { video_id: string; url: string; channel_title: string | null; title: string | null; published: string | null
   minutes: number | null; via: string; status: string; error: string | null; calls_found: number; calls_logged: number }
@@ -464,6 +464,13 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   const data = await r.json()
   if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
   return data as T
+}
+
+async function del(path: string): Promise<{ ok: boolean }> {
+  const r = await fetch(path, { method: 'DELETE' })
+  const data = await r.json()
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+  return data
 }
 
 export const api = {
@@ -512,8 +519,12 @@ export const api = {
   peers: (symbol: string, demo: boolean) => get<Peers>(`/api/links/peers/${encodeURIComponent(symbol)}?demo=${demo}`),
   youtube: () => get<YouTube>('/api/youtube'),
   ytAddChannel: (handle: string) => post<YtChannel>('/api/youtube/channels', { handle }),
-  ytDropChannel: (id: string) => post<{ ok: boolean }>(`/api/youtube/channels/${encodeURIComponent(id)}/drop`, {}),
-  ytAddVideo: (url: string) => post<YtVideo>('/api/youtube/videos', { url }),
+  ytPauseChannel: (id: string) => post<{ ok: boolean }>(`/api/youtube/channels/${encodeURIComponent(id)}/pause`, {}),
+  ytResumeChannel: (id: string) => post<{ ok: boolean }>(`/api/youtube/channels/${encodeURIComponent(id)}/resume`, {}),
+  ytRemoveChannel: (id: string) => del(`/api/youtube/channels/${encodeURIComponent(id)}`),
+  ytAddVideos: (url: string, channel: string) => post<{ added: string[]; already: string[]; errors: string[] }>('/api/youtube/videos', { url, channel: channel || null }),
+  ytRemoveVideo: (id: string) => del(`/api/youtube/videos/${encodeURIComponent(id)}`),
+  ytRetryVideo: (id: string) => post<{ ok: boolean }>(`/api/youtube/videos/${encodeURIComponent(id)}/retry`, {}),
   ytAlias: (name: string, symbol: string) => post<{ ok: boolean }>('/api/youtube/aliases', { name, symbol }),
   ytRun: () => post<YouTube['job']>('/api/youtube/run', {}),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),

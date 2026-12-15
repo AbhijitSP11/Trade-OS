@@ -800,20 +800,30 @@ def cmd_links(st: Settings, args) -> None:
 def cmd_yt_channel(st: Settings, args) -> None:
     from .youtube import store as yt
     from .youtube.sources import SourceError
-    if args.action == "add":
+    a = args.action
+    if a in ("add", "pause", "drop", "resume", "remove") and not args.handle:
+        sys.exit(f"give the channel: tradeos yt-channel {a} @handle")
+    if a == "add":
         try:
             c = yt.add_channel(st, args.handle)
         except SourceError as e:
             sys.exit(str(e))
-        print(f"following {c['title']} ({c['handle']}). New uploads are read by tradeos daily or tradeos yt-run.")
-    elif args.action == "drop":
-        print("stopped following" if yt.drop_channel(st, args.handle) else f"not following {args.handle}")
+        print(f"following {c['title']}" + (" (details are filled in on the first run with YOUTUBE_API_KEY set)"
+                                           if c["pending"] else f" ({c['handle']})")
+              + ". New uploads are read by tradeos daily or tradeos yt-run.")
+    elif a in ("pause", "drop", "resume"):
+        ok = yt.set_channel_active(st, args.handle, a == "resume")
+        print(("resumed" if a == "resume" else "paused") if ok else f"not following {args.handle}")
+    elif a == "remove":
+        print("removed (calls already logged stay in the journal)" if yt.remove_channel(st, args.handle)
+              else f"not following {args.handle}")
     else:
         o = yt.overview(st)
         if not o["channels"]:
             print("Not following any channel yet: tradeos yt-channel add @handle")
         for c in o["channels"]:
-            print(f"{'  ' if c['active'] else 'x '}{c['title']:<30} {c['handle']:<24} videos {c['videos']:>3}  read {c['read']:>3}  "
+            state = "waiting for key" if c["pending"] else ("active" if c["active"] else "paused")
+            print(f"{c['title'][:30]:<30} {str(c['handle'])[:24]:<24} {state:<15} videos {c['videos']:>3}  read {c['read']:>3}  "
                   f"calls {c['calls']:>3}  logged {c['logged']:>3}  unmatched {c['unmatched']:>2}")
         for k, ok in o["keys"].items():
             if not ok:
@@ -822,12 +832,28 @@ def cmd_yt_channel(st: Settings, args) -> None:
 
 def cmd_yt_add(st: Settings, args) -> None:
     from .youtube import store as yt
+    text = " ".join(args.urls)
+    if args.file:
+        text += " " + Path(args.file).read_text(encoding="utf-8")
+    r = yt.add_videos(st, text, args.channel)
+    print(f"queued {len(r['added'])} video(s)" + (f", {len(r['already'])} already known" if r["already"] else ""))
+    for e in r["errors"]:
+        print(f"  {e}")
+    if r["added"]:
+        print("They are read by tradeos yt-run (or tradeos daily).")
+
+
+def cmd_yt_video(st: Settings, args) -> None:
+    from .youtube import store as yt
     from .youtube.sources import SourceError
     try:
-        v = yt.add_video(st, args.url)
+        ok = yt.remove_video(st, args.video) if args.action == "remove" else yt.retry_video(st, args.video)
     except SourceError as e:
         sys.exit(str(e))
-    print(f"queued {v['url']} {('(' + v['title'] + ')') if v.get('title') else ''}; status {v['status']}")
+    if args.action == "remove":
+        print("removed from the queue" if ok else "not in the queue (a video already read stays: its calls are locked)")
+    else:
+        print("back in the queue" if ok else "only failed or skipped videos can be retried")
 
 
 def cmd_yt_run(st: Settings, args) -> None:
@@ -1077,9 +1103,13 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("links", help="sector lead-lag links, ripple alerts, or --peers SYMBOL")
     s.add_argument("--peers", metavar="SYMBOL"); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s = sub.add_parser("yt-channel", help="follow YouTube channels whose stock calls are read and graded")
-    s.add_argument("action", choices=["add", "drop", "list"]); s.add_argument("handle", nargs="?", default="")
-    s = sub.add_parser("yt-add", help="queue one YouTube video by link")
-    s.add_argument("url")
+    s.add_argument("action", choices=["add", "pause", "resume", "remove", "list", "drop"])
+    s.add_argument("handle", nargs="?", default="")
+    s = sub.add_parser("yt-add", help="queue YouTube videos by link (any number, or --file with one per line)")
+    s.add_argument("urls", nargs="*"); s.add_argument("--file", help="text file of links")
+    s.add_argument("--channel", help="who made the calls, for the channel scorecard")
+    s = sub.add_parser("yt-video", help="remove a queued video, or retry a failed or skipped one")
+    s.add_argument("action", choices=["remove", "retry"]); s.add_argument("video", help="link or video id")
     s = sub.add_parser("yt-run", help="find new videos and have Gemini read them; calls go to the journal")
     s.add_argument("--limit", type=int); s.add_argument("--discover-only", action="store_true")
     s = sub.add_parser("yt-calls", help="calls extracted from videos and what happened to each")
@@ -1108,7 +1138,7 @@ def main(argv: list[str] | None = None) -> None:
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
         "lookalike": cmd_lookalike, "links": cmd_links,
-        "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
+        "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
         "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 

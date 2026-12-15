@@ -152,11 +152,10 @@ def test_no_keys_is_friendly(st, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY")
     assert "not set" in yt.discover(st)["errors"][0]
     assert "not set" in yt.process(st)["errors"][0]
-    with pytest.raises(sources.SourceError):
-        yt.add_channel(st, "@x")
+    assert yt.add_channel(st, "@x")["pending"]            # saved, filled in once a key is set
 
 
-def test_api_overview(st):
+def test_api_overview(st, monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
@@ -165,4 +164,54 @@ def test_api_overview(st):
     o = c.get("/api/youtube").json()
     assert o["keys"] == {"youtube": True, "gemini": True} and o["channels"] == []
     assert c.post("/api/youtube/videos", json={"url": "not a link at all"}).status_code == 400
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    r = c.post("/api/youtube/videos", json={"url": "https://youtu.be/GGGGGGGGGGG\nhttps://youtu.be/HHHHHHHHHHH", "channel": "My Guru"}).json()
+    assert len(r["added"]) == 2
+    assert c.delete("/api/youtube/videos/GGGGGGGGGGG").json()["ok"]
+    assert c.post("/api/youtube/videos/HHHHHHHHHHH/retry").status_code == 409
     assert c.get("/api/youtube/videos/AAAAAAAAAAA").status_code == 404
+
+
+def test_channel_without_key_waits_then_resolves(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    c = yt.add_channel(st, "https://www.youtube.com/@marketguru")
+    assert c["pending"] and c["handle"] == "@marketguru"
+    assert yt.overview(st)["channels"][0]["pending"]
+    assert yt.set_channel_active(st, "@marketguru", False) and not yt.channels(st)["active"].iloc[0]
+    assert yt.set_channel_active(st, "marketguru", True)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "yt-test")
+    d = yt.discover(st, http=FakeHTTP())
+    ch = yt.channels(st)
+    assert len(ch) == 1 and ch["channel_id"].iloc[0].startswith("UC") and ch["title"].iloc[0] == "Market Guru"
+    assert d["new"] == 1
+    assert yt.remove_channel(st, "Market Guru") and yt.channels(st).empty
+    assert len(yt.videos(st)) == 3          # videos stay
+
+
+def test_bulk_videos_with_channel_name_remove_and_retry(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    r = yt.add_videos(st, "https://youtu.be/AAAAAAAAAAA, https://youtu.be/BBBBBBBBBBB\nnot-a-link\nhttps://youtu.be/AAAAAAAAAAA",
+                      channel="My Guru")
+    assert r["added"] == ["AAAAAAAAAAA", "BBBBBBBBBBB"] and r["already"] == ["AAAAAAAAAAA"] and len(r["errors"]) == 1
+    assert set(yt.videos(st)["channel_title"]) == {"My Guru"}
+    assert yt.remove_video(st, "BBBBBBBBBBB") and len(yt.videos(st)) == 1
+    yt.process(st, http=FakeHTTP(gemini_status=500))
+    assert yt.videos(st)["status"].iloc[0] == "failed"
+    assert yt.retry_video(st, "AAAAAAAAAAA") and yt.videos(st)["status"].iloc[0] == "new"
+    yt.process(st, http=FakeHTTP(ANSWER))
+    assert jstore.signals(st)[0]["author"] == "My Guru"      # your name wins over Gemini's
+    assert not yt.remove_video(st, "AAAAAAAAAAA")             # read videos stay (locked calls)
+
+
+def test_api_overview_with_waiting_channel(st, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tradeos.api import create_app
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    c = TestClient(create_app(st))
+    assert c.post("/api/youtube/channels", json={"handle": "@someone"}).json()["pending"]
+    o = c.get("/api/youtube")
+    assert o.status_code == 200 and o.json()["channels"][0]["pending"] is True
+    assert c.post("/api/youtube/channels/@someone/pause").json()["ok"]
+    assert c.delete("/api/youtube/channels/@someone").json()["ok"]
