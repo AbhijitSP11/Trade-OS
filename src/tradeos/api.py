@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -68,6 +68,12 @@ class RulebookTestRequest(BaseModel):
     top_n: int = Field(5, ge=1, le=50)
     rules_text: str | None = Field(None, max_length=200_000)
     compare_text: str | None = Field(None, max_length=200_000)
+
+
+class CandlesRequest(BaseModel):
+    text: str = Field(..., max_length=500_000)
+    bars: int = Field(20, ge=10, le=120)
+    demo: bool = False
 
 
 def create_app(st: Settings) -> FastAPI:
@@ -439,6 +445,48 @@ def create_app(st: Settings) -> FastAPI:
     @app.get("/api/compare/status")
     def compare_status():
         return dict(job)
+
+    # ---- part 4: patterns, look-alikes, links ---------------------------------------------
+    def _research(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except runs.SetupError as e:
+            raise HTTPException(400, str(e))
+        except KeyError as e:
+            raise HTTPException(404, f"no price history for {e.args[0]}")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/patterns")
+    def patterns(demo: bool = False):
+        from .patterns.service import patterns_overview
+        return _research(patterns_overview, st, demo)
+
+    @app.get("/api/patterns/stock/{symbol}")
+    def pattern_marks(symbol: str, demo: bool = False, bars: int = Query(120, ge=20, le=500)):
+        from .patterns.service import stock_marks
+        return _research(stock_marks, st, symbol, demo, bars)
+
+    @app.get("/api/lookalike")
+    def lookalike(symbol: str, date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+                  bars: int = Query(20, ge=10, le=120), demo: bool = False):
+        from .patterns.service import lookalike_stock
+        return _research(lookalike_stock, st, symbol, date, bars, demo)
+
+    @app.post("/api/lookalike")
+    def lookalike_csv(req: CandlesRequest):
+        from .patterns.service import lookalike_candles
+        return _research(lookalike_candles, st, req.text, req.bars, req.demo)
+
+    @app.get("/api/links")
+    def links(demo: bool = False):
+        from .patterns.service import links_overview
+        return _research(links_overview, st, demo)
+
+    @app.get("/api/links/peers/{symbol}")
+    def link_peers(symbol: str, demo: bool = False):
+        from .patterns.service import peers
+        return _research(peers, st, symbol, demo)
 
     rjob: dict = {"running": False, "message": "", "id": None, "error": None}
 

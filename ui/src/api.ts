@@ -419,6 +419,25 @@ export type RulebookRun = { id: string; rulebook: string; rulebook_hash: string;
   curve: { date: string; picks: string; held: number; return_pct: number; equity: number; benchmark_equity: number | null }[]
   compare?: { rulebook: string; bands: GroupStat[]; verdicts: GroupStat[]; rules: RuleStat[]; ic: Record<string, IcStat>; portfolio: RulebookPortfolio } }
 
+export type PatternStat = { id: string; label: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; horizon: number
+  all_n: number; all_avg: number | null; all_edge: number | null; all_up_pct: number | null; all_base_up_pct: number | null; all_t: number | null
+  find_n: number; find_edge: number | null; find_t: number | null; verify_n: number; verify_edge: number | null; verify_t: number | null
+  edge_5: number | null; edge_10: number | null; edge_20: number | null; holds_up: boolean | null; period: { from: string; split: string; to: string } }
+export type PatternHit = { symbol: string; sector: string; date: string; pattern: string; label: string; direction: string; close: number
+  edge_10: number | null; up_pct: number | null; n: number | null; holds_up: boolean | null }
+export type Patterns = { date: string; synthetic: boolean; cutoff: string; horizon: number; stocks: number; stats: PatternStat[]; hits: PatternHit[]; notes: string[] }
+export type LookalikeStat = { avg: number | null; median: number | null; up_pct: number | null; base_avg: number | null; base_up_pct: number | null; p10: number | null; p90: number | null }
+export type Lookalike = { bars: number; cutoff: string; windows_searched: number; synthetic: boolean; notes: string[]
+  query: { symbol: string; end_date: string | null }; query_path: number[]; avg_path: number[]; summary: Record<string, LookalikeStat>
+  matches: { symbol: string; end_date: string; distance: number; ret_5: number; ret_10: number; ret_20: number; path: number[] }[] }
+export type SectorLink = { leader: string; follower: string; kind: 'follows' | 'reverses'; proven: boolean; all_n: number; all_avg: number | null
+  all_hit_pct: number | null; find_n: number; find_t: number | null; verify_n: number; verify_t: number | null; verify_avg: number | null }
+export type Ripple = { sector: string; excess_pct: number; z: number; direction: 'up' | 'down'
+  followers: { sector: string; proven: boolean; kind: string; expected_5d_pct: number | null; hit_pct: number | null; events: number }[] }
+export type Links = { date: string | null; synthetic?: boolean; cutoff?: string; notes: string[]; proven?: number; pairs_tested?: number
+  correlation?: { sectors: string[]; sessions: number; matrix: (number | null)[][] }; links?: SectorLink[]; ripples?: { date: string | null; movers: Ripple[] } }
+export type Peers = { symbol: string; sector?: string; sessions?: number; peers: { symbol: string; sector: string; same_sector: boolean; correlation: number; last_day_excess_pct: number | null }[] }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -472,6 +491,12 @@ export const api = {
   curves: (id: string) => get<CompareCurves>(`/api/reports/${encodeURIComponent(id)}/curves`),
   strategies: () => get<Strategies>('/api/strategies'),
   compareStatus: () => get<CompareJob>('/api/compare/status'),
+  patterns: (demo: boolean) => get<Patterns>(`/api/patterns?demo=${demo}`),
+  lookalike: (symbol: string, bars: number, date: string, demo: boolean) =>
+    get<Lookalike>(`/api/lookalike?symbol=${encodeURIComponent(symbol)}&bars=${bars}&demo=${demo}${date ? `&date=${date}` : ''}`),
+  lookalikeCsv: (text: string, bars: number, demo: boolean) => post<Lookalike>('/api/lookalike', { text, bars, demo }),
+  links: (demo: boolean) => get<Links>(`/api/links?demo=${demo}`),
+  peers: (symbol: string, demo: boolean) => get<Peers>(`/api/links/peers/${encodeURIComponent(symbol)}?demo=${demo}`),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
   rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),
   rulebookTestStatus: () => get<CompareJob>('/api/rulebook-tests/status'),

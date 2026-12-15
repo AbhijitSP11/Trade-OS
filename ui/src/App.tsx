@@ -15,6 +15,7 @@ import { Sectors } from './pages/Sectors'
 import { Radar } from './pages/Radar'
 import { Watchlist } from './pages/Watchlist'
 import { Journal } from './pages/Journal'
+import { Patterns } from './pages/Patterns'
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
@@ -64,6 +65,7 @@ export default function App() {
                 <Tab value="portfolio" label="Portfolio" />
                 <Tab value="screener" label="Screener" />
                 <Tab value="sectors" label="Sectors" />
+                <Tab value="patterns" label="Patterns" />
                 <Tab value="radar" label="Radar" />
                 <Tab value="stock" label="Stock lookup" />
                 <Tab value="quality" label="Data quality" />
@@ -88,6 +90,7 @@ export default function App() {
         {tab === 'portfolio' && <Portfolio onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'screener' && <Screener onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
+        {tab === 'patterns' && <Patterns onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
         {tab === 'quality' && <Quality />}
