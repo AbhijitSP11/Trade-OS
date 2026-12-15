@@ -1,0 +1,168 @@
+import json
+
+import pandas as pd
+import pytest
+
+from tradeos.config import load_settings
+from tradeos.journal import store as jstore
+from tradeos.youtube import extract, sources
+from tradeos.youtube import store as yt
+
+
+class Resp:
+    def __init__(self, status, data):
+        self.status_code, self._d = status, data
+        self.text = json.dumps(data)
+
+    def json(self):
+        return self._d
+
+
+class FakeHTTP:
+    """Answers the YouTube Data API and Gemini like the real services would."""
+
+    def __init__(self, gemini_answer=None, gemini_status=200):
+        self.gemini_answer, self.gemini_status, self.posts = gemini_answer, gemini_status, []
+
+    def get(self, url, params=None, timeout=None):
+        if url.endswith("/channels"):
+            return Resp(200, {"items": [{"id": "UC" + "a" * 22, "snippet": {"title": "Market Guru", "customUrl": "@marketguru"},
+                                         "contentDetails": {"relatedPlaylists": {"uploads": "UUabc"}}}]})
+        if url.endswith("/playlistItems"):
+            return Resp(200, {"items": [
+                {"snippet": {"title": "3 stocks to buy", "channelTitle": "Market Guru"},
+                 "contentDetails": {"videoId": "AAAAAAAAAAA", "videoPublishedAt": "2026-12-10T10:00:00Z"}},
+                {"snippet": {"title": "Live now"}, "contentDetails": {"videoId": "BBBBBBBBBBB", "videoPublishedAt": "2026-12-11T10:00:00Z"}},
+                {"snippet": {"title": "#shorts"}, "contentDetails": {"videoId": "CCCCCCCCCCC", "videoPublishedAt": "2026-12-12T10:00:00Z"}}]})
+        if url.endswith("/videos"):
+            det = {"AAAAAAAAAAA": ("PT18M30S", "none"), "BBBBBBBBBBB": ("PT0S", "live"), "CCCCCCCCCCC": ("PT45S", "none")}
+            ids = params["id"].split(",")
+            return Resp(200, {"items": [{"id": i, "snippet": {"title": "t", "channelId": "UC" + "a" * 22, "channelTitle": "Market Guru",
+                                                             "publishedAt": "2026-12-10T10:00:00Z", "liveBroadcastContent": det[i][1]},
+                                         "contentDetails": {"duration": det[i][0]}, "status": {"privacyStatus": "public"}}
+                                        for i in ids if i in det]})
+        raise AssertionError(url)
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.posts.append((url, json))
+        if self.gemini_status != 200:
+            return Resp(self.gemini_status, {"error": {"message": "quota"}})
+        text = "```json\n" + __import__("json").dumps(self.gemini_answer) + "\n```"
+        return Resp(200, {"candidates": [{"content": {"parts": [{"text": text}]}}], "usageMetadata": {"totalTokenCount": 1234}})
+
+
+ANSWER = {"channel": "Market Guru", "language": "hi", "summary": "Three picks.", "market_view": "bullish",
+          "calls": [
+              {"company": "Tata Motors", "nse_symbol": "TATAMOTORS", "action": "buy", "entry": "1,000", "target": 1200, "stop": 920,
+               "timeline": "6 months", "timeline_days": 180, "conviction": "high", "timestamp": "04:10", "reason": "EV growth"},
+              {"company": "Some Unknown Co", "nse_symbol": "", "action": "buy", "target": 50, "timeline": "", "timestamp": "07:00"},
+              {"company": "Infosys", "nse_symbol": "INFY", "action": "watch"},
+              "garbage"],
+          "news": [{"headline": "RBI holds rates", "companies": [], "sector": "Banks"}],
+          "strategies": [{"name": "52-week high breakout", "rules": "Buy on close above 52w high with volume", "timeframe": "swing"}]}
+
+
+@pytest.fixture()
+def st(tmp_path, monkeypatch):
+    st = load_settings()
+    st.raw["paths"] = {"data_dir": str(tmp_path / "data"), "reports_dir": str(tmp_path / "reports")}
+    object.__setattr__(st, "root", tmp_path)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "yt-test")
+    monkeypatch.setenv("GEMINI_API_KEY", "gm-test")
+    idx = pd.DataFrame({"symbol": ["TATAMOTORS", "INFY"], "company": ["Tata Motors Limited", "Infosys Limited"],
+                        "in_nifty500": [True, True], "current": ["TATAMOTORS", "INFY"], "former": [[], []],
+                        "first_date": [None, None], "last_date": [None, None]})
+    monkeypatch.setattr("tradeos.lookup.build_index", lambda st: idx)
+    monkeypatch.setattr(jstore, "_context", lambda st, sym, as_of: jstore.Context("2026-12-15", 1010.0, 55.0, "Watch", "v1"))
+    return st
+
+
+def test_video_id_forms():
+    for u in ("https://www.youtube.com/watch?v=AAAAAAAAAAA&t=10", "https://youtu.be/AAAAAAAAAAA", "AAAAAAAAAAA",
+              "https://www.youtube.com/shorts/AAAAAAAAAAA", "https://www.youtube.com/live/AAAAAAAAAAA?si=x"):
+        assert sources.video_id(u) == "AAAAAAAAAAA"
+    with pytest.raises(sources.SourceError):
+        sources.video_id("https://example.com/x")
+
+
+def test_clean_keeps_good_parts_and_maps_horizons():
+    ex = extract.clean(ANSWER)
+    assert [c["company"] for c in ex["calls"]] == ["Tata Motors", "Some Unknown Co", "Infosys"]
+    t = ex["calls"][0]
+    assert t["call"] == "Buy" and t["entry"] == 1000 and t["horizon"] == "6m"
+    assert ex["calls"][2]["call"] is None            # 'watch' is a mention, not a call
+    assert extract.horizon_of(None) == "3m" and extract.horizon_of(400) == "1y"
+    assert extract.clean("nonsense")["calls"] == []
+
+
+def test_channel_discovery_skips_live_and_shorts(st):
+    http = FakeHTTP()
+    c = yt.add_channel(st, "https://www.youtube.com/@marketguru", http=http)
+    assert c["uploads"] == "UUabc"
+    d = yt.discover(st, http=http)
+    v = yt.videos(st).set_index("video_id")
+    assert d["new"] == 1 and v.loc["AAAAAAAAAAA", "status"] == "new"
+    assert v.loc["BBBBBBBBBBB", "status"] == "skipped" and v.loc["CCCCCCCCCCC", "status"] == "skipped"
+    assert yt.discover(st, http=http)["new"] == 0       # nothing new the second time
+
+
+def test_process_logs_matched_calls_into_locked_journal(st):
+    http = FakeHTTP(ANSWER)
+    yt.add_channel(st, "@marketguru", http=http)
+    yt.discover(st, http=http)
+    r = yt.process(st, http=http)
+    assert r["processed"] == 1 and r["logged"] == 1 and r["unmatched"] == 1
+    url, body = http.posts[0]
+    assert "generateContent" in url and body["contents"][0]["parts"][1]["file_data"]["file_uri"].endswith("AAAAAAAAAAA")
+    sig = jstore.signals(st)
+    assert len(sig) == 1 and sig[0]["source"] == "youtube" and sig[0]["author"] == "Market Guru"
+    assert sig[0]["symbol"] == "TATAMOTORS" and sig[0]["target"] == 1200 and sig[0]["horizons"] == ["6m"]
+    assert "t=04:10" in sig[0]["source_ref"] and jstore.verify(st) == []
+    c = yt.calls(st).set_index("company")
+    assert c.loc["Some Unknown Co", "status"] == "unmatched" and c.loc["Infosys", "status"] == "not a call"
+    assert yt.videos(st).set_index("video_id").loc["AAAAAAAAAAA", "status"] == "done"
+    ex = yt.extraction(st, "AAAAAAAAAAA")
+    assert ex["strategies"][0]["name"] == "52-week high breakout" and ex["usage"]["totalTokenCount"] == 1234
+    assert yt.process(st, http=http)["processed"] == 0   # not read twice
+
+
+def test_alias_then_manual_video(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    yt.set_alias(st, "Some Unknown Co", "INFY")
+    yt.add_video(st, "https://youtu.be/DDDDDDDDDDD")
+    v = yt.videos(st).iloc[0]
+    assert v["via"] == "manual" and v["status"] == "new"
+    r = yt.process(st, http=FakeHTTP(ANSWER))
+    assert r["logged"] == 2
+    assert {s["symbol"] for s in jstore.signals(st)} == {"TATAMOTORS", "INFY"}
+    assert jstore.signals(st)[0]["author"] == "Market Guru"   # channel name from Gemini when no key
+
+
+def test_quota_error_stops_the_run(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    for u in ("https://youtu.be/EEEEEEEEEEE", "https://youtu.be/FFFFFFFFFFF"):
+        yt.add_video(st, u)
+    http = FakeHTTP(gemini_status=429)
+    r = yt.process(st, http=http)
+    assert r["processed"] == 0 and len(http.posts) == 1 and "free-tier" in r["errors"][0]
+
+
+def test_no_keys_is_friendly(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert "not set" in yt.discover(st)["errors"][0]
+    assert "not set" in yt.process(st)["errors"][0]
+    with pytest.raises(sources.SourceError):
+        yt.add_channel(st, "@x")
+
+
+def test_api_overview(st):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tradeos.api import create_app
+    c = TestClient(create_app(st))
+    o = c.get("/api/youtube").json()
+    assert o["keys"] == {"youtube": True, "gemini": True} and o["channels"] == []
+    assert c.post("/api/youtube/videos", json={"url": "not a link at all"}).status_code == 400
+    assert c.get("/api/youtube/videos/AAAAAAAAAAA").status_code == 404

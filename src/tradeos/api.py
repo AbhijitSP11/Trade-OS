@@ -70,6 +70,19 @@ class RulebookTestRequest(BaseModel):
     compare_text: str | None = Field(None, max_length=200_000)
 
 
+class ChannelRequest(BaseModel):
+    handle: str = Field(..., min_length=2, max_length=200)
+
+
+class VideoRequest(BaseModel):
+    url: str = Field(..., min_length=11, max_length=300)
+
+
+class AliasRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9&_-]{1,20}$")
+
+
 class CandlesRequest(BaseModel):
     text: str = Field(..., max_length=500_000)
     bars: int = Field(20, ge=10, le=120)
@@ -487,6 +500,78 @@ def create_app(st: Settings) -> FastAPI:
     def link_peers(symbol: str, demo: bool = False):
         from .patterns.service import peers
         return _research(peers, st, symbol, demo)
+
+    # ---- part 5: YouTube channel calls --------------------------------------------------
+    yjob: dict = {"running": False, "message": "", "result": None, "error": None}
+
+    @app.get("/api/youtube")
+    def youtube():
+        from .youtube.store import overview
+        return {**overview(st), "job": dict(yjob)}
+
+    @app.post("/api/youtube/channels")
+    def youtube_add_channel(req: ChannelRequest):
+        from .youtube.sources import SourceError
+        from .youtube.store import add_channel
+        try:
+            return add_channel(st, req.handle)
+        except SourceError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/youtube/channels/{channel}/drop")
+    def youtube_drop_channel(channel: str):
+        from .youtube.store import drop_channel
+        if not drop_channel(st, channel):
+            raise HTTPException(404, "not following that channel")
+        return {"ok": True}
+
+    @app.post("/api/youtube/videos")
+    def youtube_add_video(req: VideoRequest):
+        from .youtube.sources import SourceError
+        from .youtube.store import add_video
+        try:
+            return {k: (None if isinstance(v, float) and v != v else v) for k, v in add_video(st, req.url).items()}
+        except SourceError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/youtube/aliases")
+    def youtube_alias(req: AliasRequest):
+        from .youtube.store import set_alias
+        set_alias(st, req.name, req.symbol)
+        return {"ok": True}
+
+    @app.get("/api/youtube/videos/{video_id}")
+    def youtube_video(video_id: str):
+        from .youtube.sources import SourceError
+        from .youtube.store import extraction
+        try:
+            ex = extraction(st, video_id)
+        except SourceError as e:
+            raise HTTPException(400, str(e))
+        if ex is None:
+            raise HTTPException(404, "not read yet")
+        return ex
+
+    @app.post("/api/youtube/run")
+    def youtube_run():
+        """Find new videos and have Gemini read them, in the background; poll GET /api/youtube."""
+        if yjob["running"]:
+            raise HTTPException(409, "already reading videos")
+        yjob.update(running=True, message="checking channels", result=None, error=None)
+
+        def work():
+            from .youtube.store import discover, process
+            try:
+                d = discover(st)
+                r = process(st, log=lambda m: yjob.update(message=m))
+                yjob.update(result={"new": d["new"], **r, "errors": d["errors"] + r["errors"]}, message="done")
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                yjob.update(error=str(e))
+            finally:
+                yjob.update(running=False)
+
+        threading.Thread(target=work, daemon=True).start()
+        return dict(yjob)
 
     rjob: dict = {"running": False, "message": "", "id": None, "error": None}
 

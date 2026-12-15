@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Token } from '@astryxdesign/core/Token'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { TextInput } from '@astryxdesign/core/TextInput'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { api, type YouTube as YouTubeData, type YtCall } from '../api'
+import { Panel } from '../components/Panel'
+import { pct, signClass } from '../format'
+
+const STATUS_TOKEN: Record<string, 'blue' | 'gray' | 'yellow' | 'red'> = {
+  logged: 'blue', unmatched: 'yellow', 'not a call': 'gray', 'not logged': 'red',
+}
+
+function msg(e: unknown) { return String(e).replace(/^Error: /, '') }
+
+export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
+  const [data, setData] = useState<YouTubeData | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const [view, setView] = useState<'calls' | 'videos' | 'strategies' | 'news'>('calls')
+  const timer = useRef<number | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api.youtube()
+      setData(d); setError(null)
+      if (d.job.running) { timer.current = window.setTimeout(load, 2000) }
+      return d
+    } catch (e) { setError(msg(e)); return null }
+  }, [])
+  useEffect(() => { load(); return () => { if (timer.current) window.clearTimeout(timer.current) } }, [load])
+
+  const run = async () => {
+    setNotice(null)
+    try { await api.ytRun(); await load() } catch (e) { setNotice({ ok: false, text: msg(e) }) }
+  }
+
+  if (error) return <Banner status="error" title="Could not load YouTube calls" description={error} collapsible={false} />
+  if (!data) return <Skeleton height={420} />
+  const j = data.job
+  const cards = new Map<string, { h: string; right: number | null; excess: number | null; graded: number }[]>()
+  data.scorecard.forEach((s) => { cards.set(s.author, [...(cards.get(s.author) ?? []), { h: s.horizon, right: s.call_correct_pct, excess: s.avg_excess_pct, graded: s.graded }]) })
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h1 className="text-[length:var(--text-xl)]">YouTube calls</h1>
+        <span className="measured is-muted">{data.channels.filter((c) => c.active).length} channels · {data.calls.filter((c) => c.status === 'logged').length} in the journal</span>
+      </div>
+
+      {(!data.keys.youtube || !data.keys.gemini) && (
+        <Banner status="info" title="Two free keys go in your .env file"
+                description={`${data.keys.gemini ? '' : 'GEMINI_API_KEY (aistudio.google.com, Get API key) lets Gemini watch videos. '}${data.keys.youtube ? '' : 'YOUTUBE_API_KEY (Google Cloud console, enable YouTube Data API v3, create an API key) finds new uploads from channels; without it you can still paste single video links. '}Restart Trade OS after adding them.`}
+                collapsible={false} />
+      )}
+      {notice && <Banner status={notice.ok ? 'success' : 'error'} title={notice.text} collapsible={false} />}
+      {j.error && <Banner status="error" title="The last run stopped" description={j.error} collapsible={false} />}
+      {j.result && !j.running && (
+        <Banner status="info" collapsible={false}
+                title={`Last run: ${j.result.new} new videos, ${j.result.processed} read, ${j.result.logged} calls logged, ${j.result.unmatched} names not matched.`}
+                description={j.result.errors.join(' · ') || undefined} />
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Panel title="Channels you follow" note="Each evening, tradeos daily reads their new videos">
+          <AddChannel enabled={data.keys.youtube} onAdded={(t) => { setNotice({ ok: true, text: `Following ${t}.` }); load() }} />
+          {data.channels.length === 0
+            ? <p className="mt-3 text-sm is-muted">No channels yet. Add one by its @handle or link.</p>
+            : <table className="mt-3 w-full text-sm [&_td]:px-2 [&_th]:px-2">
+                <thead><tr className="is-muted text-left"><th className="font-normal py-1">Channel</th><th className="font-normal text-right">Read</th>
+                  <th className="font-normal text-right">Calls</th><th className="font-normal">Calls right (graded)</th><th /></tr></thead>
+                <tbody>{data.channels.map((c) => (
+                  <tr key={c.channel_id} className={`border-t border-[var(--color-rule)] ${c.active ? '' : 'is-muted'}`}>
+                    <td className="py-1"><span className="font-medium">{c.title}</span> <span className="is-muted">{c.handle}</span></td>
+                    <td className="text-right measured">{c.read}/{c.videos}</td>
+                    <td className="text-right measured">{c.logged}{c.unmatched ? <span className="is-muted"> +{c.unmatched}?</span> : null}</td>
+                    <td className="measured pl-3">{(cards.get(c.title) ?? []).map((x) => (
+                      <span key={x.h} className="mr-3">{x.h} {pct(x.right, 0)} <span className={signClass(x.excess)}>({pct(x.excess, 1, true)})</span> <span className="is-muted">n{x.graded}</span></span>
+                    ))}{!cards.get(c.title) && <span className="is-muted">nothing graded yet</span>}</td>
+                    <td className="text-right">{c.active && <Button label="Stop" size="sm" variant="secondary" onClick={async () => { await api.ytDropChannel(c.channel_id); load() }} />}</td>
+                  </tr>))}
+                </tbody>
+              </table>}
+        </Panel>
+        <Panel title="Read videos now" note={`Up to ${data.settings.max_videos_per_run} per run, ${data.settings.max_minutes_per_day} minutes a day (free tier)`}>
+          <div className="space-y-3">
+            <AddVideo onAdded={(t) => { setNotice({ ok: true, text: `Queued ${t}.` }); load() }} />
+            <div className="flex items-center gap-3">
+              <Button label={j.running ? 'Reading…' : 'Find and read new videos'} variant="primary" size="sm" isDisabled={j.running || !data.keys.gemini} onClick={run} />
+              {j.running && <span className="text-sm measured is-muted" aria-live="polite">{j.message}</span>}
+            </div>
+            <p className="text-sm is-muted">Gemini watches each public video from its link and lists the stock calls, news and strategies said in it. Calls for stocks it can
+              match to an NSE symbol are logged and locked in the journal at the latest close, then graded at 3, 6 and 12 months like every other signal.</p>
+          </div>
+        </Panel>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedControl label="Show" size="sm" value={view} onChange={(v) => setView(v as typeof view)}>
+          <SegmentedControlItem value="calls" label={`Calls (${data.calls.length})`} />
+          <SegmentedControlItem value="videos" label={`Videos (${data.videos.length})`} />
+          <SegmentedControlItem value="strategies" label={`Strategies (${data.strategies.length})`} />
+          <SegmentedControlItem value="news" label={`News (${data.news.length})`} />
+        </SegmentedControl>
+      </div>
+      {view === 'calls' && <Calls rows={data.calls} onOpenStock={onOpenStock} onAliased={(n, s) => { setNotice({ ok: true, text: `'${n}' now means ${s} for future videos.` }); load() }} />}
+      {view === 'videos' && (
+        <Panel title="Videos" bodyClassName="p-2">
+          {data.videos.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No videos yet.</p> : (
+            <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
+              <thead><tr className="is-muted text-left"><th className="font-normal py-1 px-2">Published</th><th className="font-normal">Channel</th><th className="font-normal">Video</th>
+                <th className="font-normal text-right">Min</th><th className="font-normal">Status</th><th className="font-normal text-right px-2">Calls</th></tr></thead>
+              <tbody>{data.videos.map((v) => (
+                <tr key={v.video_id} className="border-t border-[var(--color-rule)]">
+                  <td className="py-1 px-2 measured">{v.published?.slice(0, 10) ?? '–'}</td><td>{v.channel_title ?? '–'}</td>
+                  <td><a className="link" href={v.url} target="_blank" rel="noreferrer">{v.title || v.video_id}</a></td>
+                  <td className="text-right measured">{v.minutes == null ? '–' : v.minutes.toFixed(0)}</td>
+                  <td>{v.status}{v.error ? <span className="is-muted"> · {v.error}</span> : null}</td>
+                  <td className="text-right measured px-2">{v.calls_logged}/{v.calls_found}</td>
+                </tr>))}
+              </tbody>
+            </table>)}
+        </Panel>
+      )}
+      {view === 'strategies' && (
+        <Panel title="Strategies described in videos" note="Not tested yet: a rule here can be written into your rulebook and backtested">
+          {data.strategies.length === 0 ? <p className="text-sm is-muted">None yet.</p> : (
+            <ul className="space-y-3 text-sm">{data.strategies.map((s, i) => (
+              <li key={i}><span className="font-medium">{s.name}</span> <span className="is-muted">· {s.timeframe} · {s.channel_title}, {s.published?.slice(0, 10)}</span>
+                <div>{s.rules}</div></li>))}
+            </ul>)}
+        </Panel>
+      )}
+      {view === 'news' && (
+        <Panel title="News mentioned in videos" note="Context only; not scored">
+          {data.news.length === 0 ? <p className="text-sm is-muted">None yet.</p> : (
+            <ul className="space-y-2 text-sm">{data.news.map((n, i) => (
+              <li key={i}>{n.headline} <span className="is-muted">· {[n.sector, ...n.companies].filter(Boolean).join(', ')} · {n.channel_title}, {n.published?.slice(0, 10)}</span></li>))}
+            </ul>)}
+        </Panel>
+      )}
+      <p className="text-sm is-muted max-w-[90ch]">Videos are never downloaded; only the extracted text is kept. A call is graded from the close on the day Trade OS logged it,
+        not the day the video came out, because that is when you could have acted on it. Calls with no timeline are graded at 3 months.</p>
+    </div>
+  )
+}
+
+function AddChannel({ enabled, onAdded }: { enabled: boolean; onAdded: (title: string) => void }) {
+  const [h, setH] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const add = async () => {
+    try { const c = await api.ytAddChannel(h.trim()); setH(''); setErr(null); onAdded(c.title) } catch (e) { setErr(msg(e)) }
+  }
+  return (
+    <div className="flex items-end gap-2">
+      <TextInput label="Add a channel" value={h} onChange={setH} placeholder="@handle or channel link" width={260} size="sm" isDisabled={!enabled}
+                 status={err ? { type: 'error', message: err } : undefined} statusVariant="tooltip" />
+      <Button label="Follow" size="sm" variant="secondary" isDisabled={!enabled || !h.trim()} onClick={add} />
+    </div>
+  )
+}
+
+function AddVideo({ onAdded }: { onAdded: (t: string) => void }) {
+  const [u, setU] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const add = async () => {
+    try { const v = await api.ytAddVideo(u.trim()); setU(''); setErr(null); onAdded(v.title || v.url) } catch (e) { setErr(msg(e)) }
+  }
+  return (
+    <div className="flex items-end gap-2">
+      <TextInput label="Add one video" value={u} onChange={setU} placeholder="YouTube link" width={300} size="sm"
+                 status={err ? { type: 'error', message: err } : undefined} statusVariant="tooltip" />
+      <Button label="Queue" size="sm" variant="secondary" isDisabled={!u.trim()} onClick={add} />
+    </div>
+  )
+}
+
+function Calls({ rows, onOpenStock, onAliased }: { rows: YtCall[]; onOpenStock: (s: string) => void; onAliased: (n: string, s: string) => void }) {
+  if (rows.length === 0) return <Panel title="Calls"><p className="text-sm is-muted">No calls yet. Follow a channel or queue a video, then read videos.</p></Panel>
+  const lv = (v: number | null) => (v == null ? '–' : v.toLocaleString('en-IN'))
+  return (
+    <Panel title="Calls said in videos" note="Graded results are on the Journal tab" bodyClassName="p-2">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
+          <thead><tr className="is-muted text-left">
+            <th className="font-normal py-1 px-2">Published</th><th className="font-normal">Channel</th><th className="font-normal">Stock</th><th className="font-normal">Call</th>
+            <th className="font-normal text-right">Entry</th><th className="font-normal text-right">Target</th><th className="font-normal text-right">Stop</th>
+            <th className="font-normal">Timeline</th><th className="font-normal">Status</th><th className="font-normal px-2">Why</th></tr></thead>
+          <tbody>{rows.map((c) => (
+            <tr key={`${c.video_id}-${c.n}`} className="border-t border-[var(--color-rule)] align-top">
+              <td className="py-1 px-2 measured whitespace-nowrap">{c.published?.slice(0, 10) ?? '–'}</td>
+              <td className="whitespace-nowrap">{c.channel_title}</td>
+              <td className="whitespace-nowrap">{c.symbol
+                ? <button type="button" className="link font-medium" onClick={() => onOpenStock(c.symbol as string)}>{c.symbol}</button>
+                : <span>{c.company}</span>}</td>
+              <td>{c.action}</td>
+              <td className="text-right measured">{lv(c.entry)}</td><td className="text-right measured">{lv(c.target)}</td><td className="text-right measured">{lv(c.stop)}</td>
+              <td>{c.timeline || <span className="is-muted">none ({c.horizon})</span>}</td>
+              <td className="whitespace-nowrap"><Token label={c.status} size="sm" color={STATUS_TOKEN[c.status] ?? 'gray'} />
+                {c.status === 'unmatched' && <Alias name={c.company} onDone={onAliased} />}</td>
+              <td className="px-2 is-muted">{c.reason}{c.message && c.status !== 'unmatched' ? ` (${c.message})` : ''}</td>
+            </tr>))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  )
+}
+
+function Alias({ name, onDone }: { name: string; onDone: (n: string, s: string) => void }) {
+  const [s, setS] = useState('')
+  return (
+    <span className="ml-2 inline-flex items-end gap-1">
+      <TextInput label={`NSE symbol for ${name}`} isLabelHidden value={s} onChange={(v) => setS(v.toUpperCase())} placeholder="Symbol" width={100} size="sm" />
+      <Button label="Set" size="sm" variant="secondary" isDisabled={!s} onClick={async () => { await api.ytAlias(name, s); onDone(name, s) }} />
+    </span>
+  )
+}

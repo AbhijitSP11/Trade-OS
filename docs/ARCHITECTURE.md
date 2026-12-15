@@ -40,7 +40,7 @@ channel was right.
 | Data | `data/` (pipeline, providers, store, universe, nse_masters) | Built | Free EOD prices: NSE bhavcopy, Yahoo cross-check, validation statuses, point-in-time Nifty 500 |
 | Data | `rules/fundamentals.py` | Built | Company numbers from `data/manual/fundamentals.csv` (your export); Upstox API later, same columns |
 | Data | `news/` | Built | GDELT + Business Standard RSS headlines per watched stock (headline, source, time, link only), sentiment, story threads, sector mood |
-| Data | `youtube/` | Planned (part 5) | YouTube Data API lists new videos; Gemini API reads each and returns calls in a fixed form |
+| Data | `youtube/` | Built | YouTube Data API lists new uploads of followed channels (skips live, private, shorts); Gemini API watches each public video from its link and returns calls, news and strategies as JSON; calls matched to NSE symbols (alias, ticker, then company name) are logged to the journal as source `youtube`, author = channel |
 | Indicators | `screener/` | Built | RSI, MACD, averages, breakouts, 52-week position, returns; cached per data change |
 | Indicators | `patterns/` | Built | 15 candle and chart patterns on daily bars with track records (edge vs any day, found on the first 70% of pre-holdout dates, checked on the rest); look-alike search over every past 20-bar window of every stock, or your own candles from a CSV |
 | Indicators | `screener/sectors.py`, `links/` | Built | Sector map; correlation of market-neutral sector moves; lead-lag after unusual moves (proven only if t >= 3 before the split and same sign after); ripple alerts; closest stock peers |
@@ -111,7 +111,7 @@ Market-hours polling (news every 15 minutes and price/volume jump alerts) is pla
 6. **Journal**: re-grade every signal, list pattern-card matches, pull news for watched stocks
    (`--no-news` skips it).
 7. **Patterns and links**: refresh pattern track records and today's hits; print ripple alerts.
-8. Planned: YouTube call extraction (part 5).
+8. **YouTube**: list new uploads, have Gemini read up to `youtube.max_videos_per_run` of them within the daily minutes budget, log the calls.
 
 Market-hours jobs (news polling every 15 minutes, price/volume alerts) run from Windows Task
 Scheduler on your PC; nothing runs in the cloud.
@@ -146,4 +146,6 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
    Chart images are not read; give candles as a CSV (export from your charting tool) instead. Sector links
    use market-neutral moves: with few sectors the market average itself carries a follower's move, so a
    strong real link can show a weak mirror image in other sectors.
-5. YouTube channel calls via Gemini, channel scorecards.
+5. **YouTube channel calls** (built): `tradeos yt-channel add @handle`, `yt-add URL`, `yt-run`, `yt-calls`, `yt-alias`,
+   YouTube tab. Keys `YOUTUBE_API_KEY` and `GEMINI_API_KEY` in `.env`, both free. Calls are graded from the close on
+   the day they were logged, not the video's date. Channel scorecards come from the journal grades by author.
