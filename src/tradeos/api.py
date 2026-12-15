@@ -42,6 +42,15 @@ class BacktestRequest(BaseModel):
     use_holdout: bool = False
 
 
+class RulesRequest(BaseModel):
+    text: str = Field(..., max_length=200_000)
+
+
+class WatchRequest(BaseModel):
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9&._-]{1,30}$")
+    note: str = Field("", max_length=500)
+
+
 class CompareRequest(BaseModel):
     start: str = Field("2016-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
     end: str = Field("2026-11-30", pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -177,6 +186,86 @@ def create_app(st: Settings) -> FastAPI:
                 "setup_types": [{"id": s.id, "label": s.label, "description": s.description, "trigger_rule": s.trigger_rule} for s in SETUPS],
                 "setups": _records(res["setups"].round(4)), "history": _records(res["history"].round(4)),
                 "history_summary": summarize_history(res["history"])}
+
+    @app.get("/api/rules")
+    def rules():
+        from .rules.fundamentals import DERIVED, FIELDS
+        from .rules.rulebook import RulebookError, load_rulebook, rules_path, versions
+        text = rules_path(st).read_text(encoding="utf-8")
+        try:
+            rb = load_rulebook(st).to_dict()
+            error = None
+        except RulebookError as e:
+            rb, error = None, str(e)
+        return {"rulebook": rb, "error": error, "text": text, "versions": versions(st),
+                "fundamentals_fields": {**FIELDS, **DERIVED}}
+
+    @app.post("/api/rules")
+    def save_rules(req: RulesRequest):
+        from .rules.rulebook import RulebookError, save_rulebook
+        try:
+            return save_rulebook(st, req.text).to_dict()
+        except RulebookError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/watchlist")
+    def watchlist():
+        from .rules.rulebook import RulebookError
+        from .rules.watchlist import watchlist_view
+        try:
+            return watchlist_view(st)
+        except RulebookError as e:
+            raise HTTPException(400, f"Rulebook problem: {e}") from e
+
+    @app.post("/api/watchlist/update")
+    def watchlist_update():
+        from .rules.watchlist import update_watchlist
+        return update_watchlist(st)
+
+    @app.get("/api/watchlist/{symbol}")
+    def watchlist_stock(symbol: str):
+        from .rules.watchlist import stock_detail
+        try:
+            return stock_detail(st, symbol)
+        except KeyError as e:
+            raise HTTPException(404, f"{symbol}: no recent NSE data stored") from e
+
+    @app.post("/api/watchlist")
+    def watchlist_add(req: WatchRequest):
+        from .rules.watchlist import add_manual
+        try:
+            return add_manual(st, req.symbol, req.note)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/watchlist/{symbol}/drop")
+    def watchlist_drop(symbol: str):
+        from .rules.watchlist import drop
+        if not drop(st, symbol):
+            raise HTTPException(404, f"{symbol} is not on the active watchlist")
+        return {"ok": True}
+
+    @app.get("/api/journal")
+    def journal():
+        from .journal.changes import cards, match_patterns, review_events
+        from .journal.grading import grade_all, scorecard
+        from .journal.store import signals, verify
+        g = grade_all(st)
+        return {"signals": signals(st), "grades": _records(g),
+                "scorecard": scorecard(g, "source") if not g.empty else [],
+                "by_author": scorecard(g, "author") if not g.empty else [],
+                "tampered": verify(st), "events": review_events(st) if not g.empty else [],
+                "patterns": cards(st), "matches": match_patterns(st)}
+
+    @app.get("/api/news")
+    def news(symbol: str = "", days: int = 7):
+        from .news.store import news_view
+        return news_view(st, symbol or None, days=max(1, min(days, 400)))
+
+    @app.post("/api/news/fetch")
+    def news_fetch():
+        from .news.store import fetch_news
+        return fetch_news(st)
 
     @app.get("/api/portfolio")
     def portfolio(as_of: str = ""):

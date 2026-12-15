@@ -106,3 +106,12 @@ min_trades = 30                  # fewer trades than this and the checklist warn
 
 [benchmark]
 name = "NIFTY 50 TRI"
+
+[news]
+# Free headlines for watched stocks (terms checked 15 Dec 2026; see docs/ARCHITECTURE.md).
+# Only headline, source, time and link are stored. Run by `tradeos daily` and `tradeos news --fetch`.
+enable_gdelt = true                 # GDELT DOC 2.0 API: free for any use with a citation
+enable_business_standard = true     # Business Standard public RSS feeds
+gdelt_timespan = "1d"               # how far back each GDELT search looks
+sentiment_model = "lexicon"         # "lexicon" (word list, no download) or "finbert" (needs pip install transformers torch)
+keep_days = 400
