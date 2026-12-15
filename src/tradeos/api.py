@@ -245,6 +245,28 @@ def create_app(st: Settings) -> FastAPI:
             raise HTTPException(404, f"{symbol} is not on the active watchlist")
         return {"ok": True}
 
+    @app.get("/api/journal")
+    def journal():
+        from .journal.changes import cards, match_patterns, review_events
+        from .journal.grading import grade_all, scorecard
+        from .journal.store import signals, verify
+        g = grade_all(st)
+        return {"signals": signals(st), "grades": _records(g),
+                "scorecard": scorecard(g, "source") if not g.empty else [],
+                "by_author": scorecard(g, "author") if not g.empty else [],
+                "tampered": verify(st), "events": review_events(st) if not g.empty else [],
+                "patterns": cards(st), "matches": match_patterns(st)}
+
+    @app.get("/api/news")
+    def news(symbol: str = "", days: int = 7):
+        from .news.store import news_view
+        return news_view(st, symbol or None, days=max(1, min(days, 400)))
+
+    @app.post("/api/news/fetch")
+    def news_fetch():
+        from .news.store import fetch_news
+        return fetch_news(st)
+
     @app.get("/api/portfolio")
     def portfolio(as_of: str = ""):
         from .portfolio.research import portfolio_report

@@ -31,7 +31,9 @@ they never change the score, the verdict or the risk rules. See [docs/ARCHITECTU
 | Claude commands | `.claude/commands/`: `/backtest`, `/compare`, `/critique` point Claude Code at this engine and its reports. They never open the held-back period or change rules on their own. |
 | Data quality page | Status counts, last 30 days, reasons, rows to review, data sources, last run log |
 | Rulebook and watchlist | Your rules in `config/rules.toml` (filters, weighted scoring rules, disqualifiers; default rules until you set yours), versioned on every change. `tradeos rules`, `tradeos score SYMBOL`, `tradeos watchlist`, `tradeos watch-add/watch-drop`, and a Watchlist tab: each evening stocks that pass the filters join (best scores first), get a 0-100 score and a verdict (Buy candidate / Watch / Not worth it), are tracked against the Nifty 50, and are archived after 10 sessions failing a filter. Every point is shown. Fundamental rules read `data/manual/fundamentals.csv` (template in `config/fundamentals.template.csv`). Daily parameter snapshots are kept for later reviews. Run by `tradeos daily`. |
-| Not yet | Signals journal and reviews, rulebook backtest, patterns, news, sector links, YouTube calls (see docs/ARCHITECTURE.md); paper-trading loop, Telegram, Groww holdings |
+| Signals journal | `/predict SYMBOL` in Claude Code writes a Buy/Hold/Avoid call with 3m/6m/1y forecasts; `tradeos signal` locks it (hashed; `tradeos journal --verify`). Graded daily against the Nifty 50 (return, in range, call right, Brier, target or stop first), scorecards per source and channel, Journal tab. `tradeos review` / `/review` show what changed before each hit or miss; `/patterns` saves pattern cards and `tradeos pattern` lists matches on the watchlist. |
+| News | `tradeos news [--fetch] [SYMBOL]`: GDELT and Business Standard headlines for watched stocks (headline and link only), sentiment, story threads, same-sector news, sector mood. In `tradeos daily`. |
+| Not yet | Rulebook backtest, candle and chart patterns, sector links, YouTube calls, market-hours alerts (see docs/ARCHITECTURE.md); paper-trading loop, Telegram, Groww holdings |
 
 ## Setup
 

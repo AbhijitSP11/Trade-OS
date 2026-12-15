@@ -8,7 +8,8 @@ import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
-import { api, type CheckRow, type RulesResponse, type StockScore, type Verdict, type WatchlistData, type WatchRow } from '../api'
+import { NewsList } from './Journal'
+import { api, type NewsData, type CheckRow, type RulesResponse, type StockScore, type Verdict, type WatchlistData, type WatchRow } from '../api'
 import { Panel } from '../components/Panel'
 import { pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
@@ -143,7 +144,12 @@ function WatchTable({ rows, selected, onSelect, onOpenStock }: { rows: WatchRow[
 function Breakdown({ symbol, onClose, onDropped, onOpenStock }: { symbol: string; onClose: () => void; onDropped: () => void; onOpenStock: (s: string) => void }) {
   const [d, setD] = useState<StockScore | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  useEffect(() => { setD(null); api.watchStock(symbol).then(setD).catch((e) => setErr(String(e))) }, [symbol])
+  const [news, setNews] = useState<NewsData | null>(null)
+  useEffect(() => {
+    setD(null); setNews(null)
+    api.watchStock(symbol).then(setD).catch((e) => setErr(String(e)))
+    api.news(symbol, 30).then(setNews).catch(() => setNews(null))
+  }, [symbol])
   if (err) return <Banner status="error" title={`Could not score ${symbol}`} description={err} collapsible={false} />
   if (!d) return <Skeleton height={300} />
   const groups = Array.from(new Set(d.breakdown.scores.map((s) => s.group || 'Score')))
@@ -171,6 +177,16 @@ function Breakdown({ symbol, onClose, onDropped, onOpenStock }: { symbol: string
           return <CheckTable key={g} title={`${g}: ${got} of ${max} points`} rows={rs} points />
         })}
       </div>
+      {news && (
+        <div className="pt-4">
+          <h3 className="font-medium pb-2">News, last 30 days</h3>
+          <NewsList news={news} compact />
+          {news.related.length > 0 && (
+            <p className="pt-2 text-sm"><span className="is-muted">Same sector ({news.sector}) in the news: </span>
+              {news.related.map((r) => `${r.symbol} (${r.headlines})`).join(', ')}</p>
+          )}
+        </div>
+      )}
       {d.history.length > 1 && (
         <p className="pt-3 text-sm is-muted">
           Score history: {d.history.slice(-10).map((h) => `${h.date.slice(5)} ${h.score}`).join(' · ')}

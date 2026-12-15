@@ -69,3 +69,10 @@ def test_rules_and_watchlist_endpoints(tmp_path):
     assert c.post("/api/watchlist", json={"symbol": "NOPE"}).status_code == 400
     assert c.post("/api/watchlist/NOPE/drop").status_code == 404
     assert c.get("/api/watchlist/NOPE").status_code == 404
+
+
+def test_journal_and_news_endpoints(client):
+    j = client.get("/api/journal").json()
+    assert j["signals"] == [] and j["scorecard"] == [] and j["tampered"] == []
+    n = client.get("/api/news?symbol=TITAN").json()
+    assert n["items"] == []

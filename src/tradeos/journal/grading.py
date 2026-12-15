@@ -1,0 +1,167 @@
+"""Grade every signal against what really happened, at 3 months, 6 months and 1 year.
+
+For each signal and horizon (63 / 126 / 252 trading days after the signal's close):
+  return          close at the horizon vs the signal-day close
+  benchmark       Nifty 50 over the same sessions (imported TRI if current, else NIFTYBEES)
+  excess          return minus benchmark
+  in_range        the return fell inside the forecast range
+  call_correct    Buy beat the benchmark / Avoid or Sell lagged it (Hold is not scored)
+  beat_correct    the beat/lag forecast was right
+  brier           (forecast probability of beating - outcome)^2; 0 is perfect, 0.25 is a coin toss
+  first_hit       target or stop, whichever the daily highs and lows touched first (stop if both
+                  on one day), or neither, within the horizon
+
+Until a horizon is reached the row is "open" and shows the return so far. Grades are recomputed
+from the journal and prices each time, so they are never edited by hand.
+"""
+from __future__ import annotations
+
+import pandas as pd
+
+from ..config import Settings
+from ..data.pipeline import EOD, VALIDATED
+from ..data.store import Store
+from .store import HORIZONS, signals
+
+TABLE = "grades"
+
+
+def bars_since(st: Settings, symbols: list[str], start: str) -> pd.DataFrame:
+    """Split-adjusted daily bars for these symbols from `start` (INVALID rows dropped)."""
+    store = Store(st.data_dir)
+    cols = ["date", "symbol", "high", "low", "close"]
+    bars = store.read_partitioned(EOD, symbols=symbols, start=start, columns=cols)
+    if bars.empty:
+        return bars
+    val = store.read_partitioned(VALIDATED, symbols=symbols, start=start, columns=["date", "symbol", "status", "split_factor"])
+    if not val.empty:
+        bars = bars.merge(val, on=["date", "symbol"], how="left")
+        bars = bars[bars["status"] != "INVALID"]
+        f = bars["split_factor"].fillna(1.0).astype(float)
+        for k in ("high", "low", "close"):
+            bars[k] = bars[k] / f
+    return bars.sort_values(["symbol", "date"]).reset_index(drop=True)
+
+
+def _first_hit(path: pd.DataFrame, stop: float | None, target: float | None) -> tuple[str, str | None]:
+    for r in path.itertuples():
+        hit_stop = stop is not None and r.low <= stop
+        hit_target = target is not None and r.high >= target
+        if hit_stop:
+            return "stop", str(r.date.date())
+        if hit_target:
+            return "target", str(r.date.date())
+    return "neither", None
+
+
+def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[dict]:
+    """Grade rows for one signal (one per horizon). bars: that symbol's bars from the signal date."""
+    d0 = pd.Timestamp(sig["date"])
+    after = bars[bars["date"] > d0].reset_index(drop=True)
+    out = []
+    for h in sig["horizons"]:
+        n = HORIZONS[h]
+        done = len(after) >= n
+        path = after.iloc[:n]
+        f = sig["forecasts"].get(h, {}) if sig.get("forecasts") else {}
+        row = {"signal_id": sig["signal_id"], "source": sig["source"], "author": sig.get("author", ""),
+               "symbol": sig["symbol"], "call": sig["call"], "date": sig["date"], "horizon": h,
+               "sessions": int(len(path)), "sessions_needed": n, "status": "graded" if done else "open",
+               "price": sig["price"], "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict")}
+        if path.empty:
+            out.append(row)
+            continue
+        end = path.iloc[-1]
+        ret = (end["close"] / sig["price"] - 1) * 100
+        b = None
+        if bench is not None and not bench.empty:
+            b0, b1 = bench[bench.index <= d0], bench[bench.index <= end["date"]]
+            if not b0.empty and not b1.empty:
+                b = (b1.iloc[-1] / b0.iloc[-1] - 1) * 100
+        hit, hit_date = _first_hit(path, sig.get("stop"), sig.get("target"))
+        rng = f.get("return_range")
+        beat = f.get("beat_benchmark")
+        conf = f.get("confidence")
+        excess = None if b is None else ret - b
+        row.update({"end_date": str(end["date"].date()), "return_pct": ret, "benchmark_pct": b, "excess_pct": excess,
+                    "first_hit": hit, "hit_date": hit_date,
+                    "in_range": None if not rng else bool(rng[0] <= ret <= rng[1]),
+                    "range_low": rng[0] if rng else None, "range_high": rng[1] if rng else None})
+        if excess is not None:
+            if sig["call"] == "Buy":
+                row["call_correct"] = excess > 0
+            elif sig["call"] in ("Avoid", "Sell"):
+                row["call_correct"] = excess < 0
+            if beat is not None:
+                row["beat_correct"] = (excess > 0) == beat
+                if conf is not None:
+                    p = conf if beat else 1 - conf
+                    row["brier"] = (p - (1.0 if excess > 0 else 0.0)) ** 2
+        out.append(row)
+    return out
+
+
+def grade_all(st: Settings) -> pd.DataFrame:
+    """Grade every signal in the journal and save the table. Returns it."""
+    sigs = signals(st)
+    store = Store(st.data_dir)
+    if not sigs:
+        return pd.DataFrame()
+    from ..screener.sectors import BENCH_ETF, benchmark_series
+    start = str((pd.Timestamp(min(s["date"] for s in sigs)) - pd.Timedelta(days=10)).date())
+    syms = sorted({s["symbol"] for s in sigs})
+    bars = bars_since(st, syms + [BENCH_ETF], start)
+    bench, _, _ = benchmark_series(st, bars[bars["symbol"] == BENCH_ETF] if not bars.empty else bars)
+    rows = []
+    for s in sigs:
+        b = bars[bars["symbol"] == s["symbol"]] if not bars.empty else bars
+        rows += grade_one(s, b, bench)
+    df = pd.DataFrame(rows)
+    store.write_table(TABLE, df)
+    return df
+
+
+def scorecard(grades: pd.DataFrame, by: str = "source") -> list[dict]:
+    """Per source (or author/channel) and horizon: how often the calls and forecasts were right."""
+    if grades.empty:
+        return []
+    g = grades[grades["status"] == "graded"]
+    out = []
+    for (key, h), x in g.groupby([by, "horizon"]):
+        def rate(col):
+            if col not in x:
+                return None
+            v = x[col].dropna()
+            return None if v.empty else float(v.astype(bool).mean() * 100)
+
+        def mean(col):
+            if col not in x:
+                return None
+            v = pd.to_numeric(x[col], errors="coerce").dropna()
+            return None if v.empty else float(v.mean())
+        hits = x["first_hit"].value_counts() if "first_hit" in x else pd.Series(dtype=int)
+        out.append({by: key, "horizon": h, "graded": int(len(x)), "call_correct_pct": rate("call_correct"),
+                    "in_range_pct": rate("in_range"), "beat_correct_pct": rate("beat_correct"),
+                    "avg_return_pct": mean("return_pct"), "avg_excess_pct": mean("excess_pct"), "brier": mean("brier"),
+                    "target_first": int(hits.get("target", 0)), "stop_first": int(hits.get("stop", 0))})
+    return out
+
+
+def events(grades: pd.DataFrame) -> list[dict]:
+    """Hits and misses worth a what-changed review: target or stop reached, or a graded return
+    outside its forecast range. One event per signal (the earliest)."""
+    if grades.empty:
+        return []
+    out = {}
+    for r in grades.sort_values("sessions").to_dict(orient="records"):
+        sid = r["signal_id"]
+        if sid in out:
+            continue
+        if r.get("first_hit") in ("target", "stop"):
+            out[sid] = {"signal_id": sid, "symbol": r["symbol"], "signal_date": r["date"],
+                        "event": "target_hit" if r["first_hit"] == "target" else "stop_hit", "event_date": r["hit_date"]}
+        elif r.get("status") == "graded" and r.get("in_range") is False:
+            above = r["return_pct"] > (r.get("range_high") or 0)
+            out[sid] = {"signal_id": sid, "symbol": r["symbol"], "signal_date": r["date"],
+                        "event": "above_range" if above else "below_range", "event_date": r["end_date"]}
+    return list(out.values())

@@ -39,7 +39,7 @@ channel was right.
 |---|---|---|---|
 | Data | `data/` (pipeline, providers, store, universe, nse_masters) | Built | Free EOD prices: NSE bhavcopy, Yahoo cross-check, validation statuses, point-in-time Nifty 500 |
 | Data | `rules/fundamentals.py` | Built | Company numbers from `data/manual/fundamentals.csv` (your export); Upstox API later, same columns |
-| Data | `news/` | Planned (part 2) | GDELT + Business Standard RSS headlines per stock: headline, source, time, link only |
+| Data | `news/` | Built | GDELT + Business Standard RSS headlines per watched stock (headline, source, time, link only), sentiment, story threads, sector mood |
 | Data | `youtube/` | Planned (part 5) | YouTube Data API lists new videos; Gemini API reads each and returns calls in a fixed form |
 | Indicators | `screener/` | Built | RSI, MACD, averages, breakouts, 52-week position, returns; cached per data change |
 | Indicators | `patterns/` | Planned (part 4) | Candle and chart patterns, look-alike search over past Nifty 500 candles, hit rates |
@@ -48,12 +48,12 @@ channel was right.
 | Decision | `rules/scoring.py` | Built | Score 0-100 and verdict per stock, every point shown |
 | Decision | `risk/rules.py` | Built | Position and sector limits for backtests and the paper loop |
 | Tracking | `rules/watchlist.py` | Built | Auto-add passes, manual add/drop, daily score rows, archive, parameter snapshots |
-| Tracking | `journal/` | Planned (part 2) | Locked signals: Claude forecasts, YouTube calls, pattern hits; grading at each deadline |
-| Learning | `review/` | Planned (part 2) | What changed before hits and misses; pattern cards; matches across the list |
+| Tracking | `journal/store.py`, `journal/grading.py` | Built | Locked signals (SHA-256 per entry, `tradeos journal --verify`); grading at 3m/6m/1y, target/stop first, Brier, scorecards per source and channel |
+| Learning | `journal/changes.py` | Built | What changed before hits and misses (from snapshots); pattern cards; daily matches across the watchlist |
 | Learning | `backtest/`, `research.py` | Built | Swing backtester, walk-forward compare, checklist, held-back period |
 | Learning | `backtest/rulebook.py` | Planned (part 3) | Replay the rulebook at past month-ends; score band vs 3m/6m/1y returns |
 | Interface | `cli.py`, `api.py`, `ui/` | Built, growing | `tradeos <command>`, local API on 127.0.0.1, dashboard tabs |
-| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`; later `/predict`, `/review`, `/patterns` |
+| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns` |
 
 ## Data store
 
@@ -67,10 +67,11 @@ Everything lives under `data/` on your PC. Tables are Parquet; year-partitioned 
 | `store/watchlist.parquet` | watchlist | One row per entry (`SYMBOL-date`): source, added date and price, rulebook, status |
 | `store/watchlist_daily/` | watchlist | Per day and entry: close, score, verdict, flags, rulebook, breakdown |
 | `store/snapshots/` | watchlist | Per day and watched stock: every screener and fundamental number (JSON) |
-| `store/journal/` | journal (planned) | Locked signals: source, stock, call, entry/stop/target, horizon, reasons, hash |
-| `store/grades/` | journal (planned) | Outcome per signal and horizon: return, vs Nifty, target or stop first |
-| `store/news/` | news (planned) | Headline, source, time, link, sentiment, story thread, sector |
-| `store/patterns/` | patterns (planned) | Detected patterns per day and their historical hit rates |
+| `store/journal.parquet` | journal | Locked signals: source, stock, call, entry/stop/target, forecasts per horizon, reasons, rule verdict that day, hash |
+| `store/grades.parquet` | grading | Outcome per signal and horizon: return, vs Nifty, in range, call right, Brier, target or stop first (recomputed daily) |
+| `store/patterns.parquet` | pattern cards | Named sets of changes, where they came from, proven or not |
+| `store/news.parquet` | news | Headline, source, time, link, sentiment, story thread, sector |
+| `store/candles/` | patterns (planned, part 4) | Detected candle/chart patterns per day and their historical hit rates |
 | `manual/fundamentals.csv` | you | Company numbers (template in `config/fundamentals.template.csv`) |
 
 Snapshots start accumulating from the first `tradeos daily` with this version, so the what-changed
@@ -90,6 +91,15 @@ either lets a stock join flagged incomplete (`missing_data = "include"`, the def
 Versioning follows the rules only: thresholds, points, operators and verdict settings. Editing a
 label or comment keeps the version; changing a number starts a new one.
 
+## Using the journal
+
+1. `tradeos daily` in the evening.
+2. In Claude Code: `/predict SYMBOL` for stocks you care about. Claude reads `tradeos predict-context`, writes a Buy/Hold/Avoid call with 3m/6m/1y ranges, and `tradeos signal` locks it.
+3. Every evening the grades update. When a signal hits its target or stop, or ends outside its range, it shows under "What changed" on the Journal tab.
+4. `/review` writes post-mortems; `/patterns` saves pattern cards and proposes rulebook changes for you to approve.
+
+Market-hours polling (news every 15 minutes and price/volume jump alerts) is planned with Windows Task Scheduler; the evening run covers news for now.
+
 ## Daily flow (`tradeos daily`, after 18:30 IST)
 
 1. `eod`: fetch the day's bhavcopy, cross-check, validate.
@@ -98,8 +108,9 @@ label or comment keeps the version; changing a number starts a new one.
 4. **Watchlist**: score every stock with the current rulebook, add new passes (best first, up to
    `max_active`), track active entries, archive persistent failures, write daily rows and snapshots.
 5. Portfolio research.
-6. Planned: grade due signals (part 2), news pull and sentiment (part 2), pattern scan and ripple
-   alerts (part 4), YouTube call extraction (part 5).
+6. **Journal**: re-grade every signal, list pattern-card matches, pull news for watched stocks
+   (`--no-news` skips it).
+7. Planned: candle/chart pattern scan and ripple alerts (part 4), YouTube call extraction (part 5).
 
 Market-hours jobs (news polling every 15 minutes, price/volume alerts) run from Windows Task
 Scheduler on your PC; nothing runs in the cloud.
@@ -111,7 +122,7 @@ Scheduler on your PC; nothing runs in the cloud.
 | Forecasts and signals (`/predict`) | Claude Code on your PC | Your Claude plan | Written to the locked journal; graded; never changes the score |
 | Post-mortems and pattern reviews (`/review`, `/patterns`) | Claude Code | Your Claude plan | Proposes rulebook changes as a diff; you approve; backtested first |
 | Reading YouTube videos | Gemini API, free tier | Rs 0 (YouTube links free while in preview, up to 8 hours a day) | Public videos only, through Google's official API; no downloads |
-| Headline sentiment | Small finance model on your PC | Rs 0 | Stored beside GDELT's own tone score |
+| Headline sentiment | Finance word list (default) or FinBERT on your PC (optional) | Rs 0 | Stored per headline; averaged per stock and sector |
 
 API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are never committed.
 
@@ -124,8 +135,8 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
 
 ## Build order
 
-1. **Rules, score, verdict, watchlist** (this change).
-2. Signals journal: `/predict`, locked store, grading, Forecasts tab; what-changed reviews and
+1. **Rules, score, verdict, watchlist** (built).
+2. **Signals journal** (built): `/predict`, locked store, grading, Forecasts tab; what-changed reviews and
    pattern matches; news with sentiment and story threads.
 3. Rulebook backtest: score-band replay, rule-by-rule report, top-5 paper portfolio, before/after
    test for rule changes.

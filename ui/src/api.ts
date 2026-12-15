@@ -378,6 +378,31 @@ export type StockScore = {
   history: { date: string; entry_id: string; score: number; verdict: Verdict; rulebook: string }[]
 }
 
+export type Forecast = { return_range: [number, number] | null; benchmark_range: [number, number] | null; beat_benchmark: boolean | null; confidence: number | null }
+export type Signal = {
+  signal_id: string; created_at: string; date: string; source: string; source_ref: string; author: string; symbol: string
+  call: 'Buy' | 'Hold' | 'Avoid' | 'Sell'; entry: number | null; stop: number | null; target: number | null; price: number
+  horizons: string[]; forecasts: Record<string, Forecast>; reasons: string[]; invalidation: string
+  rule_score: number | null; rule_verdict: string | null; rulebook: string | null
+}
+export interface Grade extends Record<string, unknown> {
+  signal_id: string; horizon: string; status: 'open' | 'graded'; sessions: number; sessions_needed: number
+  return_pct?: number | null; benchmark_pct?: number | null; excess_pct?: number | null; in_range?: boolean | null
+  call_correct?: boolean | null; beat_correct?: boolean | null; brier?: number | null; first_hit?: string | null; hit_date?: string | null
+}
+export type ScoreRow = { source?: string; author?: string; horizon: string; graded: number; call_correct_pct: number | null; in_range_pct: number | null
+  beat_correct_pct: number | null; avg_return_pct: number | null; avg_excess_pct: number | null; brier: number | null; target_first: number; stop_first: number }
+export type Change = { field: string; before: unknown; after: unknown; change: string; change_pct?: number | null; delta?: number }
+export type ReviewEvent = { signal_id: string; symbol: string; signal_date: string; event: string; event_date: string; changes: Change[]; note: string }
+export type PatternCard = { id: string; name: string; description: string; window_sessions: number; conditions: { field: string; change: string; value: unknown }[]; from_signal: string; proven: boolean }
+export type PatternMatch = { symbol: string; pattern: string; name: string; date: string; since: string; proven: boolean }
+export type JournalData = { signals: Signal[]; grades: Grade[]; scorecard: ScoreRow[]; by_author: ScoreRow[]; tampered: string[]
+  events: ReviewEvent[]; patterns: PatternCard[]; matches: PatternMatch[] }
+export type NewsItem = { id: string; symbol: string; title: string; url: string; source: string; provider: string; published: string
+  sentiment: number; sentiment_label: 'positive' | 'neutral' | 'negative'; thread_id: string; thread_size: number; sector: string | null }
+export type NewsData = { sector?: string | null; items: NewsItem[]; stocks: { symbol: string; headlines: number; avg_sentiment: number; positive: number; negative: number; latest: string }[]
+  sectors: { sector: string; headlines: number; stocks: number; avg_sentiment: number }[]; related: { symbol: string; headlines: number; avg_sentiment: number; latest_title: string }[] }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -415,6 +440,9 @@ export const api = {
   rules: () => get<RulesResponse>('/api/rules'),
   saveRules: (text: string) => post<Rulebook>('/api/rules', { text }),
   watchlist: () => get<WatchlistData>('/api/watchlist'),
+  journal: () => get<JournalData>('/api/journal'),
+  news: (symbol = '', days = 7) => get<NewsData>(`/api/news?symbol=${encodeURIComponent(symbol)}&days=${days}`),
+  fetchNews: () => post<{ symbols: number; fetched: number; new: number; errors: string[] }>('/api/news/fetch', {}),
   watchStock: (symbol: string) => get<StockScore>(`/api/watchlist/${encodeURIComponent(symbol)}`),
   watchAdd: (symbol: string, note = '') => post<WatchRow>('/api/watchlist', { symbol, note }),
   watchDrop: (symbol: string) => post<{ ok: boolean }>(`/api/watchlist/${encodeURIComponent(symbol)}/drop`, {}),

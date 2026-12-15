@@ -186,6 +186,7 @@ def cmd_daily(st: Settings, args) -> None:
     if res["date"]:
         print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
     _update_watchlist(st)
+    _journal_daily(st, fetch_news=not args.no_news)
     from .portfolio.research import snapshots
     from .data.store import Store
     if snapshots(Store(st.data_dir)):
@@ -272,6 +273,133 @@ def cmd_watchlist(st: Settings, args) -> None:
     for r in rows:
         print(f"{r['symbol']:<12} {r['verdict'] or '–':<14} {f(r['score'], '.0f'):>5} {f(r['score_change_5d'], '+.0f'):>6} "
               f"{r['added_date']:<10} {f(r['since_added_pct']):>7} {f(r['vs_bench_pct']):>7}  {r['reason'] or ''}")
+
+
+def _journal_daily(st: Settings, fetch_news: bool = True) -> None:
+    from .journal.changes import match_patterns
+    from .journal.grading import grade_all
+    g = grade_all(st)
+    if not g.empty:
+        due = g[(g["status"] == "graded")]
+        print(f"journal: {g['signal_id'].nunique()} signals, {len(due)} horizon grades done")
+    m = match_patterns(st)
+    for x in m:
+        print(f"pattern match: {x['symbol']} shows '{x['name']}' (since {x['since']}){'' if x['proven'] else ', not yet proven'}")
+    if fetch_news:
+        from .news.store import fetch_news as _fetch
+        r = _fetch(st)
+        print(f"news: {r['new']} new headlines for {r['symbols']} watched stocks" + (f" ({'; '.join(r['errors'])})" if r["errors"] else ""))
+
+
+def _read_json_arg(path: str) -> dict:
+    import json
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        sys.exit(f"not valid JSON: {e}")
+
+
+def cmd_signal(st: Settings, args) -> None:
+    from .journal.store import SignalError, log_signal
+    try:
+        e = log_signal(st, _read_json_arg(args.file))
+    except SignalError as err:
+        sys.exit(f"signal not logged: {err}")
+    print(f"logged and locked {e['signal_id']}: {e['call']} {e['symbol']} at {e['price']:.2f} "
+          f"(rules said {e['rule_verdict']}, score {e['rule_score']:g}, {e['rulebook']})")
+
+
+def cmd_journal(st: Settings, args) -> None:
+    from .journal.grading import grade_all, scorecard
+    from .journal.store import verify
+    if args.verify:
+        bad = verify(st)
+        print("all journal entries intact" if not bad else f"CHANGED since logged: {', '.join(bad)}")
+        return
+    g = grade_all(st)
+    if g.empty:
+        sys.exit("The journal is empty. Log a signal with /predict in Claude Code or tradeos signal FILE.json")
+    if args.source:
+        g = g[g["source"] == args.source]
+    f = lambda x, s="+.1f": "–" if x is None or x != x else format(x, s)
+    print(f"{'Signal':<36} {'Call':<6} {'Hz':<3} {'Status':<7} {'Return':>7} {'vs idx':>7} {'Range':<6} {'First hit':<9}")
+    for r in g.sort_values(["date", "signal_id"]).to_dict(orient="records"):
+        rng = "–" if r.get("in_range") is None or r.get("in_range") != r.get("in_range") else ("in" if r["in_range"] else "out")
+        print(f"{r['signal_id']:<36} {r['call']:<6} {r['horizon']:<3} {r['status']:<7} {f(r.get('return_pct')):>7} "
+              f"{f(r.get('excess_pct')):>7} {rng:<6} {r.get('first_hit') or '–':<9}")
+    print()
+    for c in scorecard(g, "source"):
+        print(f"{c['source']} {c['horizon']}: {c['graded']} graded, calls right {f(c['call_correct_pct'], '.0f')}%, "
+              f"inside range {f(c['in_range_pct'], '.0f')}%, avg vs index {f(c['avg_excess_pct'])}%, Brier {f(c['brier'], '.3f')}")
+
+
+def cmd_review(st: Settings, args) -> None:
+    import json
+    from .journal.changes import review_events, what_changed
+    from .journal.grading import grade_all
+    if args.symbol:
+        print(json.dumps(what_changed(st, args.symbol.upper(), args.start, args.end), indent=1, default=str))
+        return
+    grade_all(st)
+    ev = review_events(st)
+    if not ev:
+        print("No hits or misses to review yet (a target or stop reached, or a result outside its range).")
+        return
+    print(json.dumps(ev, indent=1, default=str))
+
+
+def cmd_pattern(st: Settings, args) -> None:
+    import json
+    from .journal.changes import PatternError, add_card, cards, match_patterns
+    if args.file:
+        try:
+            c = add_card(st, _read_json_arg(args.file))
+        except PatternError as e:
+            sys.exit(f"pattern not saved: {e}")
+        print(f"saved pattern card {c['id']}: {c['name']}")
+        return
+    print(json.dumps({"cards": cards(st), "matches_today": match_patterns(st)}, indent=1))
+
+
+def cmd_news(st: Settings, args) -> None:
+    from .news.store import fetch_news, news_view
+    if args.fetch:
+        r = fetch_news(st, [args.symbol.upper()] if args.symbol else None)
+        print(f"fetched {r['fetched']} headlines, {r['new']} new for {r['symbols']} stocks")
+        for e in r["errors"]:
+            print("  problem:", e)
+    v = news_view(st, args.symbol, days=args.days)
+    if not v["items"]:
+        print("No stored headlines in this period.")
+        return
+    for it in v["items"][: args.top]:
+        mark = {"positive": "+", "negative": "-", "neutral": " "}[it["sentiment_label"]]
+        thread = f" [{it['thread_size']} in story]" if it["thread_size"] > 1 else ""
+        print(f"{mark} {it['published'][:16]} {it['symbol']:<11} {it['title']}{thread}\n    {it['url']}")
+    if v.get("related"):
+        print(f"\nSame sector ({v['sector']}):", ", ".join(f"{r['symbol']} ({r['headlines']})" for r in v["related"]))
+
+
+def cmd_predict_context(st: Settings, args) -> None:
+    """Everything Claude reads before writing a forecast, as JSON."""
+    import json
+    from .journal.store import signals
+    from .news.store import news_view
+    from .rules.watchlist import stock_detail
+    sym = args.symbol.upper()
+    try:
+        d = stock_detail(st, sym)
+    except KeyError:
+        sys.exit(f"{sym}: no recent NSE data stored for this symbol")
+    from .screener.engine import cached_screen
+    scr = cached_screen(st)
+    tech = scr[scr["symbol"] == sym].iloc[0].to_dict()
+    past = [s for s in signals(st) if s["symbol"] == sym]
+    print(json.dumps({"symbol": sym, "date": d["date"], "close": d["close"], "company": d["company"], "sector": d["sector"],
+                      "rule_score": d["score"], "rule_verdict": d["verdict"], "rule_reason": d["reason"], "rulebook": d["rulebook"],
+                      "breakdown": d["breakdown"], "indicators": tech, "news": news_view(st, sym, days=30),
+                      "past_signals": past}, indent=1, default=str))
 
 
 def cmd_watch_add(st: Settings, args) -> None:
@@ -627,8 +755,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("file")
     s = sub.add_parser("portfolio", help="research the latest holdings and save a report")
     s.add_argument("--as-of", help="statement date YYYY-MM-DD (default: latest)")
-    s = sub.add_parser("daily", help="daily update: tradeos eod, screener, setup radar, watchlist, then portfolio research")
+    s = sub.add_parser("daily", help="daily update: eod, screener, radar, watchlist, journal grades, patterns, news, portfolio")
     s.add_argument("--no-yahoo", action="store_true")
+    s.add_argument("--no-news", action="store_true", help="skip the news pull")
     s = sub.add_parser("screen", help="run a stock screen on stored NSE data (tradeos screen --list for presets)")
     s.add_argument("--preset", default="breakout")
     s.add_argument("--universe", choices=["all", "nifty500", "portfolio"], default="all")
@@ -648,6 +777,20 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("watch-add", help="put a stock on the watchlist by hand")
     s.add_argument("symbol"); s.add_argument("--note")
     s = sub.add_parser("watch-drop", help="take a stock off the active watchlist (kept as archived)")
+    s.add_argument("symbol")
+    s = sub.add_parser("signal", help="log and lock a signal (JSON file, or - for stdin); used by /predict")
+    s.add_argument("file")
+    s = sub.add_parser("journal", help="every signal with its grades so far, and the scorecard per source")
+    s.add_argument("--source", choices=["claude", "youtube", "pattern", "manual"])
+    s.add_argument("--verify", action="store_true", help="check that no entry was changed after it was logged")
+    s = sub.add_parser("review", help="hits and misses with what changed before them (or one stock between two dates)")
+    s.add_argument("symbol", nargs="?"); s.add_argument("start", nargs="?"); s.add_argument("end", nargs="?")
+    s = sub.add_parser("pattern", help="list pattern cards and today's matches, or save a card (--file)")
+    s.add_argument("--file")
+    s = sub.add_parser("news", help="recent headlines for watched stocks (or one), with sentiment")
+    s.add_argument("symbol", nargs="?"); s.add_argument("--fetch", action="store_true")
+    s.add_argument("--days", type=int, default=7); s.add_argument("--top", type=int, default=40)
+    s = sub.add_parser("predict-context", help="(for /predict) everything known about a stock today, as JSON")
     s.add_argument("symbol")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
     s = sub.add_parser("dhan-fetch", help="(paid, needs ENABLE_DHAN) daily OHLCV from Dhan (incremental)")
@@ -692,7 +835,8 @@ def main(argv: list[str] | None = None) -> None:
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
-        "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "signal": cmd_signal, "journal": cmd_journal,
+        "review": cmd_review, "pattern": cmd_pattern, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
