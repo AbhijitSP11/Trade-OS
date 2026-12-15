@@ -438,6 +438,19 @@ export type Links = { date: string | null; synthetic?: boolean; cutoff?: string;
   correlation?: { sectors: string[]; sessions: number; matrix: (number | null)[][] }; links?: SectorLink[]; ripples?: { date: string | null; movers: Ripple[] } }
 export type Peers = { symbol: string; sector?: string; sessions?: number; peers: { symbol: string; sector: string; same_sector: boolean; correlation: number; last_day_excess_pct: number | null }[] }
 
+export type YtChannel = { handle: string; channel_id: string; title: string; uploads: string; added: string; active: boolean
+  videos: number; read: number; calls: number; logged: number; unmatched: number }
+export type YtVideo = { video_id: string; url: string; channel_title: string | null; title: string | null; published: string | null
+  minutes: number | null; via: string; status: string; error: string | null; calls_found: number; calls_logged: number }
+export type YtCall = { video_id: string; n: number; channel_title: string; published: string | null; company: string; nse_symbol: string
+  symbol: string | null; matched_by: string; action: string; call: string | null; entry: number | null; target: number | null; stop: number | null
+  timeline: string; horizon: string; timestamp: string; reason: string; status: string; signal_id: string | null; message: string }
+export type YouTube = { keys: { youtube: boolean; gemini: boolean }; settings: Record<string, string | number | boolean>
+  channels: YtChannel[]; videos: YtVideo[]; calls: YtCall[]; scorecard: (ScoreRow & { author: string })[]
+  strategies: { name: string; rules: string; timeframe: string; channel_title: string; video_id: string; title: string; published: string }[]
+  news: { headline: string; companies: string[]; sector: string; channel_title: string; video_id: string; published: string }[]
+  job: { running: boolean; message: string; error: string | null; result: { new: number; processed: number; logged: number; unmatched: number; errors: string[] } | null } }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -497,6 +510,12 @@ export const api = {
   lookalikeCsv: (text: string, bars: number, demo: boolean) => post<Lookalike>('/api/lookalike', { text, bars, demo }),
   links: (demo: boolean) => get<Links>(`/api/links?demo=${demo}`),
   peers: (symbol: string, demo: boolean) => get<Peers>(`/api/links/peers/${encodeURIComponent(symbol)}?demo=${demo}`),
+  youtube: () => get<YouTube>('/api/youtube'),
+  ytAddChannel: (handle: string) => post<YtChannel>('/api/youtube/channels', { handle }),
+  ytDropChannel: (id: string) => post<{ ok: boolean }>(`/api/youtube/channels/${encodeURIComponent(id)}/drop`, {}),
+  ytAddVideo: (url: string) => post<YtVideo>('/api/youtube/videos', { url }),
+  ytAlias: (name: string, symbol: string) => post<{ ok: boolean }>('/api/youtube/aliases', { name, symbol }),
+  ytRun: () => post<YouTube['job']>('/api/youtube/run', {}),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
   rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),
   rulebookTestStatus: () => get<CompareJob>('/api/rulebook-tests/status'),

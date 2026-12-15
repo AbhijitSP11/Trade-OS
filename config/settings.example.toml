@@ -115,3 +115,16 @@ enable_business_standard = true     # Business Standard public RSS feeds
 gdelt_timespan = "1d"               # how far back each GDELT search looks
 sentiment_model = "lexicon"         # "lexicon" (word list, no download) or "finbert" (needs pip install transformers torch)
 keep_days = 400
+
+[youtube]
+# Calls from YouTube channels you follow (tradeos yt-channel add @handle). Needs two free keys in .env:
+#   YOUTUBE_API_KEY  lists new uploads (YouTube Data API v3, free 10,000 units a day; a run uses a few)
+#   GEMINI_API_KEY   Gemini watches each public video from its link (free tier: 8 hours of video a day)
+# Videos are never downloaded. Only the extracted calls, news and strategies are stored.
+enable = true
+gemini_model = "gemini-3.8-flash"   # any Gemini model on the free tier that reads video
+max_videos_per_run = 5
+max_minutes_per_video = 90          # longer videos are skipped
+max_minutes_per_day = 300           # stays under the free tier's 8 hours a day
+lookback_videos = 10                # newest uploads checked per channel each run
+skip_shorts_under_minutes = 2

@@ -1,0 +1,316 @@
+"""Channels, videos and extracted calls, and the run that ties them to the journal.
+
+Tables (data/store):
+  yt_channels   handle, channel_id, title, uploads playlist, added, active
+  yt_videos     one row per video: where it came from, status (new, done, skipped, failed), counts
+  yt_calls      one row per call Gemini found: what was said, the NSE symbol it matched, and the
+                journal signal id once logged (or why it was not)
+  youtube/<video_id>.json   Gemini's cleaned answer (summary, calls, news, strategies)
+Aliases you set for names Gemini could not match: data/manual/youtube_aliases.csv (name,symbol).
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from ..config import Settings
+from ..data.store import Store
+from . import sources
+from .extract import PROMPT, clean
+
+DEFAULTS = {"enable": True, "gemini_model": "gemini-3.8-flash", "max_videos_per_run": 5,
+            "max_minutes_per_video": 90, "max_minutes_per_day": 300, "lookback_videos": 10,
+            "skip_shorts_under_minutes": 2}
+CH, VID, CALLS = "yt_channels", "yt_videos", "yt_calls"
+VIDEO_COLS = ["video_id", "url", "channel_id", "channel_title", "title", "published", "minutes", "found_at", "via",
+              "status", "error", "processed_at", "model", "calls_found", "calls_logged"]
+
+
+def settings(st: Settings) -> dict:
+    return {**DEFAULTS, **st.section("youtube")}
+
+
+def keys() -> tuple[str | None, str | None]:
+    return os.environ.get("YOUTUBE_API_KEY") or None, os.environ.get("GEMINI_API_KEY") or None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _table(store: Store, name: str, cols: list[str]) -> pd.DataFrame:
+    df = store.read_table(name)
+    if df is None:
+        return pd.DataFrame(columns=cols)
+    for c in cols:
+        if c not in df:
+            df[c] = None
+    return df
+
+
+def channels(st: Settings) -> pd.DataFrame:
+    return _table(Store(st.data_dir), CH, ["handle", "channel_id", "title", "uploads", "added", "active"])
+
+
+def videos(st: Settings) -> pd.DataFrame:
+    return _table(Store(st.data_dir), VID, VIDEO_COLS)
+
+
+def calls(st: Settings) -> pd.DataFrame:
+    return _table(Store(st.data_dir), CALLS, ["video_id", "n", "channel_title", "published", "company", "nse_symbol",
+                                              "symbol", "matched_by", "action", "call", "entry", "target", "stop",
+                                              "timeline", "horizon", "timestamp", "reason", "status", "signal_id", "message"])
+
+
+def add_channel(st: Settings, handle: str, http=None) -> dict:
+    yk, _ = keys()
+    if not yk:
+        raise sources.SourceError("YOUTUBE_API_KEY is not set in .env (free key from Google Cloud console, "
+                                  "YouTube Data API v3). You can still add single videos with tradeos yt-add URL.")
+    info = sources.resolve_channel(handle, yk, http=http or sources.requests)
+    store = Store(st.data_dir)
+    df = channels(st)
+    df = df[df["channel_id"] != info["channel_id"]]
+    row = {**info, "added": _now(), "active": True}
+    store.write_table(CH, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    return row
+
+
+def drop_channel(st: Settings, handle_or_id: str) -> bool:
+    df = channels(st)
+    hit = (df["channel_id"] == handle_or_id) | (df["handle"].str.lower() == handle_or_id.lower()) | \
+          (df["title"].str.lower() == handle_or_id.lower())
+    if not hit.any():
+        return False
+    df.loc[hit, "active"] = False
+    Store(st.data_dir).write_table(CH, df)
+    return True
+
+
+def _save_videos(st: Settings, df: pd.DataFrame) -> None:
+    Store(st.data_dir).write_table(VID, df[VIDEO_COLS].reset_index(drop=True))
+
+
+def add_video(st: Settings, url: str, http=None) -> dict:
+    """Queue one video by link (no YouTube key needed; details filled in if a key is set)."""
+    vid = sources.video_id(url)
+    df = videos(st)
+    if (df["video_id"] == vid).any():
+        return df[df["video_id"] == vid].iloc[0].to_dict()
+    row = {c: None for c in VIDEO_COLS} | {"video_id": vid, "url": sources.watch_url(vid), "found_at": _now(),
+                                            "via": "manual", "status": "new", "calls_found": 0, "calls_logged": 0}
+    yk, _ = keys()
+    if yk:
+        d = sources.video_details([vid], yk, http=http or sources.requests).get(vid)
+        if d:
+            row.update({k: d[k] for k in ("title", "channel_id", "channel_title", "published", "minutes")})
+    _save_videos(st, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    return row
+
+
+def discover(st: Settings, http=None) -> dict:
+    """List recent uploads of every active channel and queue the ones not seen before."""
+    cfg = settings(st)
+    yk, _ = keys()
+    if not yk:
+        return {"new": 0, "errors": ["YOUTUBE_API_KEY not set: channel discovery skipped"]}
+    http = http or sources.requests
+    df, new, errors = videos(st), [], []
+    seen = set(df["video_id"])
+    for ch in channels(st).to_dict(orient="records"):
+        if not ch.get("active"):
+            continue
+        try:
+            ups = sources.recent_uploads(ch["uploads"], yk, int(cfg["lookback_videos"]), http=http)
+        except sources.SourceError as e:
+            errors.append(f"{ch['title']}: {e}")
+            continue
+        for u in ups:
+            if u["video_id"] in seen:
+                continue
+            seen.add(u["video_id"])
+            new.append({c: None for c in VIDEO_COLS} | {
+                "video_id": u["video_id"], "url": sources.watch_url(u["video_id"]), "channel_id": ch["channel_id"],
+                "channel_title": ch["title"], "title": u["title"], "published": u["published"], "found_at": _now(),
+                "via": "channel", "status": "new", "calls_found": 0, "calls_logged": 0})
+    if new:
+        try:
+            det = sources.video_details([n["video_id"] for n in new], yk, http=http)
+        except sources.SourceError as e:
+            det, _ = {}, errors.append(f"video details: {e}")
+        for n in new:
+            d = det.get(n["video_id"])
+            if d:
+                n["minutes"] = d["minutes"]
+                if not d["public"] or d["live"]:
+                    n["status"], n["error"] = "skipped", "not public" if not d["public"] else "live or upcoming"
+                elif d["minutes"] is not None and d["minutes"] < float(cfg["skip_shorts_under_minutes"]):
+                    n["status"], n["error"] = "skipped", "short (no room for a real call)"
+        df = pd.concat([df, pd.DataFrame(new)], ignore_index=True)
+        _save_videos(st, df)
+    return {"new": sum(n["status"] == "new" for n in new), "errors": errors}
+
+
+def _aliases(st: Settings) -> dict[str, str]:
+    p = Store(st.data_dir).manual / "youtube_aliases.csv"
+    if not p.exists():
+        return {}
+    a = pd.read_csv(p)
+    return {str(n).strip().upper(): str(s).strip().upper() for n, s in zip(a["name"], a["symbol"])}
+
+
+def set_alias(st: Settings, name: str, symbol: str) -> None:
+    p = Store(st.data_dir).manual / "youtube_aliases.csv"
+    a = pd.read_csv(p) if p.exists() else pd.DataFrame(columns=["name", "symbol"])
+    a = a[a["name"].astype(str).str.upper() != name.upper()]
+    pd.concat([a, pd.DataFrame([{"name": name, "symbol": symbol.upper()}])]).to_csv(p, index=False)
+
+
+def match_symbol(st: Settings, company: str, nse_symbol: str, idx: pd.DataFrame | None = None) -> tuple[str | None, str]:
+    """NSE symbol for what was said: your alias first, then Gemini's ticker if it exists, then the name."""
+    from ..lookup import build_index, search
+    al = _aliases(st)
+    for k in (company.upper(), nse_symbol.upper()):
+        if k and k in al:
+            return al[k], "your alias"
+    idx = build_index(st) if idx is None else idx
+    known = set(idx["symbol"]) if not idx.empty else set()
+    if nse_symbol and nse_symbol in known:
+        return nse_symbol, "ticker"
+    if company and not idx.empty:
+        hits = search(idx, company, limit=2)
+        words = company.upper().replace("LTD", "").replace("LIMITED", "").split()
+        if hits and words and hits[0]["company"].upper().startswith(words[0]) and \
+                (len(hits) == 1 or not hits[1]["company"].upper().startswith(" ".join(words[:2]))):
+            return hits[0]["symbol"], "company name"
+    return None, ""
+
+
+def _minutes_today(df: pd.DataFrame) -> float:
+    today = datetime.now(timezone.utc).date().isoformat()
+    done = df[df["processed_at"].fillna("").astype(str).str.startswith(today)]
+    return float(pd.to_numeric(done["minutes"], errors="coerce").fillna(0).sum())
+
+
+def process(st: Settings, limit: int | None = None, http=None, log=None) -> dict:
+    """Have Gemini read queued videos (oldest first, within the free daily budget) and log the calls."""
+    from ..journal.store import SignalError, log_signal
+    from ..lookup import build_index
+    cfg = settings(st)
+    _, gk = keys()
+    if not gk:
+        return {"processed": 0, "logged": 0, "errors": ["GEMINI_API_KEY not set: no videos read"]}
+    http = http or sources.requests
+    store = Store(st.data_dir)
+    df = videos(st)
+    queue = df[df["status"] == "new"].sort_values("published", na_position="last")
+    n_max = int(limit or cfg["max_videos_per_run"])
+    budget = float(cfg["max_minutes_per_day"]) - _minutes_today(df)
+    idx = build_index(st)
+    all_calls = calls(st)
+    out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": []}
+    for i, v in queue.iterrows():
+        if out["processed"] >= n_max:
+            break
+        mins = v.get("minutes")
+        if mins is not None and pd.notna(mins):
+            if mins > float(cfg["max_minutes_per_video"]):
+                df.loc[i, ["status", "error"]] = ["skipped", f"{mins:.0f} min is over max_minutes_per_video"]
+                continue
+            if mins > budget:
+                out["errors"].append("daily video budget used up; the rest waits for tomorrow")
+                break
+        if log:
+            log(f"reading {v['title'] or v['video_id']}")
+        try:
+            raw, usage = sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"], http=http)
+        except sources.SourceError as e:
+            df.loc[i, ["status", "error", "processed_at"]] = ["failed", str(e), _now()]
+            out["errors"].append(f"{v['video_id']}: {e}")
+            if "429" in str(e):
+                break
+            continue
+        ex = clean(raw)
+        if not v["channel_title"] and ex["channel"]:
+            v["channel_title"] = df.loc[i, "channel_title"] = ex["channel"]
+        ydir = store.store / "youtube"
+        ydir.mkdir(exist_ok=True)
+        (ydir / f"{v['video_id']}.json").write_text(json.dumps({**ex, "video_id": v["video_id"], "url": v["url"],
+                                                                "title": v["title"], "channel_title": v["channel_title"],
+                                                                "published": v["published"], "model": cfg["gemini_model"],
+                                                                "usage": usage}, indent=1))
+        budget -= float(mins or 0)
+        rows, logged = [], 0
+        for n, c in enumerate(ex["calls"]):
+            sym, how = match_symbol(st, c["company"], c["nse_symbol"], idx)
+            row = {"video_id": v["video_id"], "n": n, "channel_title": v["channel_title"] or "", "published": v["published"],
+                   **{k: c[k] for k in ("company", "nse_symbol", "action", "call", "entry", "target", "stop",
+                                        "timeline", "horizon", "timestamp", "reason")},
+                   "symbol": sym, "matched_by": how, "status": "", "signal_id": None, "message": ""}
+            if c["call"] is None:
+                row.update(status="not a call", message=f"'{c['action']}' is a mention, not a call")
+            elif sym is None:
+                row.update(status="unmatched", message="no NSE symbol found; set one with tradeos yt-alias NAME SYMBOL")
+                out["unmatched"] += 1
+            else:
+                try:
+                    e = log_signal(st, {
+                        "source": "youtube", "source_ref": f"{v['url']}&t={c['timestamp']}" if c["timestamp"] else v["url"],
+                        "author": v["channel_title"] or "unknown channel", "symbol": sym, "call": c["call"],
+                        "entry": c["entry"], "stop": c["stop"], "target": c["target"], "horizon": c["horizon"],
+                        "reasons": [c["reason"]] if c["reason"] else [],
+                        "note": f"Said in '{v['title']}' (published {str(v['published'])[:10]}), timeline: "
+                                f"{c['timeline'] or 'none given'}; conviction {c['conviction'] or 'not said'}. "
+                                f"Extracted by {cfg['gemini_model']}; graded from the close it was logged on."})
+                    row.update(status="logged", signal_id=e["signal_id"])
+                    logged += 1
+                except SignalError as err:
+                    row.update(status="not logged", message=str(err))
+            rows.append(row)
+        if rows:
+            all_calls = pd.concat([all_calls[all_calls["video_id"] != v["video_id"]], pd.DataFrame(rows)], ignore_index=True)
+        df.loc[i, ["status", "error", "processed_at", "model", "calls_found", "calls_logged"]] = \
+            ["done", None, _now(), cfg["gemini_model"], len(ex["calls"]), logged]
+        out["processed"] += 1
+        out["logged"] += logged
+    _save_videos(st, df)
+    store.write_table(CALLS, all_calls.reset_index(drop=True))
+    return out
+
+
+def extraction(st: Settings, video_id: str) -> dict | None:
+    p = Store(st.data_dir).store / "youtube" / f"{sources.video_id(video_id)}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def overview(st: Settings) -> dict:
+    """Everything the YouTube page shows: channels with their scorecards, videos, calls, strategies."""
+    from ..journal.grading import grade_all, scorecard
+    ch, vd, cl = channels(st), videos(st), calls(st)
+    g = grade_all(st)
+    yt = g[g["source"] == "youtube"] if not g.empty else g
+    cards = scorecard(yt, "author") if not yt.empty else []
+    yk, gk = keys()
+    strategies, news = [], []
+    for v in vd[vd["status"] == "done"].sort_values("published", ascending=False).head(60).to_dict(orient="records"):
+        ex = extraction(st, v["video_id"]) or {}
+        for s in ex.get("strategies", []):
+            strategies.append({**s, "channel_title": v["channel_title"], "video_id": v["video_id"], "title": v["title"],
+                               "published": v["published"]})
+        for n in ex.get("news", []):
+            news.append({**n, "channel_title": v["channel_title"], "video_id": v["video_id"], "published": v["published"]})
+    per = []
+    for c in ch.to_dict(orient="records"):
+        mine = vd[vd["channel_id"] == c["channel_id"]]
+        cc = cl[cl["channel_title"] == c["title"]]
+        per.append({**c, "videos": int(len(mine)), "read": int((mine["status"] == "done").sum()),
+                    "calls": int(len(cc)), "logged": int((cc["status"] == "logged").sum()),
+                    "unmatched": int((cc["status"] == "unmatched").sum())})
+    clean_ = lambda df: json.loads(df.to_json(orient="records"))  # noqa: E731  (NaN -> null)
+    return {"keys": {"youtube": bool(yk), "gemini": bool(gk)}, "settings": settings(st), "channels": per,
+            "videos": clean_(vd.sort_values("found_at", ascending=False).head(100)),
+            "calls": clean_(cl.sort_values("published", ascending=False).head(300)),
+            "scorecard": cards, "strategies": strategies[:60], "news": news[:60]}

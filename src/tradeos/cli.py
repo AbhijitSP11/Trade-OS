@@ -188,6 +188,7 @@ def cmd_daily(st: Settings, args) -> None:
         print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
     _update_watchlist(st)
     _patterns_daily(st)
+    _youtube_daily(st)
     _journal_daily(st, fetch_news=not args.no_news)
     from .portfolio.research import snapshots
     from .data.store import Store
@@ -217,6 +218,20 @@ def _patterns_daily(st: Settings) -> None:
                   + (f"; historically followed by {', '.join(proven)}" if proven else "; no proven followers"))
     else:
         print("ripple alerts: no unusual sector move today")
+
+
+def _youtube_daily(st: Settings) -> None:
+    from .youtube import store as yt
+    if not yt.settings(st).get("enable", True):
+        return
+    yk, gk = yt.keys()
+    if not (yk or gk):
+        print("youtube: skipped (no YOUTUBE_API_KEY / GEMINI_API_KEY in .env)")
+        return
+    d = yt.discover(st)
+    r = yt.process(st)
+    print(f"youtube: {d['new']} new videos, {r['processed']} read, {r['logged']} calls logged"
+          + (f" ({'; '.join(d['errors'] + r['errors'])})" if d["errors"] or r["errors"] else ""))
 
 
 def _rulebook(st: Settings):
@@ -782,6 +797,74 @@ def cmd_links(st: Settings, args) -> None:
         print(f"Note: {n}")
 
 
+def cmd_yt_channel(st: Settings, args) -> None:
+    from .youtube import store as yt
+    from .youtube.sources import SourceError
+    if args.action == "add":
+        try:
+            c = yt.add_channel(st, args.handle)
+        except SourceError as e:
+            sys.exit(str(e))
+        print(f"following {c['title']} ({c['handle']}). New uploads are read by tradeos daily or tradeos yt-run.")
+    elif args.action == "drop":
+        print("stopped following" if yt.drop_channel(st, args.handle) else f"not following {args.handle}")
+    else:
+        o = yt.overview(st)
+        if not o["channels"]:
+            print("Not following any channel yet: tradeos yt-channel add @handle")
+        for c in o["channels"]:
+            print(f"{'  ' if c['active'] else 'x '}{c['title']:<30} {c['handle']:<24} videos {c['videos']:>3}  read {c['read']:>3}  "
+                  f"calls {c['calls']:>3}  logged {c['logged']:>3}  unmatched {c['unmatched']:>2}")
+        for k, ok in o["keys"].items():
+            if not ok:
+                print(f"Note: {k.upper()}_API_KEY is not set in .env")
+
+
+def cmd_yt_add(st: Settings, args) -> None:
+    from .youtube import store as yt
+    from .youtube.sources import SourceError
+    try:
+        v = yt.add_video(st, args.url)
+    except SourceError as e:
+        sys.exit(str(e))
+    print(f"queued {v['url']} {('(' + v['title'] + ')') if v.get('title') else ''}; status {v['status']}")
+
+
+def cmd_yt_run(st: Settings, args) -> None:
+    from .youtube import store as yt
+    d = yt.discover(st)
+    print(f"new videos queued: {d['new']}")
+    for e in d["errors"]:
+        print(f"  {e}")
+    if args.discover_only:
+        return
+    r = yt.process(st, limit=args.limit, log=lambda m: print(f"  {m}", flush=True))
+    print(f"videos read: {r['processed']}, calls logged to the journal: {r['logged']}, "
+          f"names not matched to a symbol: {r.get('unmatched', 0)}")
+    for e in r["errors"]:
+        print(f"  {e}")
+
+
+def cmd_yt_calls(st: Settings, args) -> None:
+    from .youtube import store as yt
+    c = yt.calls(st)
+    if args.channel:
+        c = c[c["channel_title"].str.contains(args.channel, case=False, na=False)]
+    if c.empty:
+        sys.exit("No calls extracted yet: tradeos yt-run")
+    for r in c.sort_values("published").tail(args.top).to_dict(orient="records"):
+        lv = lambda k: "-" if r.get(k) is None or r.get(k) != r.get(k) else f"{r[k]:g}"  # noqa: E731
+        print(f"{str(r['published'])[:10]}  {r['channel_title'][:22]:<22} {r['action']:<6} {(r['symbol'] or r['company'])[:18]:<18} "
+              f"entry {lv('entry')} target {lv('target')} stop {lv('stop')}  {r['timeline'][:20]:<20} {r['status']}"
+              f"{(' ' + r['signal_id']) if r.get('signal_id') else ''}{(' (' + r['message'] + ')') if r.get('message') else ''}")
+
+
+def cmd_yt_alias(st: Settings, args) -> None:
+    from .youtube import store as yt
+    yt.set_alias(st, args.name, args.symbol)
+    print(f"'{args.name}' now means {args.symbol.upper()} for future videos.")
+
+
 def cmd_variants(st: Settings, args) -> None:
     from .research import read_variants
     v = read_variants(st)
@@ -993,6 +1076,16 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s = sub.add_parser("links", help="sector lead-lag links, ripple alerts, or --peers SYMBOL")
     s.add_argument("--peers", metavar="SYMBOL"); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s = sub.add_parser("yt-channel", help="follow YouTube channels whose stock calls are read and graded")
+    s.add_argument("action", choices=["add", "drop", "list"]); s.add_argument("handle", nargs="?", default="")
+    s = sub.add_parser("yt-add", help="queue one YouTube video by link")
+    s.add_argument("url")
+    s = sub.add_parser("yt-run", help="find new videos and have Gemini read them; calls go to the journal")
+    s.add_argument("--limit", type=int); s.add_argument("--discover-only", action="store_true")
+    s = sub.add_parser("yt-calls", help="calls extracted from videos and what happened to each")
+    s.add_argument("--channel"); s.add_argument("--top", type=int, default=60)
+    s = sub.add_parser("yt-alias", help="tell Trade OS which NSE symbol a spoken company name means")
+    s.add_argument("name"); s.add_argument("symbol")
     s = sub.add_parser("variants", help="list every backtest variant tried (reports/variants.csv)")
     s.add_argument("--strategy", choices=STRATEGY_IDS); s.add_argument("--top", type=int, default=50)
     s = sub.add_parser("serve", help="start the local dashboard (http://127.0.0.1:8000)")
@@ -1014,7 +1107,9 @@ def main(argv: list[str] | None = None) -> None:
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
-        "lookalike": cmd_lookalike, "links": cmd_links, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
+        "lookalike": cmd_lookalike, "links": cmd_links,
+        "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
+        "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
     }[args.cmd](st, args)
 
 
