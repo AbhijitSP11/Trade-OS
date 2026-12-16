@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { TopNav, TopNavHeading } from '@astryxdesign/core/TopNav'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
-import { Token } from '@astryxdesign/core/Token'
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
+import {
+  Inbox as InboxIcon, Wallet, Activity, LineChart, Play, Star, NotebookPen, TvMinimalPlay, Briefcase, Filter, LayoutGrid,
+  CandlestickChart, Radar as RadarIcon, Compass, GraduationCap, Search, ShieldCheck, Settings2, Moon, Sun, type LucideIcon,
+} from 'lucide-react'
+import type { ColorMode } from './useColorMode'
 import { api, type DataStatus, type ReportListItem, type Settings } from './api'
 import { useUrlState } from './useUrlState'
 import { Results } from './pages/Results'
@@ -25,14 +29,28 @@ import { Practice } from './pages/Practice'
 import { CommandBar, type Command } from './components/CommandBar'
 import { api2 } from './api2'
 
-const TABS = [
-  { id: 'inbox', label: 'Inbox' }, { id: 'paper', label: 'Paper desk' }, { id: 'market', label: 'Market' },
-  { id: 'results', label: 'Results' }, { id: 'run', label: 'Run' }, { id: 'watchlist', label: 'Watchlist' },
-  { id: 'journal', label: 'Journal' }, { id: 'youtube', label: 'YouTube' }, { id: 'portfolio', label: 'Portfolio' },
-  { id: 'screener', label: 'Screener' }, { id: 'sectors', label: 'Sectors' }, { id: 'patterns', label: 'Patterns' },
-  { id: 'radar', label: 'Radar' }, { id: 'explore', label: 'Explore' }, { id: 'practice', label: 'Practice' },
-  { id: 'stock', label: 'Stock lookup' }, { id: 'quality', label: 'Data quality' }, { id: 'data', label: 'Setup' },
+type NavTab = { id: string; label: string; icon: LucideIcon }
+const NAV: { title: string; tabs: NavTab[] }[] = [
+  { title: 'Today', tabs: [
+    { id: 'inbox', label: 'Inbox', icon: InboxIcon }, { id: 'market', label: 'Market', icon: Activity },
+    { id: 'paper', label: 'Paper desk', icon: Wallet }, { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
+  ] },
+  { title: 'Research', tabs: [
+    { id: 'watchlist', label: 'Watchlist', icon: Star }, { id: 'screener', label: 'Screener', icon: Filter },
+    { id: 'radar', label: 'Radar', icon: RadarIcon }, { id: 'sectors', label: 'Sectors', icon: LayoutGrid },
+    { id: 'patterns', label: 'Patterns', icon: CandlestickChart }, { id: 'explore', label: 'Explore', icon: Compass },
+    { id: 'stock', label: 'Stock lookup', icon: Search },
+  ] },
+  { title: 'Strategy', tabs: [
+    { id: 'results', label: 'Backtest results', icon: LineChart }, { id: 'run', label: 'Run a backtest', icon: Play },
+    { id: 'journal', label: 'Journal', icon: NotebookPen }, { id: 'practice', label: 'Practice', icon: GraduationCap },
+  ] },
+  { title: 'Sources', tabs: [
+    { id: 'youtube', label: 'YouTube', icon: TvMinimalPlay }, { id: 'quality', label: 'Data quality', icon: ShieldCheck },
+    { id: 'data', label: 'Setup', icon: Settings2 },
+  ] },
 ]
+const TABS = NAV.flatMap((g) => g.tabs)
 
 function setParam(key: string, value: string) {
   const params = new URLSearchParams(window.location.search)
@@ -40,7 +58,7 @@ function setParam(key: string, value: string) {
   window.history.replaceState(null, '', `?${params.toString()}`)
 }
 
-export default function App() {
+export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleMode: () => void }) {
   const [tab, setTab] = useUrlState('tab', 'results')
   const [report, setReport] = useUrlState('report', '')
   const [stock, setStock] = useUrlState('stock', '')
@@ -92,23 +110,50 @@ export default function App() {
   const selected = report || reports?.[0]?.id || null
   const canRunReal = !!status && status.price_symbols > 0 && status.constituents > 0
 
+  const current = TABS.find((t) => t.id === tab) ?? TABS[0]
+  const section = NAV.find((g) => g.tabs.some((t) => t.id === current.id))?.title
+  const label = (t: NavTab) => t.id === 'inbox' && unread ? `Inbox (${unread})` : t.label
+
   return (
-    <div className="min-h-full">
-      <div className="topbar">
-        <div className="shell">
-          <TopNav
-            label="Trade OS"
-            heading={<TopNavHeading heading="Trade OS" />}
-            centerContent={
-              <TabList value={tab} onChange={setTab} aria-label="Sections">
-                {TABS.map((t) => <Tab key={t.id} value={t.id} label={t.id === 'inbox' && unread ? `Inbox (${unread})` : t.label} />)}
-              </TabList>
-            }
-            endContent={<span className="flex items-center gap-2"><CommandBar tabs={TABS} onCommand={onCommand} />
-              <Token label="Paper only" size="sm" color="yellow" description="Trade OS never places a real order" /></span>}
-          />
+    <div className="app">
+      <aside className="sidebar">
+        <SideNav header={<SideNavHeading heading="Trade OS" subheading="Swing research desk"
+                                         icon={<span className="brand-mark"><CandlestickChart className="nav-icon" aria-hidden /></span>} />}>
+          {NAV.map((g) => (
+            <SideNavSection key={g.title} title={g.title}>
+              {g.tabs.map((t) => (
+                <SideNavItem key={t.id} label={t.label} icon={<t.icon className="nav-icon" aria-hidden />}
+                             isSelected={t.id === current.id} onClick={() => setTab(t.id)}
+                             endContent={t.id === 'inbox' && unread ? <span className="nav-count">{unread}</span> : undefined} />
+              ))}
+            </SideNavSection>
+          ))}
+        </SideNav>
+      </aside>
+
+      <div className="app-main">
+      <header className="topbar">
+        <div className="shell topbar-row">
+          <nav className="crumbs" aria-label="Breadcrumb">
+            {section && <><span>{section}</span><span aria-hidden className="crumb-sep">/</span></>}
+            <span className="crumb-current" aria-current="page">{current.label}</span>
+          </nav>
+          <div className="flex items-center gap-2">
+            <CommandBar tabs={TABS} onCommand={onCommand} />
+            <button type="button" className="icon-btn" onClick={onToggleMode}
+                    aria-label={mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                    title={mode === 'dark' ? 'Light theme' : 'Dark theme'}>
+              {mode === 'dark' ? <Sun className="nav-icon" aria-hidden /> : <Moon className="nav-icon" aria-hidden />}
+            </button>
+            <span className="paper-badge" title="Trade OS never places a real order">Paper only</span>
+          </div>
         </div>
-      </div>
+        <div className="mobile-tabs shell">
+          <TabList value={current.id} onChange={setTab} aria-label="Sections">
+            {TABS.map((t) => <Tab key={t.id} value={t.id} label={label(t)} />)}
+          </TabList>
+        </div>
+      </header>
 
       <main className="shell py-6">
         {tab === 'results' && (
@@ -136,9 +181,10 @@ export default function App() {
         {tab === 'data' && <Data status={status} error={serverError} />}
       </main>
 
-      <footer className="shell pb-8 text-sm is-muted">
+      <footer className="shell pb-8 mt-auto text-xs is-muted">
         Simulation only. Trade OS places no real orders and is not investment advice.
       </footer>
+      </div>
     </div>
   )
 }

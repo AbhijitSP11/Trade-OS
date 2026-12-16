@@ -1,12 +1,16 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      // Pick the saved or system theme before first paint, so the page never flashes the wrong one.
+      (function () { try { var t = localStorage.getItem('tradeos-theme'); if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; document.documentElement.dataset.theme = t } catch (e) {} })()
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trade OS</title>
-    <script type="module" crossorigin src="/assets/index-ChATYGho.js"></script>
+    <script type="module" crossorigin src="/assets/index-Co5JFFZD.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-iP-Wsl8n.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-DG0R340G.css">
   </head>
   <body>
     <div id="root"></div>

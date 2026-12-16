@@ -139,12 +139,12 @@ function Candles({ bars }: { bars: ReplayBar[] }) {
         )
       })}
       <polyline points={line('sma50')} fill="none" stroke="var(--color-cool)" strokeWidth={1.5} />
-      <polyline points={line('sma200')} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} />
+      <polyline points={line('sma200')} fill="none" stroke="var(--color-series-2)" strokeWidth={1.5} />
       {cut > 0 && <line x1={cut * step} x2={cut * step} y1={0} y2={H + VH} stroke="var(--color-ink-2)" strokeDasharray="4 4" />}
       <text x={W - 4} y={14} textAnchor="end" fontSize={12} fill="var(--color-muted)">{hi.toFixed(2)}</text>
       <text x={W - 4} y={H - 6} textAnchor="end" fontSize={12} fill="var(--color-muted)">{lo.toFixed(2)}</text>
       <text x={4} y={14} fontSize={12} fill="var(--color-cool)">50-day</text>
-      <text x={60} y={14} fontSize={12} fill="var(--color-accent)">200-day</text>
+      <text x={60} y={14} fontSize={12} fill="var(--color-series-2)">200-day</text>
     </svg>
   )
 }

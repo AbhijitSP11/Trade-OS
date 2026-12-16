@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import type { SearchSource, SearchableItem } from '@astryxdesign/core/Typeahead'
-import { Button } from '@astryxdesign/core/Button'
+import { Search } from 'lucide-react'
 import { api } from '../api'
 
 export type Command = { kind: 'tab'; tab: string } | { kind: 'stock'; symbol: string; action: string }
@@ -63,7 +63,11 @@ export function CommandBar({ tabs, onCommand }: { tabs: { id: string; label: str
 
   return (
     <>
-      <Button label="Go to…  /" size="sm" variant="secondary" onClick={() => setOpen(true)} />
+      <button type="button" className="search-trigger" onClick={() => setOpen(true)} aria-label="Search stocks or go to a page">
+        <Search className="nav-icon" aria-hidden />
+        <span className="search-trigger-text">Search a stock or page</span>
+        <kbd>/</kbd>
+      </button>
       <CommandPalette isOpen={open} onOpenChange={setOpen} searchSource={source} label="Go to a tab or a stock"
                       emptyBootstrapText="Type a tab, or a symbol then a code: TCS CMP, INFY BUY, HDFCBANK SEAS"
                       onValueChange={(id) => { const c = byId.get(id); if (c) onCommand(c) }} />

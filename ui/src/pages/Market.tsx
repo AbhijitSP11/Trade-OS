@@ -52,7 +52,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
                 <Tooltip {...tooltip} formatter={(v) => pct(Number(v), 0)} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Line dataKey="above_50d_pct" name="Above 50-day" stroke="var(--color-cool)" dot={false} isAnimationActive={false} />
-                <Line dataKey="above_200d_pct" name="Above 200-day" stroke="var(--color-accent)" dot={false} isAnimationActive={false} />
+                <Line dataKey="above_200d_pct" name="Above 200-day" stroke="var(--color-series-2)" dot={false} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
