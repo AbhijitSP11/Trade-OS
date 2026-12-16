@@ -1,6 +1,5 @@
 :root {
-  color-scheme: dark;
-  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+    --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
   --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
   --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
@@ -8,17 +7,48 @@
   --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  --color-paper: oklch(17% 0.008 250); --color-paper-2: oklch(21% 0.009 250); --color-paper-3: oklch(13.5% 0.007 250);
-  --color-ink: oklch(95% 0.005 250); --color-ink-2: oklch(83% 0.008 250); --color-muted: oklch(71% 0.01 250);
-  --color-rule: oklch(31% 0.01 250); --color-rule-2: oklch(42% 0.012 250);
-  --color-amber: oklch(82% 0.15 80); --color-accent: var(--color-amber); --color-accent-ink: oklch(18% 0.04 75); --color-accent-soft: oklch(29% 0.05 80); --color-focus: var(--color-amber);
-  --color-cool: oklch(77% 0.12 245); --color-cool-soft: oklch(29% 0.05 245);
-  /* Strategy comparison lines: one hue each, all readable on graphite. */
-  --color-series-1: var(--color-cool); --color-series-2: var(--color-amber); --color-series-3: oklch(74% 0.13 320); --color-series-4: oklch(78% 0.11 190);
-  --color-ok: oklch(76% 0.15 150); --color-ok-soft: oklch(24.5% 0.03 150); --color-bad: oklch(70% 0.17 25); --color-bad-soft: oklch(24.5% 0.035 25);
-  --font-display: "Host Grotesk", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
-  --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
-  --radius-card: 10px; --radius-pill: 6px; --rule-hair: 1px;
+  --font-display: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --font-body: var(--font-display);
+  /* Figures use the same face as the text, with tabular digits: no terminal-style monospace. */
+  --font-outlier: var(--font-body);
+  --font-code: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --radius-card: 12px; --radius-pill: 8px; --rule-hair: 1px;
+  --tracking-display: -0.02em; --display-weight: 600;
+  --sidebar-w: 240px;
+}
+
+/* ---- Colour: two themes, picked by data-theme on <html> (Astryx's root Theme writes it). ----
+ * Neutral greys with no blue cast, one blue for actions and the lead series, green/red only for up/down. */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: #0b0b0c;        /* page */
+  --color-paper-2: #141416;      /* cards */
+  --color-paper-3: #1c1c1f;      /* insets, tracks, hover */
+  --color-sidebar: #0f0f11;
+  --color-ink: #ededef; --color-ink-2: #c2c2c7; --color-muted: #8c8c94;
+  --color-rule: #232327; --color-rule-2: #313136;
+  --color-accent: #6e7bff; --color-accent-ink: #ffffff; --color-accent-soft: rgb(110 123 255 / 0.16); --color-focus: #8b96ff;
+  --color-cool: #6e7bff; --color-cool-soft: rgb(110 123 255 / 0.16);
+  --color-amber: #f5a524;
+  --color-ok: #3fcf8e; --color-ok-soft: rgb(63 207 142 / 0.14);
+  --color-bad: #f2555a; --color-bad-soft: rgb(242 85 90 / 0.14);
+  --color-series-1: #6e7bff; --color-series-2: #f06292; --color-series-3: #f5a524; --color-series-4: #2dd4bf;
   --shadow-card: none;
-  --tracking-display: -0.03em; --display-weight: 500;
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: #f6f7f9;
+  --color-paper-2: #ffffff;
+  --color-paper-3: #f1f2f5;
+  --color-sidebar: #ffffff;
+  --color-ink: #0f1115; --color-ink-2: #3c3f47; --color-muted: #6a6e78;
+  --color-rule: #e6e8ec; --color-rule-2: #d3d6dc;
+  --color-accent: #3d4bf2; --color-accent-ink: #ffffff; --color-accent-soft: #eceefe; --color-focus: #3d4bf2;
+  --color-cool: #3d4bf2; --color-cool-soft: #eceefe;
+  --color-amber: #c27803;
+  --color-ok: #12a150; --color-ok-soft: #e7f6ee;
+  --color-bad: #e5383b; --color-bad-soft: #fdecec;
+  --color-series-1: #3d4bf2; --color-series-2: #e8407a; --color-series-3: #d98a06; --color-series-4: #0f9f8f;
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.03);
+  --shadow-pop: 0 12px 32px rgb(16 24 40 / 0.12);
 }

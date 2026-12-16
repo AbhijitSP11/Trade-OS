@@ -211,7 +211,7 @@ function LookalikeResult({ r, onOpenStock }: { r: Lookalike; onOpenStock: (s: st
                   <Line key={k} dataKey={`m${k}`} stroke="var(--color-muted)" strokeOpacity={0.35} dot={false} strokeWidth={1} isAnimationActive={false} legendType="none" name={`match ${k + 1}`} />
                 ))}
                 <Line dataKey="avg" name="Average of matches" stroke="var(--color-cool)" dot={false} strokeWidth={2} isAnimationActive={false} />
-                <Line dataKey="query" name="Your chart" stroke="var(--color-amber)" dot={false} strokeWidth={2} isAnimationActive={false} />
+                <Line dataKey="query" name="Your chart" stroke="var(--color-series-2)" dot={false} strokeWidth={2} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>

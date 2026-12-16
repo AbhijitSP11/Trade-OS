@@ -4,12 +4,20 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import { Theme } from '@astryxdesign/core/theme'
 import { themes, defaultThemeSlug } from './astryx-themes'
+import { useColorMode } from './useColorMode'
 import App from './App'
+
+function Root() {
+  const { mode, toggle } = useColorMode()
+  return (
+    <Theme theme={themes[defaultThemeSlug]} mode={mode}>
+      <App mode={mode} onToggleMode={toggle} />
+    </Theme>
+  )
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Theme theme={themes[defaultThemeSlug]} mode="dark">
-      <App />
-    </Theme>
+    <Root />
   </StrictMode>,
 )
