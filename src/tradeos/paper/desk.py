@@ -2,8 +2,10 @@
 
 Same rules as the backtester, so paper results and backtests can be compared:
   - an order placed after day T's close fills at day T+1's open, plus slippage, plus costs
-  - size: equal weight of equity (risk.rules.target_allocation), whole shares, capped by cash
-  - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok)
+  - size: equal weight, or sized to a fixed loss at the stop ([portfolio] position_size_mode = "risk")
+    (risk.rules.target_allocation), whole shares, capped by cash
+  - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok), and the
+    market mood gate when [regime] gate is on (market.regime, same rule as backtests)
   - exits: stop and target from the fill price, gap fills at the open, time exit after N sessions
     (risk.rules.check_exit), or your own sell order, filled at the next open
 Every order is kept, including rejected ones with the reason, so the desk is an audit trail.
@@ -25,7 +27,7 @@ from ..config import Settings
 from ..data.bars import adjusted_bars, company_of, sector_of
 from ..data.pipeline import EOD
 from ..data.store import Store
-from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation
+from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
 
 NO_BAR_GIVE_UP = 5          # a pending order for a stock that does not trade for this many sessions is rejected
 SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup", "youtube")
@@ -134,6 +136,20 @@ def _last_bar(st: Settings, symbol: str, day: str) -> dict | None:
     return b.iloc[-1].to_dict()
 
 
+def _mood_check(st: Settings) -> dict | None:
+    """The market mood gate as a buy check, only when [regime] gate is on (same rule as backtests)."""
+    from ..market import regime
+    cfg = regime.config(st)
+    if cfg["gate"] == "off":
+        return None
+    try:
+        m = regime.today(st, sessions=5)
+    except Exception as e:  # noqa: BLE001 - never let the mood read break the desk
+        return {"check": "Market mood allows new buys", "ok": True, "detail": f"could not read the mood ({e}); not blocking"}
+    return {"check": "Market mood allows new buys", "ok": not m["blocked"],
+            "detail": f"mood {m['mood']} on {m['date']}, gate '{cfg['gate']}'"}
+
+
 def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     """What a buy would look like if placed now: estimated size, stop, target and every gate."""
     led = led or update(st)["ledger"]
@@ -150,6 +166,9 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     checks.append({"check": "Not already held or ordered", "ok": symbol not in held, "detail": ""})
     checks.append({"check": f"At most {cfg.risk.max_positions} positions", "ok": slots < cfg.risk.max_positions,
                    "detail": f"{slots} open or pending"})
+    mood = _mood_check(st)
+    if mood:
+        checks.append(mood)
     est = {"symbol": symbol, "date": day, "checks": checks, "ok": False}
     if bar is None:
         return est
@@ -173,6 +192,8 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     est.update({"sector": sector, "last_close": float(bar["close"]), "est_price": round(price, 2), "est_qty": int(qty),
                 "est_value": round(qty * price, 2), "est_stop": round(stop, 2), "est_target": round(target, 2),
                 "time_exit_sessions": cfg.risk.time_exit_days, "equity": round(equity, 2),
+                "size_mode": cfg.risk.size_mode, "risk_per_trade_pct": cfg.risk.risk_per_trade_pct,
+                "est_loss_at_stop": round(loss_at_stop(qty, price, cfg.risk), 2),
                 "ok": all(c["ok"] for c in checks)})
     return est
 

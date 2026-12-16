@@ -9,6 +9,7 @@ import { Switch } from '@astryxdesign/core/Switch'
 import { api, type Lab, type LabCond, type LabExits, type LabItem, type LabResult } from '../api'
 import { Panel } from '../components/Panel'
 import { PaperBuyButton } from '../components/Bits'
+import { TimeMachineButton } from '../components/TimeMachine'
 import { pct } from '../format'
 
 type Tone = 'blue' | 'gray' | 'yellow' | 'red' | 'green'
@@ -205,7 +206,7 @@ function Result({ r, stale, text, onOpenStock }: { r: LabResult; stale: boolean;
               <ul className="video-list rounded border border-[var(--color-rule)]">{r.today.symbols.map((sym) => (
                 <li key={sym} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                   <button type="button" className="link font-medium" onClick={() => onOpenStock(sym)}>{sym}</button>
-                  {!r.synthetic && <PaperBuyButton symbol={sym} source="youtube" />}
+                  {!r.synthetic && <span className="flex flex-wrap gap-2"><TimeMachineButton symbol={sym} levels={{ stopPct: r.exits?.stop_pct, targetPct: r.exits?.target_pct, horizon: r.exits?.time_exit_trading_days }} /><PaperBuyButton symbol={sym} source="youtube" /></span>}
                 </li>))}
               </ul>
             </>

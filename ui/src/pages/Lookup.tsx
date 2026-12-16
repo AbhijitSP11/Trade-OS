@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from 'recharts'
 import { Typeahead, TypeaheadItem } from '@astryxdesign/core/Typeahead'
 import type { SearchableItem, SearchSource } from '@astryxdesign/core/Typeahead'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -11,8 +10,11 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { PaperBuyButton } from '../components/Bits'
+import { TimeMachineButton } from '../components/TimeMachine'
 import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit } from '../api'
 import { Panel } from '../components/Panel'
+import { PriceChart, type Candle, type Level } from '../components/PriceChart'
+import { api2, type Levels } from '../api2'
 import { pct } from '../format'
 
 type Item = SearchableItem<StockHit>
@@ -35,17 +37,6 @@ const RANGES = [
   { value: 'all', label: 'All', days: 0 },
 ]
 
-const axis = {
-  stroke: 'var(--color-muted)',
-  tick: { fill: 'var(--color-muted)', fontSize: 12, fontFamily: 'var(--font-outlier)' },
-  tickLine: false,
-  axisLine: false,
-}
-const tooltipStyle = {
-  contentStyle: { background: 'var(--color-paper-3)', border: '1px solid var(--color-rule)', borderRadius: 6,
-                  fontSize: 13, fontFamily: 'var(--font-outlier)', color: 'var(--color-ink)' },
-  labelStyle: { color: 'var(--color-muted)' },
-}
 const price = (v: number | null | undefined) => (v == null ? '–' : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 const qty = (v: number | null | undefined) => (v == null ? '–' : Math.round(v).toLocaleString('en-IN'))
 const compact = (v: number) => (v >= 1e7 ? `${(v / 1e7).toFixed(1)}Cr` : v >= 1e5 ? `${(v / 1e5).toFixed(1)}L` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : String(v))
@@ -84,6 +75,16 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
   const [loading, setLoading] = useState(false)
   const [range, setRange] = useState('1y')
   const [mode, setMode] = useState('actual')
+  const [chartStyle, setChartStyle] = useState('candles')
+  const [showLevels, setShowLevels] = useState(true)
+  const [lv, setLv] = useState<Levels | null>(null)
+  useEffect(() => { setLv(null); if (symbol) api2.levels(symbol).then(setLv).catch(() => setLv(null)) }, [symbol])
+  // Levels are on split-adjusted prices; draw them only on that basis (or when there were no splits).
+  const levelLines = useMemo<Level[]>(() => (!lv || (mode !== 'adjusted' && data?.has_splits)) ? [] : lv.levels.filter((l) =>
+    l.price === lv.support?.price || l.price === lv.resistance?.price || (l.touches >= 3 && Math.abs(l.distance_pct) <= 15)
+  ).map((l) => ({
+    price: l.price, kind: l.kind, title: `${l.kind === 'support' ? 'S' : 'R'} ×${l.touches}`,
+  })), [lv, mode, data])
   const [shown, setShown] = useState(30)
 
   useEffect(() => {
@@ -107,6 +108,13 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
       return { ...b, price: c, flagged: b.status && b.status !== 'VERIFIED' ? c : null }
     })
   }, [data, range, mode])
+
+  // Candles in the chosen price basis: split-adjusted scales open/high/low by the same factor as the close.
+  const candles = useMemo<Candle[]>(() => view.map((b) => {
+    const f = mode === 'adjusted' && b.close && b.split_adj_close ? b.split_adj_close / b.close : 1
+    const m = (v: number | null) => (v == null ? null : v * f)
+    return { date: b.date, open: m(b.open), high: m(b.high), low: m(b.low), close: b.price, volume: b.volume, flagged: !!b.flagged }
+  }), [view, mode])
 
   const stats = useMemo(() => {
     if (!data || data.bars.length === 0) return null
@@ -150,6 +158,7 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
       {data && (
         <div className="flex flex-wrap items-start gap-2">
           <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
+          <TimeMachineButton key={`tm-${data.symbol}`} symbol={data.symbol} />
         </div>
       )}
 
@@ -195,37 +204,25 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
                     <SegmentedControlItem value="adjusted" label="Split-adjusted" />
                   </SegmentedControl>
                 )}
+                <SegmentedControl label="Levels" size="sm" value={showLevels ? 'on' : 'off'} onChange={(v) => setShowLevels(v === 'on')}>
+                  <SegmentedControlItem value="on" label="S/R on" />
+                  <SegmentedControlItem value="off" label="Off" />
+                </SegmentedControl>
+                <SegmentedControl label="Chart" size="sm" value={chartStyle} onChange={setChartStyle}>
+                  <SegmentedControlItem value="candles" label="Candles" />
+                  <SegmentedControlItem value="line" label="Line" />
+                </SegmentedControl>
                 <SegmentedControl label="Range" size="sm" value={range} onChange={setRange}>
                   {RANGES.map((r) => <SegmentedControlItem key={r.value} value={r.value} label={r.label} />)}
                 </SegmentedControl>
               </span>
             }
           >
-            <div className="h-72" role="img" aria-label={`${data.symbol} daily close`}>
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={view} syncId="stock" margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                  <CartesianGrid stroke="var(--color-rule)" vertical={false} />
-                  <XAxis dataKey="date" {...axis} minTickGap={56} hide />
-                  <YAxis {...axis} width={72} domain={['auto', 'auto']} tickFormatter={(v: number) => v.toLocaleString('en-IN')} />
-                  <Tooltip {...tooltipStyle} cursor={{ stroke: 'var(--color-rule-2)' }}
-                           formatter={(v, name) => [price(Number(v)), name === 'flagged' ? 'Not verified' : 'Close']} />
-                  <Line type="linear" dataKey="price" name="Close" stroke="var(--color-cool)" dot={false} strokeWidth={1.75} isAnimationActive={false} />
-                  <Scatter dataKey="flagged" name="flagged" fill="var(--color-bad)" isAnimationActive={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="h-28" role="img" aria-label={`${data.symbol} daily volume`}>
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={view} syncId="stock" margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
-                  <XAxis dataKey="date" {...axis} minTickGap={56} />
-                  <YAxis {...axis} width={72} tickFormatter={compact} />
-                  <Tooltip {...tooltipStyle} cursor={{ fill: 'var(--color-paper-3)' }} formatter={(v) => [qty(Number(v)), 'Volume']} />
-                  <Bar dataKey="volume" fill="var(--color-rule-2)" isAnimationActive={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
+            <PriceChart candles={candles} style={chartStyle === 'line' ? 'line' : 'candles'} height={420} levels={showLevels ? levelLines : undefined}
+                        label={`${data.symbol} daily ${chartStyle === 'line' ? 'close' : 'candles'} and volume`} />
             <p className="mt-2 text-sm is-muted">
-              Actual NSE prices. Red dots are days that are not verified; backtests skip them.
+              Actual NSE prices. Amber dots mark days that are not verified; backtests skip them.
+              {lv?.support && <> Blue lines are support, amber resistance: the nearest of each, plus levels touched 3+ times within 15% (swing lows/highs of the last year). Nearest support {lv.support.price.toLocaleString('en-IN')} ({lv.support.distance_pct.toFixed(1)}%){lv.resistance && <>, resistance {lv.resistance.price.toLocaleString('en-IN')} (+{lv.resistance.distance_pct.toFixed(1)}%)</>}.</>}
               {data.has_splits ? ' This stock had a split or bonus, so actual prices jump on that day.' : ''}
             </p>
           </Panel>

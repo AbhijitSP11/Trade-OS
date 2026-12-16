@@ -56,7 +56,9 @@ starting_capital = 1300000       # Rs 13 lakh paper swing capital
 max_positions = 5
 max_sector_weight = 0.30         # of current equity, at entry
 position_size_mode = "equal"     # equal: equity / max_positions per position
-max_position_weight = 0.20
+                                 # risk: size so hitting the stop loses risk_per_trade_pct of equity
+risk_per_trade_pct = 0.01        # risk mode only: 0.01 = 1% (Rs 13,000 on Rs 13 lakh)
+max_position_weight = 0.20       # cap per position in both modes
 
 [exits]
 target_pct = 0.20
@@ -155,3 +157,12 @@ watchlist = true   # rulebook verdict changes
 radar = true       # radar setups triggered, stopped or hit target
 journal = true     # forecasts graded at 3m / 6m / 1y
 telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
+
+[regime]
+# Market mood ("context"): Nifty 50 above its 200-day average, and breadth (share of index
+# members above their own 200-day average) at or above breadth_min. good = both, caution = one,
+# weak = neither. The gate stops NEW buys in backtests and on the paper desk; exits are never blocked.
+# Test it first: tradeos regime --test (backtests off / weak / caution side by side).
+gate = "off"          # off | weak (block weak days) | caution (buy only on good days)
+breadth_min = 50.0
+index_sma = 200

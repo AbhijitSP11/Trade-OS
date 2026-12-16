@@ -9,10 +9,16 @@ save it. $ARGUMENTS
    built-in presets and the user's saved screens. If a preset already does what they asked, say so and
    run it instead of saving a copy.
 2. Map each part of the request to a field. Numbers are compared with `>=` or `<=`; yes/no fields use
-   `==` with true or false. Always add `traded_value_cr >= 10` (Rs 10 crore a day) unless the user asks
+   `==` with true or false. Number fields also take `>` and `<`, a field name as the value to compare two
+   fields (`{"field": "close", "op": ">", "value": "ema50"}`), and `crosses_above` / `crosses_below`
+   (today vs yesterday) for price, averages, Supertrend, Bollinger bands, Stochastic, DI, RSI and MACD.
+   Always add `traded_value_cr >= 10` (Rs 10 crore a day) unless the user asks
    for illiquid stocks, and `in_nifty500 == true` unless they ask for all stocks.
-   If the request needs data Trade OS does not have (P/E, earnings, promoter holding, news), say which
-   part was left out; never invent a field. Fundamentals live in the rulebook, not screens.
+   Weekly fields start with `w_` (weekly RSI, 10/30-week averages, `w_above_sma30` stage 2), today's
+   candle patterns are `cdl_<pattern>` yes/no fields, delivery is `deliv_pct` / `deliv_ratio`, and company
+   numbers (roe, pe, pb, debt_equity, growth, holdings) come from Upstox or the fundamentals CSV; stocks
+   without them never pass, so say how many have data. If the request needs data Trade OS does not have
+   (market cap, earnings dates, news), say which part was left out; never invent a field.
 3. Write the JSON and save it:
    `tradeos screen-save - <<'EOF'` with
    {"id": "short_snake_case", "label": "Short name", "description": "one plain sentence",

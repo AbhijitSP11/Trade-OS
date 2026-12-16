@@ -302,9 +302,17 @@ export interface ScreenRow extends Record<string, unknown> {
   from_52w_high_pct: number
   breakout_55: boolean | null
   trend: string
+  support?: number | null
+  resistance?: number | null
+  support_dist_pct?: number | null
+  resistance_dist_pct?: number | null
+  support_touches?: number | null
+  near_support?: boolean
 }
 
-export type ScreenCondition = { field: string; op: '>=' | '<=' | '=='; value: number | boolean }
+export type ScreenOp = '>=' | '<=' | '==' | '>' | '<' | 'crosses_above' | 'crosses_below'
+// value: a number, true/false for yes/no fields, or another field's id (field vs field)
+export type ScreenCondition = { field: string; op: ScreenOp; value: number | boolean | string }
 export type ScreenPreset = { id: string; label: string; description: string; sort: string; descending: boolean; conditions: ScreenCondition[]; custom?: boolean }
 export type Screener = { date: string | null; presets: ScreenPreset[]; rows: ScreenRow[] }
 

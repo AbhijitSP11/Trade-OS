@@ -39,7 +39,20 @@ def load_universe(store: Store, mode: str = "pit") -> PointInTimeUniverse:
     return PointInTimeUniverse(current, parse_changes(chpath.read_text()))
 
 
-def build_backtester(st: Settings, prices, universe, dividends, signals=None) -> Backtester:
+def mood_block(st: Settings, prices, universe, benchmark, gate: str | None = None) -> tuple[set, str | None]:
+    """Days the [regime] gate (or `gate`) blocks new entries, and a note for the report."""
+    from .market import regime
+    cfg = regime.config(st)
+    gate = cfg["gate"] if gate is None else gate
+    if gate == "off":
+        return set(), None
+    table = regime.for_backtest(prices, universe, benchmark, cfg["breadth_min"], cfg["index_sma"])
+    days = regime.blocked_days(table, gate)
+    return days, (f"Market mood gate '{gate}': no new entries on {len(days)} evenings "
+                  f"(Nifty below its {cfg['index_sma']}-day average and/or under {cfg['breadth_min']:.0f}% of members above theirs).")
+
+
+def build_backtester(st: Settings, prices, universe, dividends, signals=None, entry_block=None) -> Backtester:
     return Backtester(
         prices=prices,
         universe=universe,
@@ -50,6 +63,7 @@ def build_backtester(st: Settings, prices, universe, dividends, signals=None) ->
         starting_capital=float(st.section("portfolio")["starting_capital"]),
         dividends=dividends,
         signals=signals,
+        entry_block=entry_block,
     )
 
 
@@ -60,7 +74,7 @@ def _save(st: Settings, result, benchmark: pd.DataFrame | None, notes: list[str]
     out = st.reports_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}"
     write_report(out, result, summary, notes)
     meta = {"tag": tag, "created": datetime.now().isoformat(timespec="seconds"), "params": params,
-            "settings": {k: st.section(k) for k in ("portfolio", "exits", "execution", "screen", "universe", "research")}}
+            "settings": {k: st.section(k) for k in ("portfolio", "exits", "execution", "screen", "universe", "research", "regime")}}
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
     if benchmark is not None and not benchmark.empty and not result.equity.empty:
         b = benchmark.copy()
@@ -122,7 +136,10 @@ def run_backtest(st: Settings, start: str, end: str, universe_mode: str = "pit",
     if clip_note:
         notes.append(clip_note)
     params, signals = _strategy(st, strategy, strategy_params, have, universe)
-    result = build_backtester(st, have, universe, divs, signals=signals).run(s0, e0)
+    block, mood_note = mood_block(st, have, universe, bench)
+    if mood_note:
+        notes.append(mood_note)
+    result = build_backtester(st, have, universe, divs, signals=signals, entry_block=block).run(s0, e0)
     return _save(st, result, bench, notes, f"{strategy}-{universe_mode}" if strategy != "breakout" else universe_mode,
                  {"start": str(s0.date()), "end": str(e0.date()), "universe": universe_mode, "strategy": strategy,
                   "strategy_params": params, "used_holdout": bool(use_holdout and clip_note is None and e0 >= _h(st))})
@@ -149,8 +166,11 @@ def run_demo(st: Settings, start: str = "2017-01-01", end: str = "2026-11-30", s
         raise SetupError(str(e))
     prices, universe, divs, bench = _demo_inputs(seed)
     params, signals = _strategy(st, strategy, strategy_params, prices, universe)
-    result = build_backtester(st, prices, universe, divs, signals=signals).run(s0, e0)
+    block, mood_note = mood_block(st, prices, universe, bench)
+    result = build_backtester(st, prices, universe, divs, signals=signals, entry_block=block).run(s0, e0)
     notes = ["SYNTHETIC DATA. Random walks, not real stocks. This only shows the engine works."]
+    if mood_note:
+        notes.append(mood_note)
     if clip_note:
         notes.append(clip_note)
     return _save(st, result, bench, notes, "demo" if strategy == "breakout" else f"{strategy}-demo",

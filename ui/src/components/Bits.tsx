@@ -69,7 +69,9 @@ export function PaperBuyButton({ symbol, source, onDone }: { symbol: string; sou
       {pv.est_qty != null && pv.est_qty > 0 && (
         <p className="measured">About {pv.est_qty} shares at ~{pv.est_price?.toFixed(2)} (₹{Math.round(pv.est_value ?? 0).toLocaleString('en-IN')}),
           stop {pv.est_stop?.toFixed(2)}, target {pv.est_target?.toFixed(2)}, time exit after {pv.time_exit_sessions} sessions.
-          Levels reset from the actual fill.</p>
+          Levels reset from the actual fill.
+          {pv.est_loss_at_stop != null && <> If the stop is hit you lose about ₹{Math.round(pv.est_loss_at_stop).toLocaleString('en-IN')}
+            {pv.size_mode === 'risk' ? ` (sized to risk ${((pv.risk_per_trade_pct ?? 0) * 100).toFixed(1)}% of equity)` : ' (equal-weight sizing)'}, more if it gaps down.</>}</p>
       )}
       <div className="flex gap-2">
         <Button label={pv.ok ? 'Queue paper buy' : 'Blocked by the rules'} size="sm" variant="primary" isDisabled={!pv.ok || busy} onClick={place} />
