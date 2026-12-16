@@ -878,7 +878,7 @@ def cmd_yt_run(st: Settings, args) -> None:
         return
     label = {"waiting": "waiting", "watching": "Gemini watching", "reading": "reading answer", "logging": "logging calls",
              "done": "done", "failed": "FAILED", "skipped": "skipped", "stopped": "stopped",
-             "removed": "removed"}
+             "removed": "removed", "requeued": "kept for next run"}
     titles = dict(zip(yt.videos(st)["video_id"], yt.videos(st)["title"].fillna("")))
 
     shown: set[str] = set()

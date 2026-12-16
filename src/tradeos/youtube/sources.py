@@ -129,27 +129,51 @@ def parse_json(text: str) -> Any:
         raise SourceError(f"Gemini's answer was not valid JSON: {e}") from e
 
 
-def gemini_watch(url: str, prompt: str, key: str, model: str, http=requests) -> tuple[dict, dict]:
-    """Ask Gemini to watch a public YouTube video and answer in JSON. Returns (parsed, usage)."""
+# Gemini busy (5xx) or the connection dropped: usually gone in a minute, so wait and ask again.
+RETRY_STATUS = (500, 502, 503, 504)
+RETRY_WAITS = (20, 60)          # seconds before the 2nd and 3rd try
+
+
+def gemini_watch(url: str, prompt: str, key: str, model: str, http=requests, on_retry=None) -> tuple[dict, dict]:
+    """Ask Gemini to watch a public YouTube video and answer in JSON. Returns (parsed, usage).
+    A busy model (5xx) or a dropped connection is retried after RETRY_WAITS; on_retry(n, wait, why) is told."""
+    import time
     body = {"contents": [{"parts": [{"text": prompt}, {"file_data": {"file_uri": url}}]}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}}
     endpoint = GEMINI.format(model=model)
-    for attempt in range(2):
+    waits = list(RETRY_WAITS)
+    tries = 0
+    while True:
+        tries += 1
         try:
             r = http.post(endpoint, headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                           json=body, timeout=600)
+        except requests.Timeout as e:
+            raise SourceError(f"Gemini API not reachable: no answer in 10 minutes ({e})") from e
         except requests.RequestException as e:
-            raise SourceError(f"Gemini API not reachable: {e}") from e
-        if r.status_code == 400 and attempt == 0 and "responseMimeType" in r.text:
-            body["generationConfig"].pop("responseMimeType")       # older/newer API shape: ask in words only
-            continue
-        break
+            if waits:
+                why = "connection dropped"
+            else:
+                raise SourceError(f"Gemini API not reachable after {tries} tries: {e}") from e
+        else:
+            if r.status_code == 400 and "responseMimeType" in r.text and "responseMimeType" in body["generationConfig"]:
+                body["generationConfig"].pop("responseMimeType")       # older/newer API shape: ask in words only
+                continue
+            if r.status_code in RETRY_STATUS and waits:
+                why = f"Gemini busy ({r.status_code})"
+            else:
+                break
+        wait = waits.pop(0)
+        if on_retry:
+            on_retry(tries, wait, why)
+        time.sleep(wait)
     if r.status_code != 200:
         try:
             msg = r.json()["error"]["message"]
         except (ValueError, KeyError, TypeError):
             msg = r.text[:300]
         hint = " (free-tier limit reached; it resets daily)" if r.status_code == 429 else ""
-        raise SourceError(f"Gemini API {r.status_code}: {msg}{hint}")
+        after = f" (after {tries} tries)" if r.status_code in RETRY_STATUS and tries > 1 else ""
+        raise SourceError(f"Gemini API {r.status_code}: {msg}{hint}{after}")
     resp = r.json()
     return parse_json(_text_of(resp)), resp.get("usageMetadata") or {}

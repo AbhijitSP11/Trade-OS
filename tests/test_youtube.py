@@ -73,6 +73,7 @@ def st(tmp_path, monkeypatch):
                         "in_nifty500": [True, True], "current": ["TATAMOTORS", "INFY"], "former": [[], []],
                         "first_date": [None, None], "last_date": [None, None]})
     monkeypatch.setattr("tradeos.lookup.build_index", lambda st: idx)
+    monkeypatch.setattr(sources, "RETRY_WAITS", (0, 0))
     monkeypatch.setattr(jstore, "_context", lambda st, sym, as_of: jstore.Context("2026-12-15", 1010.0, 55.0, "Watch", "v1"))
     return st
 
@@ -195,7 +196,7 @@ def test_bulk_videos_with_channel_name_remove_and_retry(st, monkeypatch):
     assert r["added"] == ["AAAAAAAAAAA", "BBBBBBBBBBB"] and r["already"] == ["AAAAAAAAAAA"] and len(r["errors"]) == 1
     assert set(yt.videos(st)["channel_title"]) == {"My Guru"}
     assert yt.remove_video(st, "BBBBBBBBBBB") and len(yt.videos(st)) == 1
-    yt.process(st, http=FakeHTTP(gemini_status=500))
+    yt.process(st, http=FakeHTTP(gemini_status=400))
     assert yt.videos(st)["status"].iloc[0] == "failed"
     assert yt.retry_video(st, "AAAAAAAAAAA") and yt.videos(st)["status"].iloc[0] == "new"
     yt.process(st, http=FakeHTTP(ANSWER))
@@ -328,3 +329,44 @@ def test_api_stop_and_remove_need_a_run(st, monkeypatch):
     j = c.get("/api/youtube").json()["job"]
     assert j["asks"] == {} and j["stopping"] is False
     assert c.delete("/api/youtube/videos/SSSSSSSSSSS").json() == {"ok": True}
+
+
+class FlakyHTTP(FakeHTTP):
+    """Gemini that answers with the given statuses (or raises for 'drop') before answering properly."""
+
+    def __init__(self, first, *a, **k):
+        super().__init__(*a, **k)
+        self.first = list(first)
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        if self.first:
+            s = self.first.pop(0)
+            self.posts.append((url, json))
+            if s == "drop":
+                import requests
+                raise requests.ConnectionError("Remote end closed connection without response")
+            return Resp(s, {"error": {"message": "This model is currently experiencing high demand."}})
+        return super().post(url, headers, json, timeout)
+
+
+def test_busy_gemini_and_dropped_connection_are_retried(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    yt.add_video(st, "https://youtu.be/TTTTTTTTTTT")
+    seen = []
+    http = FlakyHTTP([503, "drop"], ANSWER)
+    r = yt.process(st, http=http, progress=lambda v, s, d: seen.append(d))
+    assert r["processed"] == 1 and len(http.posts) == 3
+    assert any("trying again" in d and "try 2 of 3" in d for d in seen)
+    assert yt.videos(st)["status"].iloc[0] == "done"
+
+
+def test_gemini_busy_all_along_keeps_videos_queued_and_stops_run(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    for u in ("https://youtu.be/UUUUUUUUUUU", "https://youtu.be/VVVVVVVVVVV", "https://youtu.be/WWWWWWWWWWW"):
+        yt.add_video(st, u)
+    http = FakeHTTP(gemini_status=503)
+    r = yt.process(st, http=http)
+    v = yt.videos(st)
+    assert (v["status"] == "new").all() and r["requeued"] == 2 and len(http.posts) == 6   # 2 videos x 3 tries, third never sent
+    assert "too busy" in r["stopped"] and r["errors"] == []
+    assert "busy" in v.set_index("video_id").loc["UUUUUUUUUUU", "error"]
