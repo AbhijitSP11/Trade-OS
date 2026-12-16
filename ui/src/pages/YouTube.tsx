@@ -6,7 +6,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { api, type YouTube as YouTubeData, type YtCall } from '../api'
+import { api, type YouTube as YouTubeData, type YtCall, type YtStage, type YtVideo } from '../api'
 import { Panel } from '../components/Panel'
 import { pct, signClass } from '../format'
 
@@ -15,6 +15,25 @@ const STATUS_TOKEN: Record<string, 'blue' | 'gray' | 'yellow' | 'red'> = {
 }
 
 function msg(e: unknown) { return String(e).replace(/^Error: /, '') }
+
+// Stored status of a video, and the live step while a run is reading it.
+const VIDEO_STATUS: Record<string, { label: string; color: 'blue' | 'gray' | 'yellow' | 'red' }> = {
+  new: { label: 'Waiting', color: 'gray' }, done: { label: 'Read', color: 'blue' },
+  failed: { label: 'Failed', color: 'red' }, skipped: { label: 'Skipped', color: 'yellow' },
+}
+const STAGE_TEXT: Record<YtStage['stage'], string> = {
+  waiting: 'In this run, waiting its turn', watching: 'Gemini is watching the video', reading: 'Reading Gemini\'s answer, matching stocks',
+  logging: 'Locking calls into the journal', done: 'Read', failed: 'Failed', skipped: 'Skipped',
+}
+const STAGE_COLOR: Record<YtStage['stage'], 'blue' | 'gray' | 'yellow' | 'red'> = {
+  waiting: 'gray', watching: 'yellow', reading: 'yellow', logging: 'yellow', done: 'blue', failed: 'red', skipped: 'yellow',
+}
+
+function since(iso: string | null | undefined) {
+  if (!iso) return ''
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
+}
 
 export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
   const [data, setData] = useState<YouTubeData | null>(null)
@@ -35,6 +54,7 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   const run = async () => {
     setNotice(null)
+    setView('videos')
     try { await api.ytRun(); await load() } catch (e) { setNotice({ ok: false, text: msg(e) }) }
   }
 
@@ -58,10 +78,11 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
       )}
       {notice && <Banner status={notice.ok ? 'success' : 'error'} title={notice.text} collapsible={false} />}
       {j.error && <Banner status="error" title="The last run stopped" description={j.error} collapsible={false} />}
+      {j.result?.stopped && !j.running && <Banner status="error" title="The run stopped early" description={j.result.stopped} collapsible={false} />}
       {j.result && !j.running && (
         <Banner status="info" collapsible={false}
                 title={`Last run: ${j.result.new} new videos, ${j.result.processed} read, ${j.result.logged} calls logged, ${j.result.unmatched} names not matched.`}
-                description={j.result.errors.join(' · ') || undefined} />
+                description={j.result.errors.filter((e) => !data.videos.some((v) => v.status === 'failed' && e.startsWith(`${v.title || v.video_id}: `))).join(' · ') || undefined} />
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -96,8 +117,9 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
             <AddVideos onAdded={(t) => { setNotice({ ok: true, text: t }); load() }} />
             <div className="flex items-center gap-3">
               <Button label={j.running ? 'Reading…' : 'Find and read new videos'} variant="primary" size="sm" isDisabled={j.running || !data.keys.gemini} onClick={run} />
-              {j.running && <span className="text-sm measured is-muted" aria-live="polite">{j.message}</span>}
+              {j.running && <span className="text-sm measured is-muted" aria-live="polite">{j.message} · {since(j.started_at)}</span>}
             </div>
+            {Object.keys(j.stages).length > 0 && <RunSteps job={j} videos={data.videos} />}
             <p className="text-sm is-muted">Gemini watches each public video from its link and lists the stock calls, news and strategies said in it. Calls for stocks it can
               match to an NSE symbol are logged and locked in the journal at the latest close, then graded at 3, 6 and 12 months like every other signal.</p>
           </div>
@@ -113,28 +135,7 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
         </SegmentedControl>
       </div>
       {view === 'calls' && <Calls rows={data.calls} onOpenStock={onOpenStock} onAliased={(n, s) => { setNotice({ ok: true, text: `'${n}' now means ${s} for future videos.` }); load() }} />}
-      {view === 'videos' && (
-        <Panel title="Videos" bodyClassName="p-2">
-          {data.videos.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No videos yet.</p> : (
-            <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
-              <thead><tr className="is-muted text-left"><th className="font-normal py-1 px-2">Published</th><th className="font-normal">Channel</th><th className="font-normal">Video</th>
-                <th className="font-normal text-right">Min</th><th className="font-normal">Status</th><th className="font-normal text-right">Calls</th><th /></tr></thead>
-              <tbody>{data.videos.map((v) => (
-                <tr key={v.video_id} className="border-t border-[var(--color-rule)]">
-                  <td className="py-1 px-2 measured">{v.published?.slice(0, 10) ?? '–'}</td><td>{v.channel_title ?? '–'}</td>
-                  <td><a className="link" href={v.url} target="_blank" rel="noreferrer">{v.title || v.video_id}</a></td>
-                  <td className="text-right measured">{v.minutes == null ? '–' : v.minutes.toFixed(0)}</td>
-                  <td>{v.status}{v.error ? <span className="is-muted"> · {v.error}</span> : null}</td>
-                  <td className="text-right measured">{v.calls_logged}/{v.calls_found}</td>
-                  <td className="text-right whitespace-nowrap">
-                    {(v.status === 'failed' || v.status === 'skipped') && <Button label="Retry" size="sm" variant="secondary" onClick={async () => { await api.ytRetryVideo(v.video_id); load() }} />}
-                    {' '}{v.status !== 'done' && <Button label="Remove" size="sm" variant="secondary" onClick={async () => { await api.ytRemoveVideo(v.video_id); load() }} />}
-                  </td>
-                </tr>))}
-              </tbody>
-            </table>)}
-        </Panel>
-      )}
+      {view === 'videos' && <Videos data={data} reload={load} onNotice={setNotice} />}
       {view === 'strategies' && (
         <Panel title="Strategies described in videos" note="Not tested yet: a rule here can be written into your rulebook and backtested">
           {data.strategies.length === 0 ? <p className="text-sm is-muted">None yet.</p> : (
@@ -235,5 +236,81 @@ function Alias({ name, onDone }: { name: string; onDone: (n: string, s: string) 
       <TextInput label={`NSE symbol for ${name}`} isLabelHidden value={s} onChange={(v) => setS(v.toUpperCase())} placeholder="Symbol" width={100} size="sm" />
       <Button label="Set" size="sm" variant="secondary" isDisabled={!s} onClick={async () => { await api.ytAlias(name, s); onDone(name, s) }} />
     </span>
+  )
+}
+
+function RunSteps({ job, videos }: { job: YouTubeData['job']; videos: YtVideo[] }) {
+  const title = new Map(videos.map((v) => [v.video_id, v.title || v.video_id]))
+  return (
+    <div className="rounded border border-[var(--color-rule)] p-2" aria-live="polite">
+      <p className="text-sm font-medium mb-1">{job.running ? 'This run' : 'Last run'}</p>
+      <ul className="space-y-1 text-sm">{Object.entries(job.stages).map(([vid, s]) => (
+        <li key={vid} className="flex flex-wrap items-baseline gap-2">
+          <Token size="sm" label={!job.running && s.stage === 'waiting' ? 'Not sent, still waiting' : STAGE_TEXT[s.stage]} color={STAGE_COLOR[s.stage]} />
+          <span className="truncate max-w-[40ch]">{title.get(vid) ?? vid}</span>
+          {s.detail && <span className="is-muted">{s.detail}</span>}
+          {job.running && job.current === vid && <span className="measured is-muted">{since(s.since)}</span>}
+        </li>))}
+      </ul>
+      {job.running && job.current && job.stages[job.current]?.stage === 'watching' &&
+        <p className="mt-1 text-sm is-muted">Gemini watches the whole video before it answers: about 1 to 3 minutes for a 30-minute video.</p>}
+    </div>
+  )
+}
+
+function Videos({ data, reload, onNotice }: { data: YouTubeData; reload: () => void; onNotice: (n: { ok: boolean; text: string }) => void }) {
+  const j = data.job
+  const failed = data.videos.filter((v) => v.status === 'failed').length
+  const n = (x: number | null) => (x == null ? 0 : x)
+  return (
+    <Panel title="Videos" note="Newest found first" bodyClassName="p-2">
+      {failed > 0 && (
+        <div className="flex items-center gap-2 px-2 pb-2">
+          <span className="text-sm">{failed} video{failed === 1 ? '' : 's'} failed.</span>
+          <Button label="Retry all failed" size="sm" variant="secondary" isDisabled={j.running}
+                  onClick={async () => { const r = await api.ytRetryFailed(); onNotice({ ok: true, text: `${r.requeued} back in the queue. Press "Find and read new videos" to read them.` }); reload() }} />
+        </div>)}
+      {data.videos.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No videos yet.</p> : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
+            <thead><tr className="is-muted text-left"><th className="font-normal py-1 px-2">Published</th><th className="font-normal">Channel</th><th className="font-normal">Video</th>
+              <th className="font-normal text-right">Min</th><th className="font-normal">Status</th><th className="font-normal">What Gemini found</th><th /></tr></thead>
+            <tbody>{data.videos.map((v) => {
+              const live = j.running ? j.stages[v.video_id] : undefined
+              const st = VIDEO_STATUS[v.status] ?? { label: v.status, color: 'gray' as const }
+              return (
+                <tr key={v.video_id} className="border-t border-[var(--color-rule)] align-top">
+                  <td className="py-1 px-2 measured whitespace-nowrap">{v.published?.slice(0, 10) ?? '–'}</td><td className="whitespace-nowrap">{v.channel_title ?? '–'}</td>
+                  <td><a className="link" href={v.url} target="_blank" rel="noreferrer">{v.title || v.video_id}</a>
+                    {v.summary && <div className="is-muted max-w-[60ch]">{v.summary}</div>}</td>
+                  <td className="text-right measured">{v.minutes == null ? '–' : v.minutes.toFixed(0)}</td>
+                  <td className="max-w-[48ch]">
+                    {live && live.stage !== 'done' && live.stage !== 'failed' && live.stage !== 'skipped'
+                      ? <><Token size="sm" label={STAGE_TEXT[live.stage]} color={STAGE_COLOR[live.stage]} />{j.current === v.video_id && <span className="ml-1 measured is-muted">{since(live.since)}</span>}</>
+                      : <Token size="sm" label={st.label} color={st.color} />}
+                    {v.status === 'new' && !live && <div className="is-muted">Read on the next run</div>}
+                    {v.error && <div className={v.status === 'failed' ? 'is-bad' : 'is-muted'}>{v.error}</div>}
+                    {v.error_detail && <details className="is-muted"><summary className="cursor-pointer">Gemini's message</summary><span className="break-words">{v.error_detail}</span></details>}
+                  </td>
+                  <td className="measured whitespace-nowrap">{v.status === 'done'
+                    ? (n(v.calls_found) === 0 && n(v.news_found) === 0 && n(v.strategies_found) === 0
+                      ? <span className="is-muted">no stock calls, news or strategies said</span>
+                      : <>{n(v.calls_found)} call{n(v.calls_found) === 1 ? '' : 's'} ({n(v.calls_logged)} in journal)
+                          {v.news_found != null && <span className="is-muted"> · {n(v.news_found)} news · {n(v.strategies_found)} strategies</span>}</>)
+                    : <span className="is-muted">not read yet</span>}</td>
+                  <td className="text-right whitespace-nowrap">
+                    {(v.status === 'failed' || v.status === 'skipped') && <Button label="Retry" size="sm" variant="secondary" isDisabled={j.running} onClick={async () => { await api.ytRetryVideo(v.video_id); reload() }} />}
+                    {' '}{v.status !== 'done' && <Button label="Remove" size="sm" variant="secondary" isDisabled={j.running} onClick={async () => { await api.ytRemoveVideo(v.video_id); reload() }} />}
+                  </td>
+                </tr>)
+            })}
+            </tbody>
+          </table>
+        </div>)}
+      <ul className="px-2 pt-3 text-sm is-muted space-y-0.5">
+        {Object.entries(data.status_text ?? {}).map(([k, t]) => <li key={k}><span className="font-medium">{VIDEO_STATUS[k]?.label ?? k}</span>: {t.replace(/^[A-Za-z]+: /, '')}</li>)}
+        <li>"In journal" counts the calls matched to an NSE symbol and locked for grading; the rest are mentions or names to map on the Calls view.</li>
+      </ul>
+    </Panel>
   )
 }

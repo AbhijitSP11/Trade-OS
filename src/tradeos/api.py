@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -541,7 +542,8 @@ def create_app(st: Settings) -> FastAPI:
         return _research(peers, st, symbol, demo)
 
     # ---- part 5: YouTube channel calls --------------------------------------------------
-    yjob: dict = {"running": False, "message": "", "result": None, "error": None}
+    yjob: dict = {"running": False, "message": "", "result": None, "error": None, "started_at": None,
+                  "stages": {}, "current": None}
 
     @app.get("/api/youtube")
     def youtube():
@@ -610,6 +612,11 @@ def create_app(st: Settings) -> FastAPI:
             raise HTTPException(409, "only failed or skipped videos can be retried")
         return {"ok": True}
 
+    @app.post("/api/youtube/videos/retry-failed")
+    def youtube_retry_failed():
+        from .youtube.store import retry_failed
+        return {"requeued": retry_failed(st)}
+
     @app.post("/api/youtube/aliases")
     def youtube_alias(req: AliasRequest):
         from .youtube.store import set_alias
@@ -633,13 +640,24 @@ def create_app(st: Settings) -> FastAPI:
         """Find new videos and have Gemini read them, in the background; poll GET /api/youtube."""
         if yjob["running"]:
             raise HTTPException(409, "already reading videos")
-        yjob.update(running=True, message="checking channels", result=None, error=None)
+        now = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: E731
+        yjob.update(running=True, message="checking followed channels for new uploads", result=None, error=None,
+                    started_at=now(), stages={}, current=None)
+
+        def step(vid: str, stage: str, detail: str) -> None:
+            # Live per-video state: {video_id: {stage, detail, since}}; `current` is the one Gemini is on.
+            yjob["stages"] = {**yjob["stages"], vid: {"stage": stage, "detail": detail, "since": now()}}
+            if stage in ("watching", "reading", "logging"):
+                yjob["current"] = vid
+            elif yjob["current"] == vid:
+                yjob["current"] = None
 
         def work():
             from .youtube.store import discover, process
             try:
                 d = discover(st)
-                r = process(st, log=lambda m: yjob.update(message=m))
+                yjob.update(message="sending queued videos to Gemini")
+                r = process(st, log=lambda m: yjob.update(message=m), progress=step)
                 yjob.update(result={"new": d["new"], **r, "errors": d["errors"] + r["errors"]}, message="done")
             except Exception as e:  # noqa: BLE001 - shown to the user
                 yjob.update(error=str(e))

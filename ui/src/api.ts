@@ -441,7 +441,9 @@ export type Peers = { symbol: string; sector?: string; sessions?: number; peers:
 export type YtChannel = { handle: string; channel_id: string; title: string; uploads: string | null; added: string; active: boolean; pending: boolean
   videos: number; read: number; calls: number; logged: number; unmatched: number }
 export type YtVideo = { video_id: string; url: string; channel_title: string | null; title: string | null; published: string | null
-  minutes: number | null; via: string; status: string; error: string | null; calls_found: number; calls_logged: number }
+  minutes: number | null; via: string; status: string; error: string | null; error_detail: string | null; calls_found: number | null
+  calls_logged: number | null; news_found: number | null; strategies_found: number | null; summary: string | null; processed_at: string | null }
+export type YtStage = { stage: 'waiting' | 'watching' | 'reading' | 'logging' | 'done' | 'failed' | 'skipped'; detail: string; since: string }
 export type YtCall = { video_id: string; n: number; channel_title: string; published: string | null; company: string; nse_symbol: string
   symbol: string | null; matched_by: string; action: string; call: string | null; entry: number | null; target: number | null; stop: number | null
   timeline: string; horizon: string; timestamp: string; reason: string; status: string; signal_id: string | null; message: string }
@@ -449,7 +451,9 @@ export type YouTube = { keys: { youtube: boolean; gemini: boolean }; settings: R
   channels: YtChannel[]; videos: YtVideo[]; calls: YtCall[]; scorecard: (ScoreRow & { author: string })[]
   strategies: { name: string; rules: string; timeframe: string; channel_title: string; video_id: string; title: string; published: string }[]
   news: { headline: string; companies: string[]; sector: string; channel_title: string; video_id: string; published: string }[]
-  job: { running: boolean; message: string; error: string | null; result: { new: number; processed: number; logged: number; unmatched: number; errors: string[] } | null } }
+  status_text: Record<string, string>
+  job: { running: boolean; message: string; error: string | null; started_at: string | null; current: string | null; stages: Record<string, YtStage>
+    result: { new: number; processed: number; logged: number; unmatched: number; errors: string[]; stopped: string | null } | null } }
 
 export type ChartSpec = { slug: string; name: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; source: string
   context: Record<string, unknown>; candles: Record<string, unknown>[]; saved_at?: string; error?: string }
@@ -541,6 +545,7 @@ export const api = {
   ytRetryVideo: (id: string) => post<{ ok: boolean }>(`/api/youtube/videos/${encodeURIComponent(id)}/retry`, {}),
   ytAlias: (name: string, symbol: string) => post<{ ok: boolean }>('/api/youtube/aliases', { name, symbol }),
   ytRun: () => post<YouTube['job']>('/api/youtube/run', {}),
+  ytRetryFailed: () => post<{ requeued: number }>('/api/youtube/videos/retry-failed', {}),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
   rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),
   rulebookTestStatus: () => get<CompareJob>('/api/rulebook-tests/status'),
