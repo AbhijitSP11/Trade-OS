@@ -24,9 +24,34 @@ const VIDEO_STATUS: Record<string, { label: string; color: 'blue' | 'gray' | 'ye
 const STAGE_TEXT: Record<YtStage['stage'], string> = {
   waiting: 'In this run, waiting its turn', watching: 'Gemini is watching the video', reading: 'Reading Gemini\'s answer, matching stocks',
   logging: 'Locking calls into the journal', done: 'Read', failed: 'Failed', skipped: 'Skipped',
+  stopped: 'Stopped by you', removed: 'Removed from the queue',
 }
 const STAGE_COLOR: Record<YtStage['stage'], 'blue' | 'gray' | 'yellow' | 'red'> = {
   waiting: 'gray', watching: 'yellow', reading: 'yellow', logging: 'yellow', done: 'blue', failed: 'red', skipped: 'yellow',
+  stopped: 'gray', removed: 'gray',
+}
+// Steps where a video can still be stopped or removed: once Gemini has answered, its calls are being locked in.
+const STOPPABLE: YtStage['stage'][] = ['waiting', 'watching']
+
+/** Stop / Remove for a video that is in the run going now. */
+function RunVideoActions({ job, vid, reload, onNotice }: { job: YouTubeData['job']; vid: string; reload: () => void
+  onNotice: (n: { ok: boolean; text: string }) => void }) {
+  const asked = job.asks?.[vid]
+  if (asked) return <span className="text-sm is-muted">{asked === 'remove' ? 'Removing…' : 'Stopping…'}</span>
+  const act = async (what: 'stop' | 'remove') => {
+    try {
+      if (what === 'stop') await api.ytStopVideo(vid); else await api.ytRemoveVideo(vid)
+      reload()
+    } catch (e) { onNotice({ ok: false, text: msg(e) }) }
+  }
+  return (
+    <span className="whitespace-nowrap">
+      <Button label="Stop" size="sm" variant="secondary" tooltip="Stop Gemini on this video; it is marked skipped and can be retried"
+              isDisabled={job.stopping} onClick={() => act('stop')} />
+      {' '}<Button label="Remove" size="sm" variant="secondary" tooltip="Stop and take it off the queue"
+                   isDisabled={job.stopping} onClick={() => act('remove')} />
+    </span>
+  )
 }
 
 function since(iso: string | null | undefined) {
@@ -51,6 +76,10 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
     } catch (e) { setError(msg(e)); return null }
   }, [])
   useEffect(() => { load(); return () => { if (timer.current) window.clearTimeout(timer.current) } }, [load])
+
+  const stopRun = async () => {
+    try { await api.ytStopRun(); await load() } catch (e) { setNotice({ ok: false, text: msg(e) }) }
+  }
 
   const run = async () => {
     setNotice(null)
@@ -79,9 +108,11 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
       {notice && <Banner status={notice.ok ? 'success' : 'error'} title={notice.text} collapsible={false} />}
       {j.error && <Banner status="error" title="The last run stopped" description={j.error} collapsible={false} />}
       {j.result?.stopped && !j.running && <Banner status="error" title="The run stopped early" description={j.result.stopped} collapsible={false} />}
+      {j.result?.cancelled && !j.running && <Banner status="info" title={j.result.cancelled} collapsible={false} />}
       {j.result && !j.running && (
         <Banner status="info" collapsible={false}
-                title={`Last run: ${j.result.new} new videos, ${j.result.processed} read, ${j.result.logged} calls logged, ${j.result.unmatched} names not matched.`}
+                title={`Last run: ${j.result.new} new videos, ${j.result.processed} read, ${j.result.logged} calls logged, ${j.result.unmatched} names not matched${
+                  j.result.stopped_videos ? `, ${j.result.stopped_videos} stopped` : ''}${j.result.removed_videos ? `, ${j.result.removed_videos} removed` : ''}.`}
                 description={j.result.errors.filter((e) => !data.videos.some((v) => v.status === 'failed' && e.startsWith(`${v.title || v.video_id}: `))).join(' · ') || undefined} />
       )}
 
@@ -117,9 +148,11 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
             <AddVideos onAdded={(t) => { setNotice({ ok: true, text: t }); load() }} />
             <div className="flex items-center gap-3">
               <Button label={j.running ? 'Reading…' : 'Find and read new videos'} variant="primary" size="sm" isDisabled={j.running || !data.keys.gemini} onClick={run} />
+              {j.running && <Button label={j.stopping ? 'Stopping…' : 'Stop run'} variant="secondary" size="sm" isDisabled={j.stopping} onClick={stopRun}
+                                    tooltip="Stop after this moment: the video being watched and the rest stay waiting for the next run" />}
               {j.running && <span className="text-sm measured is-muted" aria-live="polite">{j.message} · {since(j.started_at)}</span>}
             </div>
-            {Object.keys(j.stages).length > 0 && <RunSteps job={j} videos={data.videos} />}
+            {Object.keys(j.stages).length > 0 && <RunSteps job={j} videos={data.videos} reload={load} onNotice={setNotice} />}
             <p className="text-sm is-muted">Gemini watches each public video from its link and lists the stock calls, news and strategies said in it. Calls for stocks it can
               match to an NSE symbol are logged and locked in the journal at the latest close, then graded at 3, 6 and 12 months like every other signal.</p>
           </div>
@@ -239,7 +272,8 @@ function Alias({ name, onDone }: { name: string; onDone: (n: string, s: string) 
   )
 }
 
-function RunSteps({ job, videos }: { job: YouTubeData['job']; videos: YtVideo[] }) {
+function RunSteps({ job, videos, reload, onNotice }: { job: YouTubeData['job']; videos: YtVideo[]; reload: () => void
+  onNotice: (n: { ok: boolean; text: string }) => void }) {
   const title = new Map(videos.map((v) => [v.video_id, v.title || v.video_id]))
   return (
     <div className="rounded border border-[var(--color-rule)] p-2" aria-live="polite">
@@ -250,6 +284,7 @@ function RunSteps({ job, videos }: { job: YouTubeData['job']; videos: YtVideo[] 
           <span className="truncate max-w-[40ch]">{title.get(vid) ?? vid}</span>
           {s.detail && <span className="is-muted">{s.detail}</span>}
           {job.running && job.current === vid && <span className="measured is-muted">{since(s.since)}</span>}
+          {job.running && STOPPABLE.includes(s.stage) && <RunVideoActions job={job} vid={vid} reload={reload} onNotice={onNotice} />}
         </li>))}
       </ul>
       {job.running && job.current && job.stages[job.current]?.stage === 'watching' &&
@@ -285,7 +320,7 @@ function Videos({ data, reload, onNotice }: { data: YouTubeData; reload: () => v
                     {v.summary && <div className="is-muted max-w-[60ch]">{v.summary}</div>}</td>
                   <td className="text-right measured">{v.minutes == null ? '–' : v.minutes.toFixed(0)}</td>
                   <td className="max-w-[48ch]">
-                    {live && live.stage !== 'done' && live.stage !== 'failed' && live.stage !== 'skipped'
+                    {live && !['done', 'failed', 'skipped', 'stopped', 'removed'].includes(live.stage)
                       ? <><Token size="sm" label={STAGE_TEXT[live.stage]} color={STAGE_COLOR[live.stage]} />{j.current === v.video_id && <span className="ml-1 measured is-muted">{since(live.since)}</span>}</>
                       : <Token size="sm" label={st.label} color={st.color} />}
                     {v.status === 'new' && !live && <div className="is-muted">Read on the next run</div>}
@@ -299,8 +334,11 @@ function Videos({ data, reload, onNotice }: { data: YouTubeData; reload: () => v
                           {v.news_found != null && <span className="is-muted"> · {n(v.news_found)} news · {n(v.strategies_found)} strategies</span>}</>)
                     : <span className="is-muted">not read yet</span>}</td>
                   <td className="text-right whitespace-nowrap">
+                    {live && STOPPABLE.includes(live.stage) ? <RunVideoActions job={j} vid={v.video_id} reload={reload} onNotice={onNotice} /> : <>
                     {(v.status === 'failed' || v.status === 'skipped') && <Button label="Retry" size="sm" variant="secondary" isDisabled={j.running} onClick={async () => { await api.ytRetryVideo(v.video_id); reload() }} />}
-                    {' '}{v.status !== 'done' && <Button label="Remove" size="sm" variant="secondary" isDisabled={j.running} onClick={async () => { await api.ytRemoveVideo(v.video_id); reload() }} />}
+                    {' '}{v.status !== 'done' && <Button label="Remove" size="sm" variant="secondary"
+                      onClick={async () => { try { await api.ytRemoveVideo(v.video_id); reload() } catch (e) { onNotice({ ok: false, text: msg(e) }) } }} />}
+                    </>}
                   </td>
                 </tr>)
             })}

@@ -443,7 +443,7 @@ export type YtChannel = { handle: string; channel_id: string; title: string; upl
 export type YtVideo = { video_id: string; url: string; channel_title: string | null; title: string | null; published: string | null
   minutes: number | null; via: string; status: string; error: string | null; error_detail: string | null; calls_found: number | null
   calls_logged: number | null; news_found: number | null; strategies_found: number | null; summary: string | null; processed_at: string | null }
-export type YtStage = { stage: 'waiting' | 'watching' | 'reading' | 'logging' | 'done' | 'failed' | 'skipped'; detail: string; since: string }
+export type YtStage = { stage: 'waiting' | 'watching' | 'reading' | 'logging' | 'done' | 'failed' | 'skipped' | 'stopped' | 'removed'; detail: string; since: string }
 export type YtCall = { video_id: string; n: number; channel_title: string; published: string | null; company: string; nse_symbol: string
   symbol: string | null; matched_by: string; action: string; call: string | null; entry: number | null; target: number | null; stop: number | null
   timeline: string; horizon: string; timestamp: string; reason: string; status: string; signal_id: string | null; message: string }
@@ -453,7 +453,9 @@ export type YouTube = { keys: { youtube: boolean; gemini: boolean }; settings: R
   news: { headline: string; companies: string[]; sector: string; channel_title: string; video_id: string; published: string }[]
   status_text: Record<string, string>
   job: { running: boolean; message: string; error: string | null; started_at: string | null; current: string | null; stages: Record<string, YtStage>
-    result: { new: number; processed: number; logged: number; unmatched: number; errors: string[]; stopped: string | null } | null } }
+    asks: Record<string, 'stop' | 'remove'>; stopping: boolean
+    result: { new: number; processed: number; logged: number; unmatched: number; errors: string[]; stopped: string | null
+      cancelled?: string | null; stopped_videos?: number; removed_videos?: number } | null } }
 
 export type ChartSpec = { slug: string; name: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; source: string
   context: Record<string, unknown>; candles: Record<string, unknown>[]; saved_at?: string; error?: string }
@@ -480,7 +482,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return data as T
 }
 
-async function del(path: string): Promise<{ ok: boolean }> {
+async function del(path: string): Promise<{ ok: boolean; stopping?: boolean }> {
   const r = await fetch(path, { method: 'DELETE' })
   const data = await r.json()
   if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
@@ -545,6 +547,8 @@ export const api = {
   ytRetryVideo: (id: string) => post<{ ok: boolean }>(`/api/youtube/videos/${encodeURIComponent(id)}/retry`, {}),
   ytAlias: (name: string, symbol: string) => post<{ ok: boolean }>('/api/youtube/aliases', { name, symbol }),
   ytRun: () => post<YouTube['job']>('/api/youtube/run', {}),
+  ytStopRun: () => post<YouTube['job']>('/api/youtube/stop', {}),
+  ytStopVideo: (id: string) => post<{ ok: boolean; stopping: boolean }>(`/api/youtube/videos/${encodeURIComponent(id)}/stop`, {}),
   ytRetryFailed: () => post<{ requeued: number }>('/api/youtube/videos/retry-failed', {}),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
   rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),
