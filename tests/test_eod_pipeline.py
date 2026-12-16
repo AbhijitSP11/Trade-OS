@@ -195,7 +195,10 @@ def settings(tmp_path):
 
 def test_env_overrides_brd_keys(tmp_path, monkeypatch):
     st = settings(tmp_path)
-    assert st.data("ENABLE_DHAN") is False and st.data("PRIMARY_EOD_PROVIDER") == "NSE"
+    monkeypatch.delenv("PRIMARY_EOD_PROVIDER", raising=False)
+    assert st.data("ENABLE_DHAN") is False and st.data("PRIMARY_EOD_PROVIDER") == "UPSTOX"
+    monkeypatch.setenv("PRIMARY_EOD_PROVIDER", "NSE")
+    assert st.data("PRIMARY_EOD_PROVIDER") == "NSE"
     monkeypatch.setenv("ENABLE_DHAN", "true")
     assert st.data("ENABLE_DHAN") is True
     monkeypatch.setenv("ENABLE_DHAN", "maybe")
@@ -226,6 +229,7 @@ def test_parse_range():
 # ---- end to end -----------------------------------------------------------------------------
 
 def test_run_eod_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRIMARY_EOD_PROVIDER", "NSE")
     st = settings(tmp_path)
     days = [date(2026, 12, d) for d in (7, 8, 9, 10, 11)]
     files = {f"{d:%d%m%Y}": bhav(d, [("ABC", "EQ", 100 + i, 100 + i, 102 + i, 99 + i, 101 + i, 1000),

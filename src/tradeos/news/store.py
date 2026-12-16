@@ -1,4 +1,7 @@
-"""Pull headlines for watched stocks, store them, and build the news view."""
+"""Pull headlines for watched stocks, store them, and build the news view.
+
+Sources: Upstox company news (tagged by stock, needs UPSTOX_ACCESS_TOKEN, `[upstox] news`),
+Business Standard RSS and GDELT (matched to stocks by name). Headline, source, time and link only."""
 from __future__ import annotations
 
 import hashlib
@@ -57,7 +60,8 @@ def ingest(st: Settings, raw: list[dict], names: dict[str, str], sectors: dict[s
     now = datetime.now(timezone.utc).isoformat(timespec="minutes")
     rows = []
     for it in raw:
-        for sym in match_symbols(f"{it['title']} {it.get('summary', '')}", names):
+        tagged = [x for x in it.get("symbols") or [] if x in names]  # a source that names the stock (Upstox)
+        for sym in tagged or match_symbols(f"{it['title']} {it.get('summary', '')}", names):
             rid = hashlib.sha1(f"{sym}|{it['url']}".encode()).hexdigest()[:16]
             if rid in seen:
                 continue
@@ -90,12 +94,50 @@ def fetch_news(st: Settings, symbols: list[str] | None = None) -> dict:
     if cfg["enable_business_standard"]:
         items, err = sources.business_standard()
         raw += items; errors += err
+    up = {"news": True, **st.section("upstox")}
+    from ..data import upstox
+    if up["news"] and upstox.token():
+        items, err = upstox_news(st, symbols)
+        raw += items; errors += err
     if cfg["enable_gdelt"]:
         query_names = sorted({short_name(n) for n in names.values() if n})
         items, err = sources.gdelt(query_names, timespan=cfg["gdelt_timespan"])
         raw += items; errors += err
     new = ingest(st, raw, names, sectors, _scorer(cfg))
     return {"symbols": len(symbols), "fetched": len(raw), "new": new, "errors": errors}
+
+
+def upstox_news(st: Settings, symbols: list[str], client=None) -> tuple[list[dict], list[str]]:
+    """Upstox company news (last 7 days), already tagged with the stock it is about."""
+    from urllib.parse import urlparse
+
+    from ..data import upstox
+    from ..rules.upstox_fundamentals import isin_map
+    imap = isin_map(st)
+    by_isin = {imap[s]: s for s in symbols if s in imap}
+    if not by_isin:
+        return [], []
+    try:
+        if client is None:
+            from ..data.ratelimit import MinInterval
+            client = upstox.UpstoxClient(upstox.token() or "", limiter=MinInterval(1.0))
+        arts, errors = upstox.news(client, sorted(by_isin))
+    except upstox.UpstoxError as e:
+        return [], [f"Upstox news: {e}"]
+    out = []
+    for a in arts:
+        sym = by_isin.get(a["isin"])
+        if not sym:
+            continue
+        pub = None
+        try:
+            pub = datetime.fromtimestamp(int(a["published_time"]) / 1000, tz=timezone.utc).isoformat(timespec="minutes")
+        except (KeyError, TypeError, ValueError):
+            pass
+        out.append({"title": str(a["heading"]).strip(), "url": a["article_link"], "provider": "upstox",
+                    "source": urlparse(a["article_link"]).netloc.removeprefix("www."), "published": pub,
+                    "summary": str(a.get("summary") or "")[:500], "symbols": [sym]})
+    return out, errors
 
 
 def news_view(st: Settings, symbol: str | None = None, days: int = 14) -> dict:

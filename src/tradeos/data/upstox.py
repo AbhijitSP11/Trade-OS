@@ -22,7 +22,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -31,7 +31,8 @@ from .ratelimit import MinInterval
 
 log = logging.getLogger(__name__)
 
-BASE_URL = "https://api.upstox.com/v2/fundamentals"
+API_ROOT = "https://api.upstox.com"
+BASE_URL = f"{API_ROOT}/v2/fundamentals"
 TOKEN_ENV = "UPSTOX_ACCESS_TOKEN"
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/131.0.0.0 Safari/537.36")
@@ -77,15 +78,19 @@ class UpstoxClient:
         self._sleep = sleep
 
     def get(self, isin: str, path: str, params: dict[str, str] | None = None) -> tuple[int, object]:
-        """One GET. Returns (status, parsed JSON or text). Retries 429 and 5xx with backoff."""
-        url = f"{self.base_url}/{isin}/{path}"
+        """One fundamentals GET for a company."""
+        return self.request(f"{self.base_url}/{isin}/{path}", params, label=f"{path} for {isin}")
+
+    def request(self, url: str, params: dict[str, str] | None = None, label: str = "") -> tuple[int, object]:
+        """One GET to any Upstox URL. Returns (status, parsed JSON or text). Retries 429 and 5xx."""
+        label = label or url.rsplit("/", 1)[-1]
         for attempt in range(self.max_retries + 1):
             self.limiter.wait()
             try:
                 resp = self.session.get(url, params=params or None, timeout=self.timeout)
             except requests.RequestException as e:
                 if attempt == self.max_retries:
-                    raise UpstoxError(f"{path} for {isin}: network error {type(e).__name__}") from None
+                    raise UpstoxError(f"{label}: network error {type(e).__name__}") from None
                 self._sleep(2 ** attempt)
                 continue
             body = _body(resp)
@@ -98,7 +103,7 @@ class UpstoxClient:
                 self._sleep(2 ** (attempt + 1))
                 continue
             return resp.status_code, body
-        raise UpstoxError(f"{path} for {isin}: gave up after {self.max_retries} retries")
+        raise UpstoxError(f"{label}: gave up after {self.max_retries} retries")
 
 
 def _body(resp) -> object:
@@ -160,3 +165,65 @@ def fetch_snapshot(client: UpstoxClient, symbol: str, isin: str, raw_root: Path,
 
 def _safe(symbol: str) -> str:
     return symbol.replace("/", "_").replace("&", "AND")
+
+
+# ---- daily candles ------------------------------------------------------------------------------
+# GET /v3/historical-candle/{instrument_key}/days/1/{to_date}/{from_date}; daily data from Jan 2000,
+# at most a decade per request. Candles: [timestamp, open, high, low, close, volume, oi].
+# Upstox re-adjusts past candles for splits and bonuses (Upstox staff, community.upstox.com),
+# so stored history is re-fetched whole when a later fetch no longer matches it.
+CANDLE_CHUNK_DAYS = 3650
+
+
+def instrument_key(isin: str) -> str:
+    return f"NSE_EQ|{isin}"
+
+
+def daily_candles(client: UpstoxClient, isin: str, start: date, end: date) -> tuple[list[list], str | None]:
+    """Raw daily candles from start to end (inclusive), oldest first, and an error if one failed."""
+    out: list[list] = []
+    hi = end
+    while hi >= start:
+        lo = max(start, hi - timedelta(days=CANDLE_CHUNK_DAYS - 1))
+        url = f"{API_ROOT}/v3/historical-candle/NSE_EQ%7C{isin}/days/1/{hi:%Y-%m-%d}/{lo:%Y-%m-%d}"
+        status, body = client.request(url, label=f"candles for {isin}")
+        if status != 200:
+            return out, f"HTTP {status}: {str(body)[:160]}"
+        data = body.get("data") if isinstance(body, dict) else None
+        candles = (data or {}).get("candles") or []
+        out += [c for c in candles if isinstance(c, list) and len(c) >= 6]
+        if not candles and lo > start:  # nothing older exists (listing date)
+            break
+        hi = lo - timedelta(days=1)
+    out.sort(key=lambda c: str(c[0]))
+    return out, None
+
+
+# ---- news ---------------------------------------------------------------------------------------
+# GET /v2/news?category=instrument_keys&instrument_keys=K1,K2 (at most 30), the last 7 days,
+# page_size up to 100. data = {instrument_key: [{heading, summary, thumbnail, article_link,
+# published_time (epoch ms)}]}.
+NEWS_KEYS_PER_CALL = 30
+
+
+def news(client: UpstoxClient, isins: list[str], max_pages: int = 5) -> tuple[list[dict], list[str]]:
+    items, errors = [], []
+    for i in range(0, len(isins), NEWS_KEYS_PER_CALL):
+        keys = ",".join(instrument_key(x) for x in isins[i:i + NEWS_KEYS_PER_CALL])
+        for page in range(1, max_pages + 1):
+            status, body = client.request(f"{API_ROOT}/v2/news", {"category": "instrument_keys", "instrument_keys": keys,
+                                                                   "page_number": str(page), "page_size": "100"},
+                                          label="news")
+            if status != 200 or not isinstance(body, dict):
+                errors.append(f"Upstox news: HTTP {status}: {str(body)[:160]}")
+                break
+            data = body.get("data") or {}
+            for key, arts in (data.items() if isinstance(data, dict) else []):
+                isin = str(key).split("|")[-1]
+                for a in arts if isinstance(arts, list) else []:
+                    if isinstance(a, dict) and a.get("heading") and a.get("article_link"):
+                        items.append({"isin": isin, **a})
+            meta = (body.get("metadata") or {}).get("page") or {}
+            if page >= int(meta.get("total_pages") or 1):
+                break
+    return items, errors

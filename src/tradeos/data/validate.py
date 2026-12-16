@@ -7,7 +7,9 @@
 Rules are deterministic and every non-VERIFIED row carries the reasons. Nothing is fixed
 or filled in silently: INVALID rows stay in the store, marked, and are never used.
 
-Prices compared are ACTUAL closes. Yahoo's Close is already adjusted for splits that
+Prices compared are ACTUAL closes for NSE bhavcopy rows. Upstox rows (source UPSTOX) are already
+split/bonus adjusted as of their fetch, so they get no split factor and are compared with Yahoo's
+close as served (also split-adjusted as of its fetch). Yahoo's Close is already adjusted for splits that
 happened before Yahoo served the row, so we undo exactly those splits (ex-date after the
 row's date and on or before the day we fetched it).
 
@@ -50,7 +52,7 @@ class ValidationConfig:
 def yahoo_unadjusted_close(yahoo: pd.DataFrame) -> pd.DataFrame:
     """Undo Yahoo's split adjustment. Needs columns date, symbol, close, split, fetched_at."""
     if yahoo is None or yahoo.empty:
-        return pd.DataFrame(columns=["date", "symbol", "yahoo_close"])
+        return pd.DataFrame(columns=["date", "symbol", "yahoo_close", "yahoo_close_adj"])
     y = yahoo.copy()
     y["date"] = pd.to_datetime(y["date"]).dt.normalize()
     if "fetched_at" not in y:
@@ -58,11 +60,12 @@ def yahoo_unadjusted_close(yahoo: pd.DataFrame) -> pd.DataFrame:
     y["fetched_at"] = pd.to_datetime(y["fetched_at"]).dt.normalize()
     y = y.sort_values(["symbol", "date", "fetched_at"]).drop_duplicates(["symbol", "date"], keep="last")
     y["yahoo_close"] = y["close"].astype(float)
+    y["yahoo_close_adj"] = y["yahoo_close"]   # as Yahoo served it: split-adjusted up to the fetch day
     events = y.loc[y["split"].fillna(0) > 0, ["symbol", "date", "split"]].drop_duplicates(["symbol", "date"])
     for _, e in events.iterrows():
         hit = (y["symbol"] == e["symbol"]) & (y["date"] < e["date"]) & (y["fetched_at"] >= e["date"])
         y.loc[hit, "yahoo_close"] *= float(e["split"])
-    return y[["date", "symbol", "yahoo_close"]]
+    return y[["date", "symbol", "yahoo_close", "yahoo_close_adj"]]
 
 
 def _split_events(actions: pd.DataFrame | None) -> pd.DataFrame:
@@ -119,6 +122,9 @@ def validate(nse: pd.DataFrame, yahoo: pd.DataFrame | None, actions: pd.DataFram
     implied = (last_close / nse_prev).where(gap_days <= 10)
     splits = _split_events(actions)
     df = df.merge(splits, on=["symbol", "date"], how="left")
+    # Upstox rows are already split/bonus adjusted (as of the fetch): no further split factor.
+    pre_adjusted = df["source"].eq("UPSTOX") if "source" in df else pd.Series(False, index=df.index)
+    df.loc[pre_adjusted, "ratio"] = np.nan
     known = df["ratio"].notna()
     split_like = (implied >= SPLIT_LIKE_RATIO) | (implied <= 1 / SPLIT_LIKE_RATIO)
     inferred = split_like & ~known
@@ -135,6 +141,8 @@ def validate(nse: pd.DataFrame, yahoo: pd.DataFrame | None, actions: pd.DataFram
     # ---- 4. cross-check against Yahoo -------------------------------------------------
     if cfg.secondary_enabled and yahoo is not None and not yahoo.empty:
         df = df.merge(yahoo_unadjusted_close(yahoo), on=["symbol", "date"], how="left")
+        # Adjusted rows (Upstox) are compared with Yahoo's adjusted close, actual rows with its actual close.
+        df["yahoo_close"] = df["yahoo_close_adj"].where(pre_adjusted, df["yahoo_close"])
     else:
         df["yahoo_close"] = np.nan
     df["diff_pct"] = ((df["close"] - df["yahoo_close"]).abs() / df["close"] * 100).round(3)

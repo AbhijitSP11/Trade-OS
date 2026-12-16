@@ -25,7 +25,7 @@ def _load_dotenv(path: Path) -> None:
 # Defaults for the BRD data keys, used when an older settings.toml has no [data] section.
 DATA_DEFAULTS: dict[str, Any] = {
     "DATA_MODE": "EOD",
-    "PRIMARY_EOD_PROVIDER": "NSE",
+    "PRIMARY_EOD_PROVIDER": "UPSTOX",
     "SECONDARY_EOD_PROVIDER": "YAHOO",
     "ENABLE_MONEYCONTROL": False,
     "ENABLE_DHAN": False,
