@@ -246,3 +246,85 @@ def test_explain_error_plain_words():
     assert "free-tier" in yt.explain_error("Gemini API 429: quota")
     assert "refused the key" in yt.explain_error("Gemini API 403: PERMISSION_DENIED")
     assert "reach Gemini" in yt.explain_error("Gemini API not reachable: timeout")
+
+
+class SlowHTTP(FakeHTTP):
+    """Gemini that keeps 'watching' until released, so a test can stop or remove mid-watch."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        import threading
+        self.watching, self.release = threading.Event(), threading.Event()
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.watching.set()
+        self.release.wait(5)
+        return super().post(url, headers, json, timeout)
+
+
+def _run_in_thread(st, http, control):
+    import threading
+    box = {}
+    t = threading.Thread(target=lambda: box.update(r=yt.process(st, http=http, control=control)))
+    t.start()
+    assert http.watching.wait(5)
+    return t, box
+
+
+def test_stop_one_video_while_gemini_watches(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    yt.add_video(st, "https://youtu.be/MMMMMMMMMMM")
+    http, ctl = SlowHTTP(ANSWER), yt.RunControl()
+    t, box = _run_in_thread(st, http, ctl)
+    ctl.request("MMMMMMMMMMM", "stop")
+    t.join(5)
+    http.release.set()
+    v = yt.videos(st).iloc[0]
+    assert box["r"]["stopped_videos"] == 1 and box["r"]["processed"] == 0
+    assert v["status"] == "skipped" and v["error"] == yt.STOPPED_TEXT
+    assert jstore.signals(st) == []                       # nothing logged from a stopped video
+    assert yt.retry_video(st, "MMMMMMMMMMM")               # and it can go back in the queue
+
+
+def test_remove_while_watching_and_queued_video_removed_elsewhere(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    for u in ("https://youtu.be/NNNNNNNNNNN", "https://youtu.be/OOOOOOOOOOO"):
+        yt.add_video(st, u)
+    http, ctl = SlowHTTP(ANSWER), yt.RunControl()
+    t, box = _run_in_thread(st, http, ctl)
+    assert yt.remove_video(st, "OOOOOOOOOOO")               # removed from the tab while the first is watched
+    yt.add_video(st, "https://youtu.be/PPPPPPPPPPP")        # and a new one queued mid-run
+    ctl.request("NNNNNNNNNNN", "remove")
+    t.join(5)
+    http.release.set()
+    left = set(yt.videos(st)["video_id"])
+    assert left == {"PPPPPPPPPPP"} and box["r"]["removed_videos"] == 1
+    assert len(http.posts) <= 1 and jstore.signals(st) == []
+
+
+def test_stop_the_whole_run_keeps_videos_waiting(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    for u in ("https://youtu.be/QQQQQQQQQQQ", "https://youtu.be/RRRRRRRRRRR"):
+        yt.add_video(st, u)
+    http, ctl = SlowHTTP(ANSWER), yt.RunControl()
+    t, box = _run_in_thread(st, http, ctl)
+    ctl.stop_run()
+    t.join(5)
+    http.release.set()
+    assert "stopped the run" in box["r"]["cancelled"] and box["r"]["processed"] == 0
+    assert (yt.videos(st)["status"] == "new").all() and len(http.posts) <= 1
+
+
+def test_api_stop_and_remove_need_a_run(st, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tradeos.api import create_app
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    c = TestClient(create_app(st))
+    c.post("/api/youtube/videos", json={"url": "https://youtu.be/SSSSSSSSSSS"})
+    assert c.post("/api/youtube/stop").status_code == 409
+    assert c.post("/api/youtube/videos/SSSSSSSSSSS/stop").status_code == 409
+    j = c.get("/api/youtube").json()["job"]
+    assert j["asks"] == {} and j["stopping"] is False
+    assert c.delete("/api/youtube/videos/SSSSSSSSSSS").json() == {"ok": True}

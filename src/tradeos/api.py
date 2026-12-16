@@ -544,11 +544,43 @@ def create_app(st: Settings) -> FastAPI:
     # ---- part 5: YouTube channel calls --------------------------------------------------
     yjob: dict = {"running": False, "message": "", "result": None, "error": None, "started_at": None,
                   "stages": {}, "current": None}
+    yctl: dict = {"control": None}       # the RunControl of the run going now
+
+    def _job() -> dict:
+        c = yctl["control"]
+        s = c.state() if c is not None and yjob["running"] else {"asks": {}, "stopping": False}
+        return {**yjob, "asks": s["asks"], "stopping": s["stopping"]}
+
+    def _in_run(vid: str) -> bool:
+        s = yjob["stages"].get(vid)
+        return bool(yjob["running"] and yctl["control"] is not None and s and s["stage"] in ("waiting", "watching"))
 
     @app.get("/api/youtube")
     def youtube():
         from .youtube.store import overview
-        return {**overview(st), "job": dict(yjob)}
+        return {**overview(st), "job": _job()}
+
+    @app.post("/api/youtube/stop")
+    def youtube_stop_run():
+        """Stop the run going now: the video being watched and the rest stay waiting."""
+        if not yjob["running"] or yctl["control"] is None:
+            raise HTTPException(409, "no run is going")
+        yctl["control"].stop_run()
+        yjob.update(message="stopping the run")
+        return _job()
+
+    @app.post("/api/youtube/videos/{video_id}/stop")
+    def youtube_stop_video(video_id: str):
+        """Stop Gemini watching this video (or skip it if it is still waiting its turn in this run)."""
+        from .youtube.sources import SourceError, video_id as vid_of
+        try:
+            vid = vid_of(video_id)
+        except SourceError as e:
+            raise HTTPException(400, str(e))
+        if not _in_run(vid):
+            raise HTTPException(409, "this video is not being read now; use Remove to take it off the queue")
+        yctl["control"].request(vid, "stop")
+        return {"ok": True, "stopping": True}
 
     @app.post("/api/youtube/channels")
     def youtube_add_channel(req: ChannelRequest):
@@ -591,8 +623,12 @@ def create_app(st: Settings) -> FastAPI:
     @app.delete("/api/youtube/videos/{video_id}")
     def youtube_remove_video(video_id: str):
         from .youtube.sources import SourceError
+        from .youtube.sources import video_id as vid_of
         from .youtube.store import remove_video
         try:
+            if _in_run(vid_of(video_id)):           # the run drops it (and throws away Gemini's answer)
+                yctl["control"].request(vid_of(video_id), "remove")
+                return {"ok": True, "stopping": True}
             ok = remove_video(st, video_id)
         except SourceError as e:
             raise HTTPException(400, str(e))
@@ -638,8 +674,10 @@ def create_app(st: Settings) -> FastAPI:
     @app.post("/api/youtube/run")
     def youtube_run():
         """Find new videos and have Gemini read them, in the background; poll GET /api/youtube."""
+        from .youtube.store import RunControl
         if yjob["running"]:
             raise HTTPException(409, "already reading videos")
+        yctl["control"] = control = RunControl()
         now = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: E731
         yjob.update(running=True, message="checking followed channels for new uploads", result=None, error=None,
                     started_at=now(), stages={}, current=None)
@@ -657,7 +695,9 @@ def create_app(st: Settings) -> FastAPI:
             try:
                 d = discover(st)
                 yjob.update(message="sending queued videos to Gemini")
-                r = process(st, log=lambda m: yjob.update(message=m), progress=step)
+                r = {"processed": 0, "logged": 0, "unmatched": 0, "errors": [], "stopped": None,
+                     "cancelled": "You stopped the run before any video was sent."} if control.stopping else \
+                    process(st, log=lambda m: yjob.update(message=m), progress=step, control=control)
                 yjob.update(result={"new": d["new"], **r, "errors": d["errors"] + r["errors"]}, message="done")
             except Exception as e:  # noqa: BLE001 - shown to the user
                 yjob.update(error=str(e))
@@ -665,7 +705,7 @@ def create_app(st: Settings) -> FastAPI:
                 yjob.update(running=False)
 
         threading.Thread(target=work, daemon=True).start()
-        return dict(yjob)
+        return _job()
 
     rjob: dict = {"running": False, "message": "", "id": None, "error": None}
 

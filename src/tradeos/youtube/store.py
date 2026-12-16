@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -37,7 +38,44 @@ STATUS_TEXT = {
     "skipped": "Skipped: not sent to Gemini (reason shown)",
 }
 # Live steps of one video during a run (job state only; never stored).
-STAGES = ["waiting", "watching", "reading", "logging", "done", "failed", "skipped"]
+STAGES = ["waiting", "watching", "reading", "logging", "done", "failed", "skipped", "stopped", "removed"]
+# What a stop or remove does to a video, by request (RunControl.request).
+STOPPED_TEXT = "stopped by you before Gemini finished; Retry puts it back in the queue"
+
+
+class RunControl:
+    """Lets the YouTube tab stop one video, remove one from the queue, or stop the whole run while
+    process() is going. Safe to call from another thread; process() checks it between steps and
+    every half second while Gemini is watching."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._asks: dict[str, str] = {}
+        self._stop_all = False
+
+    def request(self, video_id: str, what: str) -> None:
+        """what = 'stop' (mark skipped, can be retried) or 'remove' (take it off the list)."""
+        with self._lock:
+            self._asks[video_id] = what
+
+    def stop_run(self) -> None:
+        with self._lock:
+            self._stop_all = True
+
+    def asked(self, video_id: str) -> str | None:
+        with self._lock:
+            return self._asks.get(video_id)
+
+    @property
+    def stopping(self) -> bool:
+        with self._lock:
+            return self._stop_all
+
+    def state(self) -> dict:
+        with self._lock:
+            return {"asks": dict(self._asks), "stopping": self._stop_all}
+
+
 # Errors about the key or the account: every other video would fail the same way, so the run stops.
 _ACCOUNT_CODES = ("Gemini API 401", "Gemini API 402", "Gemini API 403", "Gemini API 429")
 
@@ -179,6 +217,54 @@ def _resolve_pending(st: Settings, yk: str, http, errors: list[str]) -> None:
 
 def _save_videos(st: Settings, df: pd.DataFrame) -> None:
     Store(st.data_dir).write_table(VID, df[VIDEO_COLS].reset_index(drop=True))
+
+
+def _update_video(st: Settings, vid: str, **fields) -> bool:
+    """Write one video's fields to the stored table at once, so the tab sees them and edits made
+    while a run is going (videos queued or removed) are kept. False if the video is no longer there."""
+    df = videos(st)
+    hit = df["video_id"] == vid
+    if not hit.any():
+        return False
+    for k, v in fields.items():
+        df.loc[hit, k] = v
+    _save_videos(st, df)
+    return True
+
+
+def _drop_video(st: Settings, vid: str) -> None:
+    df = videos(st)
+    _save_videos(st, df[df["video_id"] != vid])
+
+
+def _still_queued(st: Settings, vid: str) -> bool:
+    df = videos(st)
+    return bool(((df["video_id"] == vid) & (df["status"] == "new")).any())
+
+
+def _watch(control: "RunControl | None", vid: str, call):
+    """Run Gemini's call; with a control, in a helper thread so a stop is acted on within half a second.
+    Returns (result, None) or (None, the stop asked for). A stopped call's answer is thrown away."""
+    if control is None:
+        return call(), None
+    box: dict = {}
+
+    def go():
+        try:
+            box["r"] = call()
+        except BaseException as e:  # noqa: BLE001 - handed back to the run
+            box["e"] = e
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    while t.is_alive():
+        t.join(0.5)
+        why = control.asked(vid) or ("run" if control.stopping else None)
+        if why and t.is_alive():
+            return None, why
+    if "e" in box:
+        raise box["e"]
+    return box["r"], None
 
 
 def add_video(st: Settings, url: str, channel: str | None = None, http=None) -> dict:
@@ -340,10 +426,13 @@ def _minutes_today(df: pd.DataFrame) -> float:
     return float(pd.to_numeric(done["minutes"], errors="coerce").fillna(0).sum())
 
 
-def process(st: Settings, limit: int | None = None, http=None, log=None, progress=None) -> dict:
+def process(st: Settings, limit: int | None = None, http=None, log=None, progress=None,
+            control: RunControl | None = None) -> dict:
     """Have Gemini read queued videos (oldest first, within the free daily budget) and log the calls.
 
-    progress(video_id, stage, detail) is called as each video moves through STAGES, for live status."""
+    progress(video_id, stage, detail) is called as each video moves through STAGES, for live status.
+    control (RunControl) lets the caller stop one video, remove one, or stop the run while it goes.
+    Each video's result is saved as soon as it is known, merged into the stored table."""
     step = progress or (lambda *a: None)
     from ..journal.store import SignalError, log_signal
     from ..lookup import build_index
@@ -358,53 +447,92 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
     n_max = int(limit or cfg["max_videos_per_run"])
     budget = float(cfg["max_minutes_per_day"]) - _minutes_today(df)
     idx = build_index(st)
-    all_calls = calls(st)
-    out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": [], "stopped": None}
+    out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": [], "stopped": None,
+           "cancelled": None, "stopped_videos": 0, "removed_videos": 0}
     for vid in queue["video_id"].head(n_max):
         step(vid, "waiting", "")
-    for i, v in queue.iterrows():
+
+    def honour(vid: str, why: str | None) -> bool:
+        """Act on a stop or remove asked for this video (or the whole run). True if it was."""
+        if why is None:
+            return False
+        if why == "remove":
+            _drop_video(st, vid)
+            out["removed_videos"] += 1
+            step(vid, "removed", "taken off the queue")
+        elif why == "stop":
+            _update_video(st, vid, status="skipped", error=STOPPED_TEXT, error_detail=None, processed_at=_now())
+            out["stopped_videos"] += 1
+            step(vid, "stopped", "not read; Retry puts it back")
+        else:  # the whole run: this video simply stays waiting
+            step(vid, "waiting", "run stopped; still waiting for the next run")
+        return True
+
+    for _, v in queue.iterrows():
+        vid = v["video_id"]
         if out["processed"] >= n_max:
             break
+        if control is not None and control.stopping:
+            break
+        if not _still_queued(st, vid):           # removed or changed since the run started
+            step(vid, "removed", "no longer in the queue")
+            continue
+        if control is not None and honour(vid, control.asked(vid)):
+            continue
         mins = v.get("minutes")
         if mins is not None and pd.notna(mins):
             if mins > float(cfg["max_minutes_per_video"]):
-                df.loc[i, ["status", "error"]] = ["skipped", f"{mins:.0f} min is over max_minutes_per_video"]
-                step(v["video_id"], "skipped", df.loc[i, "error"])
+                err = f"{mins:.0f} min is over max_minutes_per_video"
+                _update_video(st, vid, status="skipped", error=err)
+                step(vid, "skipped", err)
                 continue
             if mins > budget:
                 out["errors"].append("daily video budget used up; the rest waits for tomorrow")
                 break
         if log:
-            log(f"Gemini is watching {v['title'] or v['video_id']}")
-        step(v["video_id"], "watching", f"{mins:.0f} min video" if mins is not None and pd.notna(mins) else "")
+            log(f"Gemini is watching {v['title'] or vid}")
+        step(vid, "watching", f"{mins:.0f} min video" if mins is not None and pd.notna(mins) else "")
         try:
-            raw, usage = sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"], http=http)
+            got, why = _watch(control, vid, lambda: sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"], http=http))
         except sources.SourceError as e:
             plain = explain_error(str(e))
-            df.loc[i, ["status", "error", "error_detail", "processed_at"]] = ["failed", plain, str(e), _now()]
-            out["errors"].append(f"{v['title'] or v['video_id']}: {plain} ({e})")
-            step(v["video_id"], "failed", plain)
+            _update_video(st, vid, status="failed", error=plain, error_detail=str(e), processed_at=_now())
+            out["errors"].append(f"{v['title'] or vid}: {plain} ({e})")
+            step(vid, "failed", plain)
             if str(e).startswith(_ACCOUNT_CODES):
                 out["stopped"] = plain + " The other queued videos were not sent and stay waiting."
                 break
             continue
-        step(v["video_id"], "reading", "matching the stocks named to NSE symbols")
+        # Last chance to stop: once calls are logged they are locked in the journal.
+        if why is None and control is not None:
+            why = control.asked(vid) or ("run" if control.stopping else None)
+        if why is None and not _still_queued(st, vid):
+            why = "removed elsewhere"
+        if why == "removed elsewhere":
+            step(vid, "removed", "taken off the queue while Gemini was watching; answer not used")
+            continue
+        if honour(vid, why):
+            if why == "run":
+                break
+            continue
+        raw, usage = got
+        step(vid, "reading", "matching the stocks named to NSE symbols")
         if log:
             log("reading Gemini's answer and matching stocks")
         ex = clean(raw)
-        if not v["channel_title"] and ex["channel"]:
-            v["channel_title"] = df.loc[i, "channel_title"] = ex["channel"]
+        have = v["channel_title"] if isinstance(v["channel_title"], str) and v["channel_title"] else None
+        channel_title = have or ex["channel"] or None
         ydir = store.store / "youtube"
         ydir.mkdir(exist_ok=True)
-        (ydir / f"{v['video_id']}.json").write_text(json.dumps({**ex, "video_id": v["video_id"], "url": v["url"],
-                                                                "title": v["title"], "channel_title": v["channel_title"],
-                                                                "published": v["published"], "model": cfg["gemini_model"],
-                                                                "usage": usage}, indent=1))
+        (ydir / f"{vid}.json").write_text(json.dumps({**ex, "video_id": vid, "url": v["url"],
+                                                      "title": v["title"], "channel_title": channel_title,
+                                                      "published": v["published"], "model": cfg["gemini_model"],
+                                                      "usage": usage}, indent=1))
         budget -= float(mins or 0)
         rows, logged = [], 0
         for n, c in enumerate(ex["calls"]):
             sym, how = match_symbol(st, c["company"], c["nse_symbol"], idx)
-            row = {"video_id": v["video_id"], "n": n, "channel_title": v["channel_title"] or "", "published": v["published"],
+            row = {"video_id": vid, "n": n, "channel_title": channel_title or "", "published": v["published"],
                    **{k: c[k] for k in ("company", "nse_symbol", "action", "call", "entry", "target", "stop",
                                         "timeline", "horizon", "timestamp", "reason")},
                    "symbol": sym, "matched_by": how, "status": "", "signal_id": None, "message": ""}
@@ -417,7 +545,7 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
                 try:
                     e = log_signal(st, {
                         "source": "youtube", "source_ref": f"{v['url']}&t={c['timestamp']}" if c["timestamp"] else v["url"],
-                        "author": v["channel_title"] or "unknown channel", "symbol": sym, "call": c["call"],
+                        "author": channel_title or "unknown channel", "symbol": sym, "call": c["call"],
                         "entry": c["entry"], "stop": c["stop"], "target": c["target"], "horizon": c["horizon"],
                         "reasons": [c["reason"]] if c["reason"] else [],
                         "note": f"Said in '{v['title']}' (published {str(v['published'])[:10]}), timeline: "
@@ -428,18 +556,20 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
                 except SignalError as err:
                     row.update(status="not logged", message=str(err))
             rows.append(row)
-        step(v["video_id"], "logging", f"{len(ex['calls'])} calls found")
+        step(vid, "logging", f"{len(ex['calls'])} calls found")
         if rows:
-            all_calls = pd.concat([all_calls[all_calls["video_id"] != v["video_id"]], pd.DataFrame(rows)], ignore_index=True)
-        df.loc[i, ["status", "error", "error_detail", "processed_at", "model", "calls_found", "calls_logged",
-                   "news_found", "strategies_found", "summary"]] = \
-            ["done", None, None, _now(), cfg["gemini_model"], len(ex["calls"]), logged, len(ex["news"]),
-             len(ex["strategies"]), ex["summary"][:400]]
-        step(v["video_id"], "done", f"{len(ex['calls'])} calls, {logged} logged")
+            all_calls = calls(st)
+            store.write_table(CALLS, pd.concat([all_calls[all_calls["video_id"] != vid], pd.DataFrame(rows)],
+                                               ignore_index=True).reset_index(drop=True))
+        _update_video(st, vid, status="done", error=None, error_detail=None, processed_at=_now(),
+                      model=cfg["gemini_model"], calls_found=len(ex["calls"]), calls_logged=logged,
+                      news_found=len(ex["news"]), strategies_found=len(ex["strategies"]),
+                      summary=ex["summary"][:400], channel_title=channel_title)
+        step(vid, "done", f"{len(ex['calls'])} calls, {logged} logged")
         out["processed"] += 1
         out["logged"] += logged
-    _save_videos(st, df)
-    store.write_table(CALLS, all_calls.reset_index(drop=True))
+    if control is not None and control.stopping:
+        out["cancelled"] = "You stopped the run. Videos not read yet stay waiting for the next run."
     return out
 
 
