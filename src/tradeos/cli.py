@@ -441,7 +441,15 @@ def cmd_predict_context(st: Settings, args) -> None:
     print(json.dumps({"symbol": sym, "date": d["date"], "close": d["close"], "company": d["company"], "sector": d["sector"],
                       "rule_score": d["score"], "rule_verdict": d["verdict"], "rule_reason": d["reason"], "rulebook": d["rulebook"],
                       "breakdown": d["breakdown"], "indicators": tech, "news": news_view(st, sym, days=30),
-                      "past_signals": past}, indent=1, default=str))
+                      "past_signals": past, "deep_research": _deep_brief(st, sym)}, indent=1, default=str))
+
+
+def _deep_brief(st: Settings, sym: str):
+    try:
+        from .deep.analyze import brief
+        return brief(st, sym)
+    except Exception:  # noqa: BLE001 - deep research is optional context
+        return None
 
 
 def cmd_watch_add(st: Settings, args) -> None:

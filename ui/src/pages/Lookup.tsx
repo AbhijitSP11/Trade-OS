@@ -77,7 +77,7 @@ function Reading({ label, value, sub, cls = '' }: { label: string; value: string
   )
 }
 
-export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: string) => void }) {
+export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; onSymbol: (s: string) => void; onDeepResearch?: (s: string) => void }) {
   const [picked, setPicked] = useState<Item | null>(null)
   const [data, setData] = useState<StockHistory | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -150,6 +150,8 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
       {data && (
         <div className="flex flex-wrap items-start gap-2">
           <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
+          {onDeepResearch && <Button label="Deep research" size="sm" variant="secondary" onClick={() => onDeepResearch(data.symbol)}
+                                     tooltip="Read the company's annual report and call transcripts with Gemini" />}
         </div>
       )}
 
