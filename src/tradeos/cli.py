@@ -856,6 +856,9 @@ def cmd_yt_video(st: Settings, args) -> None:
     from .youtube import store as yt
     from .youtube.sources import SourceError
     try:
+        if args.action == "retry" and args.video == "failed":
+            print(f"{yt.retry_failed(st)} failed video(s) back in the queue; run tradeos yt-run")
+            return
         ok = yt.remove_video(st, args.video) if args.action == "remove" else yt.retry_video(st, args.video)
     except SourceError as e:
         sys.exit(str(e))
@@ -873,11 +876,30 @@ def cmd_yt_run(st: Settings, args) -> None:
         print(f"  {e}")
     if args.discover_only:
         return
-    r = yt.process(st, limit=args.limit, log=lambda m: print(f"  {m}", flush=True))
+    label = {"waiting": "waiting", "watching": "Gemini watching", "reading": "reading answer", "logging": "logging calls",
+             "done": "done", "failed": "FAILED", "skipped": "skipped"}
+    titles = dict(zip(yt.videos(st)["video_id"], yt.videos(st)["title"].fillna("")))
+
+    shown: set[str] = set()
+
+    def show(vid: str, stage: str, detail: str) -> None:
+        if stage == "failed":
+            shown.add(titles.get(vid) or vid)
+        if stage in ("reading", "logging"):
+            return
+        print(f"  [{label[stage]:<15}] {(titles.get(vid) or vid)[:60]}{'  ' + detail if detail else ''}", flush=True)
+
+    r = yt.process(st, limit=args.limit, progress=show)
     print(f"videos read: {r['processed']}, calls logged to the journal: {r['logged']}, "
           f"names not matched to a symbol: {r.get('unmatched', 0)}")
     for e in r["errors"]:
-        print(f"  {e}")
+        if not any(e.startswith(f"{t}: ") for t in shown):
+            print(f"  {e}")
+    if r.get("stopped"):
+        print(f"  stopped: {r['stopped']}")
+    left = int((yt.videos(st)["status"] == "new").sum())
+    if left:
+        print(f"  {left} video(s) still waiting for the next run")
 
 
 def cmd_yt_calls(st: Settings, args) -> None:
@@ -1168,7 +1190,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("urls", nargs="*"); s.add_argument("--file", help="text file of links")
     s.add_argument("--channel", help="who made the calls, for the channel scorecard")
     s = sub.add_parser("yt-video", help="remove a queued video, or retry a failed or skipped one")
-    s.add_argument("action", choices=["remove", "retry"]); s.add_argument("video", help="link or video id")
+    s.add_argument("action", choices=["remove", "retry"]); s.add_argument("video", help="link or video id, or 'failed' for every failed one")
     s = sub.add_parser("yt-run", help="find new videos and have Gemini read them; calls go to the journal")
     s.add_argument("--limit", type=int); s.add_argument("--discover-only", action="store_true")
     s = sub.add_parser("yt-calls", help="calls extracted from videos and what happened to each")

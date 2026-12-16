@@ -26,7 +26,41 @@ DEFAULTS = {"enable": True, "gemini_model": "gemini-3.8-flash", "max_videos_per_
             "skip_shorts_under_minutes": 2}
 CH, VID, CALLS = "yt_channels", "yt_videos", "yt_calls"
 VIDEO_COLS = ["video_id", "url", "channel_id", "channel_title", "title", "published", "minutes", "found_at", "via",
-              "status", "error", "processed_at", "model", "calls_found", "calls_logged"]
+              "status", "error", "error_detail", "processed_at", "model", "calls_found", "calls_logged",
+              "news_found", "strategies_found", "summary"]
+
+# What each status means, in the words the YouTube tab and the CLI use.
+STATUS_TEXT = {
+    "new": "Waiting: queued, read on the next run (button or tradeos yt-run / tradeos daily)",
+    "done": "Read: Gemini watched it; the last column shows what it found",
+    "failed": "Failed: Gemini could not read it (reason shown); fix the cause, then Retry",
+    "skipped": "Skipped: not sent to Gemini (reason shown)",
+}
+# Live steps of one video during a run (job state only; never stored).
+STAGES = ["waiting", "watching", "reading", "logging", "done", "failed", "skipped"]
+# Errors about the key or the account: every other video would fail the same way, so the run stops.
+_ACCOUNT_CODES = ("Gemini API 401", "Gemini API 402", "Gemini API 403", "Gemini API 429")
+
+
+def explain_error(err: str) -> str:
+    """Turn a Gemini or YouTube error into a plain sentence saying what to do."""
+    e = str(err)
+    if "402" in e or "prepayment" in e.lower() or "credits are depleted" in e:
+        return ("Gemini key has no credits: its Google project uses prepaid billing and the credit is used up. Create a key "
+                "in a new AI Studio project without billing (free tier), put it in .env as GEMINI_API_KEY, restart, then Retry.")
+    if "429" in e:
+        return "Gemini free-tier limit reached for today; it resets daily. Retry tomorrow."
+    if "401" in e or "403" in e or "API key not valid" in e or "PERMISSION_DENIED" in e:
+        return "Gemini refused the key: check GEMINI_API_KEY in .env (no quotes or spaces), restart, then Retry."
+    if "not reachable" in e:
+        return "Could not reach Gemini (internet or firewall). Retry when online."
+    if "not valid JSON" in e or "no text" in e:
+        return "Gemini answered but not in the expected format. Retry; if it repeats, the video may be too long or unclear."
+    if "404" in e and "models/" in e:
+        return "This Gemini model name is not available to your key: change gemini_model under [youtube] in config/settings.toml."
+    if "400" in e:
+        return "Gemini could not open this video (private, age-restricted or region-locked videos cannot be read)."
+    return e
 
 
 def settings(st: Settings) -> dict:
@@ -204,11 +238,21 @@ def retry_video(st: Settings, video_id: str) -> bool:
     hit = (df["video_id"] == vid) & df["status"].isin(["failed", "skipped"])
     if not hit.any():
         return False
-    df.loc[hit, ["status", "error"]] = ["new", None]
+    df.loc[hit, ["status", "error", "error_detail"]] = ["new", None, None]
     if "minutes" in df:
         df.loc[hit & (pd.to_numeric(df["minutes"], errors="coerce") > float(settings(st)["max_minutes_per_video"])), "minutes"] = None
     _save_videos(st, df)
     return True
+
+
+def retry_failed(st: Settings) -> int:
+    """Put every failed video back in the queue (after fixing a key, for example). Skipped ones stay skipped."""
+    df = videos(st)
+    hit = df["status"] == "failed"
+    if hit.any():
+        df.loc[hit, ["status", "error", "error_detail"]] = ["new", None, None]
+        _save_videos(st, df)
+    return int(hit.sum())
 
 
 def discover(st: Settings, http=None) -> dict:
@@ -296,8 +340,11 @@ def _minutes_today(df: pd.DataFrame) -> float:
     return float(pd.to_numeric(done["minutes"], errors="coerce").fillna(0).sum())
 
 
-def process(st: Settings, limit: int | None = None, http=None, log=None) -> dict:
-    """Have Gemini read queued videos (oldest first, within the free daily budget) and log the calls."""
+def process(st: Settings, limit: int | None = None, http=None, log=None, progress=None) -> dict:
+    """Have Gemini read queued videos (oldest first, within the free daily budget) and log the calls.
+
+    progress(video_id, stage, detail) is called as each video moves through STAGES, for live status."""
+    step = progress or (lambda *a: None)
     from ..journal.store import SignalError, log_signal
     from ..lookup import build_index
     cfg = settings(st)
@@ -312,7 +359,9 @@ def process(st: Settings, limit: int | None = None, http=None, log=None) -> dict
     budget = float(cfg["max_minutes_per_day"]) - _minutes_today(df)
     idx = build_index(st)
     all_calls = calls(st)
-    out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": []}
+    out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": [], "stopped": None}
+    for vid in queue["video_id"].head(n_max):
+        step(vid, "waiting", "")
     for i, v in queue.iterrows():
         if out["processed"] >= n_max:
             break
@@ -320,20 +369,28 @@ def process(st: Settings, limit: int | None = None, http=None, log=None) -> dict
         if mins is not None and pd.notna(mins):
             if mins > float(cfg["max_minutes_per_video"]):
                 df.loc[i, ["status", "error"]] = ["skipped", f"{mins:.0f} min is over max_minutes_per_video"]
+                step(v["video_id"], "skipped", df.loc[i, "error"])
                 continue
             if mins > budget:
                 out["errors"].append("daily video budget used up; the rest waits for tomorrow")
                 break
         if log:
-            log(f"reading {v['title'] or v['video_id']}")
+            log(f"Gemini is watching {v['title'] or v['video_id']}")
+        step(v["video_id"], "watching", f"{mins:.0f} min video" if mins is not None and pd.notna(mins) else "")
         try:
             raw, usage = sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"], http=http)
         except sources.SourceError as e:
-            df.loc[i, ["status", "error", "processed_at"]] = ["failed", str(e), _now()]
-            out["errors"].append(f"{v['video_id']}: {e}")
-            if "429" in str(e):
+            plain = explain_error(str(e))
+            df.loc[i, ["status", "error", "error_detail", "processed_at"]] = ["failed", plain, str(e), _now()]
+            out["errors"].append(f"{v['title'] or v['video_id']}: {plain} ({e})")
+            step(v["video_id"], "failed", plain)
+            if str(e).startswith(_ACCOUNT_CODES):
+                out["stopped"] = plain + " The other queued videos were not sent and stay waiting."
                 break
             continue
+        step(v["video_id"], "reading", "matching the stocks named to NSE symbols")
+        if log:
+            log("reading Gemini's answer and matching stocks")
         ex = clean(raw)
         if not v["channel_title"] and ex["channel"]:
             v["channel_title"] = df.loc[i, "channel_title"] = ex["channel"]
@@ -371,10 +428,14 @@ def process(st: Settings, limit: int | None = None, http=None, log=None) -> dict
                 except SignalError as err:
                     row.update(status="not logged", message=str(err))
             rows.append(row)
+        step(v["video_id"], "logging", f"{len(ex['calls'])} calls found")
         if rows:
             all_calls = pd.concat([all_calls[all_calls["video_id"] != v["video_id"]], pd.DataFrame(rows)], ignore_index=True)
-        df.loc[i, ["status", "error", "processed_at", "model", "calls_found", "calls_logged"]] = \
-            ["done", None, _now(), cfg["gemini_model"], len(ex["calls"]), logged]
+        df.loc[i, ["status", "error", "error_detail", "processed_at", "model", "calls_found", "calls_logged",
+                   "news_found", "strategies_found", "summary"]] = \
+            ["done", None, None, _now(), cfg["gemini_model"], len(ex["calls"]), logged, len(ex["news"]),
+             len(ex["strategies"]), ex["summary"][:400]]
+        step(v["video_id"], "done", f"{len(ex['calls'])} calls, {logged} logged")
         out["processed"] += 1
         out["logged"] += logged
     _save_videos(st, df)
@@ -413,6 +474,7 @@ def overview(st: Settings) -> dict:
                     "unmatched": int((cc["status"] == "unmatched").sum())})
     clean_ = lambda df: json.loads(df.to_json(orient="records"))  # noqa: E731  (NaN -> null)
     return {"keys": {"youtube": bool(yk), "gemini": bool(gk)}, "settings": settings(st), "channels": per,
+            "status_text": STATUS_TEXT,
             "videos": clean_(vd.sort_values("found_at", ascending=False).head(100)),
             "calls": clean_(cl.sort_values("published", ascending=False).head(300)),
             "scorecard": cards, "strategies": strategies[:60], "news": news[:60]}

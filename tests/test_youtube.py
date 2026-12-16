@@ -215,3 +215,34 @@ def test_api_overview_with_waiting_channel(st, monkeypatch):
     assert o.status_code == 200 and o.json()["channels"][0]["pending"] is True
     assert c.post("/api/youtube/channels/@someone/pause").json()["ok"]
     assert c.delete("/api/youtube/channels/@someone").json()["ok"]
+
+
+def test_no_credits_402_is_explained_stops_run_and_can_be_retried(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    for u in ("https://youtu.be/JJJJJJJJJJJ", "https://youtu.be/KKKKKKKKKKK"):
+        yt.add_video(st, u)
+    seen = []
+    http = FakeHTTP(gemini_status=402)
+    r = yt.process(st, http=http, progress=lambda v, s, d: seen.append((v, s)))
+    assert len(http.posts) == 1 and "no credits" in r["stopped"]            # second video never sent
+    v = yt.videos(st).set_index("video_id")
+    assert v.loc["JJJJJJJJJJJ", "status"] == "failed" and "new AI Studio project" in v.loc["JJJJJJJJJJJ", "error"]
+    assert "402" in v.loc["JJJJJJJJJJJ", "error_detail"] and v.loc["KKKKKKKKKKK", "status"] == "new"
+    assert ("JJJJJJJJJJJ", "watching") in seen and ("JJJJJJJJJJJ", "failed") in seen
+    assert yt.retry_failed(st) == 1 and (yt.videos(st)["status"] == "new").all()
+
+
+def test_progress_stages_in_order_and_counts_stored(st, monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY")
+    yt.add_video(st, "https://youtu.be/LLLLLLLLLLL")
+    seen = []
+    yt.process(st, http=FakeHTTP(ANSWER), progress=lambda v, s, d: seen.append(s))
+    assert seen == ["waiting", "watching", "reading", "logging", "done"]
+    v = yt.videos(st).iloc[0]
+    assert v["news_found"] == 1 and v["strategies_found"] == 1 and v["summary"] == "Three picks."
+
+
+def test_explain_error_plain_words():
+    assert "free-tier" in yt.explain_error("Gemini API 429: quota")
+    assert "refused the key" in yt.explain_error("Gemini API 403: PERMISSION_DENIED")
+    assert "reach Gemini" in yt.explain_error("Gemini API not reachable: timeout")
