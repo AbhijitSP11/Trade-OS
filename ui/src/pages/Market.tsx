@@ -1,3 +1,4 @@
+import { PrintButton, PrintCover } from '../components/Print'
 import { axisDate } from '../format'
 import { PageHeader, StatGrid, Stat, Delta } from '../components/ui'
 import { fmtDate } from '../format'
@@ -33,7 +34,13 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
     <div className="space-y-4">
       <PageHeader eyebrow="Today" title="Market"
                   description={t.reading}
-                  meta={[`${b.universe} Nifty 500 stocks`, `close of ${fmtDate(b.date)}`]} />
+                  meta={[`${b.universe} Nifty 500 stocks`, `close of ${fmtDate(b.date)}`]}
+            actions={<PrintButton file={`Market brief ${b.date}`} />} />
+      <PrintCover kind="Daily market brief" title={`Indian market, close of ${fmtDate(b.date)}`} subtitle={t.reading}
+                  facts={[['Rose / fell', `${t.advancers} / ${t.decliners}`], ['Above 50-day avg', pct(t.above_50d_pct, 0)],
+                          ['Above 200-day avg', pct(t.above_200d_pct, 0)], ['52-week highs / lows', t.has_52w ? `${t.new_highs} / ${t.new_lows}` : '–'],
+                          ['Universe', `${b.universe} Nifty 500 stocks`]]}
+                  note="Breadth describes the market; it is not a signal. Heatmap box size is average daily traded value." />
       <MoodPanel />
 
       <StatGrid label="Breadth today">

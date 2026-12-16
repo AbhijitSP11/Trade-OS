@@ -1,3 +1,4 @@
+import { PrintButton, PrintCover } from '../components/Print'
 import { PageHeader, StatGrid, Stat, Delta, EmptyGuide } from '../components/ui'
 import { LineChart as LineIcon, Wallet } from 'lucide-react'
 import { fmtDate } from '../format'
@@ -35,7 +36,12 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
     <div className="space-y-4">
       <PageHeader eyebrow="Today" title="Paper desk"
                   description="Simulated money run by the same rules as the backtests: buys fill at the next open, with stop, target and time exit."
-                  meta={['Simulation only', `data to ${fmtDate(d.as_of)}`, `started ${fmtDate(d.started)}`]} />
+                  meta={['Simulation only', `data to ${fmtDate(d.as_of)}`, `started ${fmtDate(d.started)}`]}
+                  actions={<PrintButton file={`Paper desk ${d.as_of ?? ''}`} />} />
+      <PrintCover kind="Paper desk statement" title={`Paper desk, ${fmtDate(d.as_of)}`} subtitle={`Simulated capital ${lakhs(d.capital)} since ${fmtDate(d.started)}. No real orders.`}
+                  facts={[['Equity', lakhs(d.equity)], ['Return', pct(d.total_return_pct, 2, true)], ['Nifty 50, same money', pct(d.benchmark_return_pct, 2, true)],
+                          ['Worst fall', pct(d.max_drawdown_pct)], ['Open positions', `${d.positions.length} of ${r.max_positions}`], ['Closed trades', String(d.stats.trades)],
+                          ['Win rate', d.stats.trades ? pct(d.stats.win_rate_pct, 0) : '–']]} />
 
       <StatGrid label="Paper desk summary">
         <Stat label="Equity" value={lakhs(d.equity)} large sub={`from ${lakhs(d.capital)}`} />
@@ -59,7 +65,7 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
           : <EquityCurve data={d.equity_curve} />}
       </Panel>
 
-      <Panel title="New paper buy" note={`Fills at the next session's open + ${r.slippage_bps} bps. Stop ${pct(r.stop_pct * 100, 0)}, target ${pct(r.target_pct * 100, 0)}, ` +
+      <Panel className="no-print" title="New paper buy" note={`Fills at the next session's open + ${r.slippage_bps} bps. Stop ${pct(r.stop_pct * 100, 0)}, target ${pct(r.target_pct * 100, 0)}, ` +
         `time exit after ${r.time_exit_days} sessions, sector cap ${pct(r.max_sector_weight * 100, 0)}.`}>
         <div className="flex flex-wrap items-end gap-3">
           <TextInput label="NSE symbol" value={sym} onChange={(v) => setSym(v.toUpperCase().trim())} placeholder="e.g. TCS" width={160} size="sm" />

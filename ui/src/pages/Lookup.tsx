@@ -1,3 +1,4 @@
+import { PrintButton, PrintCover } from '../components/Print'
 import { PageHeader, StatGrid, Stat, Delta, EmptyGuide } from '../components/ui'
 import { Search as SearchIcon } from 'lucide-react'
 import { fmtDate } from '../format'
@@ -133,7 +134,8 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
                   description={data ? (data.company || 'Daily price history, levels, patterns and research for one stock.') : 'Search any stored stock by symbol, company name or a symbol it used before.'}
                   meta={data ? [data.former.length ? `formerly ${data.former.join(', ')}` : null, `${fmtDate(data.first_date)} to ${fmtDate(data.last_date)}`,
                                 `${data.days.toLocaleString('en-IN')} trading days`] : undefined}
-                  actions={
+                  actions={<>
+                    {data && <PrintButton file={`${data.symbol} stock report`} />}
                     <Typeahead<Item>
                     label="Find a stock"
                     isLabelHidden
@@ -151,9 +153,9 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
                       return <TypeaheadItem item={item} description={desc || undefined} />
                     }}
                   />
-                  } />
+                  </>} />
       {data && (
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex flex-wrap items-start gap-2 no-print">
           <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
           <TimeMachineButton key={`tm-${data.symbol}`} symbol={data.symbol} />
           {onDeepResearch && <Button label="Deep research" size="sm" variant="secondary" onClick={() => onDeepResearch(data.symbol)}
@@ -169,6 +171,13 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
 
       {data && stats && (
         <>
+          <PrintCover kind="Stock report" title={`${data.symbol}${data.company ? ` · ${data.company}` : ''}`}
+                      subtitle={`Daily NSE prices ${fmtDate(data.first_date)} to ${fmtDate(data.last_date)}${data.former.length ? `, formerly ${data.former.join(', ')}` : ''}`}
+                      facts={[['Close', `${price(stats.last.close)} on ${fmtDate(stats.last.date)}`], ['Day change', pct(stats.change, 2, true)],
+                              ['52-week range', `${price(stats.lo)} to ${price(stats.hi)}`], ['Avg volume, 20 days', compact(stats.avgVol)],
+                              ['Verified days', `${data.counts.VERIFIED ?? 0} of ${data.days}`],
+                              ['Nearest support', lv?.support ? `${lv.support.price.toLocaleString('en-IN')} (${lv.support.distance_pct.toFixed(1)}%)` : '–'],
+                              ['Nearest resistance', lv?.resistance ? `${lv.resistance.price.toLocaleString('en-IN')} (+${lv.resistance.distance_pct.toFixed(1)}%)` : '–']]} />
           <StatGrid label={`${data.symbol} key numbers`}>
             <Stat label={`Close, ${fmtDate(stats.last.date, true)}`} value={price(stats.last.close)} large
                   delta={<Delta v={stats.change} d={2} title="Change on the day" />} sub="on the day"
@@ -218,7 +227,7 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
             </p>
           </Panel>
 
-          <Panel title="Daily rows" note="newest first, actual NSE prices" bodyClassName="p-2">
+          <Panel className="no-print" title="Daily rows" note="newest first, actual NSE prices" bodyClassName="p-2">
             <Table data={tableRows.slice(0, shown)} columns={columns} idKey="id" density="compact" verticalAlign="middle" />
             {tableRows.length > shown && (
               <div className="flex justify-center p-3">

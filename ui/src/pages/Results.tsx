@@ -1,3 +1,4 @@
+import { PrintButton, PrintCover } from '../components/Print'
 import { fmtDate } from '../format'
 import { PageHeader } from '../components/ui'
 import { useEffect, useState } from 'react'
@@ -82,7 +83,18 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
     <div className="space-y-4">
       <PageHeader eyebrow="Strategy" title="Backtest results"
                   description="How a strategy would have done on past Nifty 500 data, after costs, against the Nifty 50 Total Returns Index, with the checks that catch luck and overfitting."
-                  actions={<Selector label="Report" isLabelHidden options={options} value={selected ?? undefined} onChange={(v) => v && onSelect(v)} width={360} size="sm" />} />
+                  actions={<>
+              {selected && <PrintButton file={`${options.find((o) => o.value === selected)?.label ?? 'Backtest'} report`} />}
+              <Selector label="Report" isLabelHidden options={options} value={selected ?? undefined} onChange={(v) => v && onSelect(v)} width={360} size="sm" />
+            </>} />
+      {current && (
+        <PrintCover kind={isCompare ? 'Strategy comparison' : 'Backtest report'}
+                    title={options.find((o) => o.value === selected)?.label ?? 'Backtest'}
+                    subtitle={`${fmtDate(current.start)} to ${fmtDate(current.end)} · Nifty 500, point-in-time membership, after costs${current.used_holdout ? ' · includes the held-back period' : ''}`}
+                    facts={!isCompare && s ? [['Return a year', pct(s.cagr_pct)], ['Nifty 50 TRI', pct(s.benchmark_cagr_pct)], ['Worst fall', pct(s.max_drawdown_pct)],
+                      ['Sharpe', num(s.sharpe)], ['Trades', String(s.trades)], ['Won', pct(s.win_rate_pct, 0)], ['Ended with', lakhs(s.end_equity)]] : [['Report', current.id]]}
+                    note={current.synthetic ? 'SYNTHETIC DEMO DATA: random walks, not real stocks. Figures only show the engine works.' : 'Past results on stored data. They do not promise future returns.'} />
+      )}
 
       {isCompare && selected ? <Compare id={selected} /> : <>
       {current?.synthetic && (

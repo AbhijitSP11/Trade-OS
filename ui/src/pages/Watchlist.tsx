@@ -1,3 +1,4 @@
+import { PrintButton, PrintCover } from '../components/Print'
 import { PageHeader, StatGrid, Stat, BarCell } from '../components/ui'
 import { PageTabs } from '../components/PageTabs'
 import { fmtDate } from '../format'
@@ -63,7 +64,13 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
     <div className="space-y-4">
       <PageHeader eyebrow="Research" title="Watchlist"
                   description="Stocks that pass your rulebook's filters, scored 0 to 100 by its rules, with a Buy candidate, Watch or Not worth it verdict."
-                  meta={[`${data.active.length} active`, `rulebook ${data.rulebook.label}`, data.date ? `close of ${fmtDate(data.date)}` : null]} />
+                  meta={[`${data.active.length} active`, `rulebook ${data.rulebook.label}`, data.date ? `close of ${fmtDate(data.date)}` : null]}
+                  actions={<PrintButton file={`Watchlist ${data.date ?? ''}`} />} />
+      <PrintCover kind="Watchlist report" title={`Watchlist, ${data.date ? fmtDate(data.date) : 'today'}`}
+                  subtitle={`Scored by rulebook ${data.rulebook.label}: Buy candidate at ${data.rulebook.verdict.buy_min}+, Watch at ${data.rulebook.verdict.watch_min}+.`}
+                  facts={[['On the list', String(data.active.length)], ['Buy candidates', String(count('Buy candidate'))], ['Watch', String(count('Watch'))],
+                          ['Not worth it', String(count('Not worth it'))], ['Average score', avgScore == null ? '–' : avgScore.toFixed(0)], ['Missing data', String(incomplete)]]}
+                  note="A Buy candidate is a stock your rules like, not an order. Same data, same rules, same answer." />
 
       {notice && <Banner status="info" title={notice} collapsible={false} />}
 
@@ -86,7 +93,7 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
       ]} />
 
       {tab === 'list' && <>
-        <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3 no-print">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Verdicts">
             <Button label={`All (${data.active.length})`} size="sm" variant={verdict === ALL ? 'primary' : 'secondary'} onClick={() => setVerdict(ALL)} />
             {VERDICTS.map((v) => (

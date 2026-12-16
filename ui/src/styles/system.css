@@ -125,28 +125,85 @@ main p.text-xs.is-muted, main .footnote { font-size: var(--text-xs); line-height
 .recharts-legend-item-text { font-size: var(--text-xs); }
 .recharts-default-tooltip { box-shadow: var(--shadow-pop); }
 
-/* ---------- Print / PDF ---------- */
+/* ---------- PDF reports (Download PDF = browser print, Save as PDF) ---------- */
+.pdf-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding-inline: 12px; border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink); font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
+.pdf-btn svg { width: 15px; height: 15px; }
+.pdf-btn:hover { border-color: var(--color-ink-2); }
 .print-only { display: none; }
 @media print {
-  @page { size: A4; margin: 14mm 12mm 16mm; }
-  :root, [data-theme] { color-scheme: light; }
-  html, body, .app, [data-astryx-theme] { background: #fff !important; color: #111 !important; }
-  .sidebar, .topbar, .mobile-tabs, .page-tabs, .no-print, footer.shell, .page-actions, .top-progress, button:not(.print-keep) { display: none !important; }
+  @page {
+    size: A4; margin: 16mm 13mm 18mm;
+    @bottom-left { content: "Trade OS · Simulation and research only, not investment advice"; font: 7.5pt "Inter Variable", sans-serif; color: #6a6e78; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt "Inter Variable", sans-serif; color: #6a6e78; }
+  }
+  html { font-size: 12.5px; }
+  html, body, .app, [data-astryx-theme] { background: #fff !important; }
+  .sidebar, .topbar, .mobile-tabs, .page-tabs, .no-print, footer.shell, .page-actions, .top-progress, [role="radiogroup"],
+  [role="navigation"], .astryx-button, .pdf-btn, .icon-btn, .filter-chip, .page-tab, .search-trigger, .info-tip,
+  input, select, textarea, .astryx-table-header-cell .astryx-icon { display: none !important; }
+  .link-sym, .cell-sym button { color: inherit !important; }
   .print-only { display: block; }
   .app { display: block; }
   main.shell { max-width: none; padding: 0 !important; }
-  .panel, .panels, .stat-grid { box-shadow: none !important; break-inside: avoid; border-color: #d6d9de !important; }
-  .panel, .stat, .panels > * { background: #fff !important; }
-  .astryx-table tbody .astryx-table-row:nth-child(even), .data-table tbody tr:nth-child(even) { background: #f5f6f8 !important; }
+  .page-head { display: none; }
+  .panel, .panels, .stat-grid { box-shadow: none !important; border-color: #d9dce1 !important; }
+  .panel, .stat-grid, .chart-frame, figure, .recharts-wrapper, tr { break-inside: avoid; }
+  .panel { border-radius: 6px; }
+  .panel-head { min-height: 0; padding: 7px 12px; background: #f6f7f9 !important; }
+  .panel-body { padding: 10px 12px; }
+  .space-y-4 > * + *, .space-y-5 > * + * { margin-top: 10px !important; }
+  .astryx-table tbody .astryx-table-row:nth-child(even), .data-table tbody tr:nth-child(even) { background: #f6f7f9 !important; }
   .table-scroll, .astryx-table-scroll-wrapper, .overflow-x-auto { overflow: visible !important; }
   table { width: 100% !important; min-width: 0 !important; }
-  tr, img, svg, .recharts-wrapper { break-inside: avoid; }
-  h1, h2, h3 { break-after: avoid; }
-  a { color: inherit; text-decoration: none; }
+  h1, h2, h3, h4, .panel-head { break-after: avoid; }
+  p, li { orphans: 3; widows: 3; }
+  .print-break { break-before: page; }
+  a { color: inherit !important; text-decoration: none !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  .print-cover { padding-bottom: 12px; margin-bottom: 14px; border-bottom: 2px solid #111; }
+  .print-brand { display: flex; align-items: center; gap: 8px; font-size: 9pt; color: #3c3f47; }
+  .print-mark { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: #111; color: #fff; font-weight: 700; font-size: 9pt; }
+  .print-kind { margin-inline-start: auto; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; font-size: 8pt; color: #3d4bf2; }
+  .print-title { margin-top: 14px; font-size: 22pt; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; max-width: none; color: #0f1115; }
+  .print-subtitle { margin-top: 4px; font-size: 11pt; color: #3c3f47; max-width: none; }
+  .print-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin-top: 12px; }
+  .print-facts dt { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.06em; color: #6a6e78; }
+  .print-facts dd { margin: 1px 0 0; font-size: 10pt; font-weight: 600; color: #0f1115; font-variant-numeric: tabular-nums; }
+  .print-note { margin-top: 10px; font-size: 8.5pt; color: #6a6e78; max-width: none; }
 }
+
 .fresh-pill { display: inline-flex; align-items: center; height: 28px; padding-inline: 10px; border-radius: 999px; font-size: var(--text-xs);
   color: var(--color-muted); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
 .fresh-pill b { color: var(--color-ink); font-weight: 600; margin-inline-start: 4px; }
 .fresh-pill:hover { border-color: var(--color-rule-2); }
 @media (max-width: 40rem) { .fresh-pill { display: none; } }
+@media print { .print-flow { break-inside: auto !important; } .print-flow .panel-head { break-after: avoid; } .print-flow blockquote, .print-flow li, .print-flow tr { break-inside: avoid; } .print-flow p { orphans: 3; widows: 3; } }
+
+/* While a PDF is being prepared: lay the content out at A4 printable width so charts size themselves for paper. */
+html.print-prep .app { grid-template-columns: 0 695px; }
+html.print-prep .sidebar { visibility: hidden; }
+html.print-prep main.shell { padding-inline: 0; }
+@media print {
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  .stat-value.is-lg { font-size: 1.5rem; }
+  html.print-prep .app { grid-template-columns: minmax(0, 1fr); }
+}
+html.print-prep main .grid { grid-template-columns: minmax(0, 1fr) !important; }
+@media print { main .grid { grid-template-columns: minmax(0, 1fr) !important; } }
+@media print {
+  /* Astryx sizes columns for the screen; on paper let the browser fit every column to the page. */
+  .astryx-table { table-layout: auto !important; }
+  .astryx-table col, .astryx-table th, .astryx-table td { width: auto !important; min-width: 0 !important; max-width: none !important; }
+  .astryx-table td, .astryx-table th { padding: 4px 6px !important; font-size: 8.5pt !important; }
+  .cell-clip { max-width: none; -webkit-line-clamp: 3; }
+}
+@media print {
+  .panel:has(table) { break-inside: auto; }
+  .link-sym, .cell-sym b, .measured, .num { white-space: nowrap; }
+}
+@media print {
+  .astryx-table .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
+  .print-cover ~ .stat-grid { display: none; }
+}
