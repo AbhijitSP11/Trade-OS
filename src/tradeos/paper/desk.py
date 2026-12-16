@@ -28,7 +28,7 @@ from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation
 
 NO_BAR_GIVE_UP = 5          # a pending order for a stock that does not trade for this many sessions is rejected
-SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup")
+SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup", "youtube")
 
 
 class DeskError(ValueError):

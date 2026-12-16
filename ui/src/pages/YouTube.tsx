@@ -8,6 +8,7 @@ import { TextArea } from '@astryxdesign/core/TextArea'
 import { api, type YouTube as YouTubeData, type YtCall, type YtStage, type YtVideo } from '../api'
 import { Panel } from '../components/Panel'
 import { PageTabs } from '../components/PageTabs'
+import { StrategyLab } from './YouTubeLab'
 import { pct, signClass } from '../format'
 
 type Tone = 'blue' | 'gray' | 'yellow' | 'red' | 'green'
@@ -95,17 +96,7 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
       {view === 'queue' && <QueueView data={data} reload={load} onNotice={setNotice} />}
       {view === 'channels' && <ChannelsView data={data} reload={load} onNotice={setNotice} />}
       {view === 'calls' && <Calls rows={data.calls} onOpenStock={onOpenStock} onAliased={(n, s) => { setNotice({ ok: true, text: `'${n}' now means ${s} for future videos.` }); load() }} />}
-      {view === 'strategies' && (
-        <Panel title="Strategies described in videos" note="Not tested yet: write one into your rulebook to backtest it">
-          {data.strategies.length === 0 ? <p className="text-sm is-muted">None yet.</p> : (
-            <ul className="divide-y divide-[var(--color-rule)] text-sm leading-relaxed">{data.strategies.map((s, i) => (
-              <li key={i} className="py-3 first:pt-0 last:pb-0">
-                <p className="font-medium">{s.name}</p>
-                <p className="text-xs is-muted mt-0.5">{[s.timeframe, s.channel_title, s.published?.slice(0, 10)].filter(Boolean).join(' · ')}</p>
-                <p className="mt-1 max-w-[75ch]">{s.rules}</p></li>))}
-            </ul>)}
-        </Panel>
-      )}
+      {view === 'strategies' && <StrategyLab onOpenStock={onOpenStock} />}
       {view === 'news' && (
         <Panel title="News mentioned in videos" note="Context only; not scored">
           {data.news.length === 0 ? <p className="text-sm is-muted">None yet.</p> : (

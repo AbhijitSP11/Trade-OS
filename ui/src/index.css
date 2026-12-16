@@ -197,3 +197,14 @@ a.video-title:hover { color: var(--color-accent); text-decoration: underline; }
 .data-table td { padding: var(--space-sm); vertical-align: top; line-height: 1.45; border-top: var(--rule-hair) solid var(--color-rule); }
 .data-table th:first-child, .data-table td:first-child { padding-inline-start: var(--space-md); }
 .data-table tbody tr:hover { background: var(--color-paper-3); }
+
+/* ---- Strategy lab (YouTube > Strategies) ---- */
+.quote { font-size: var(--text-sm); line-height: 1.55; color: var(--color-ink-2); padding: var(--space-xs) var(--space-md);
+  border-inline-start: 3px solid var(--color-accent); background: var(--color-accent-soft); border-radius: var(--radius-inner); max-width: 80ch; }
+.metric { padding: var(--space-sm); border-radius: var(--radius-inner); background: var(--color-paper-3); }
+.metric-label { font-size: var(--text-xs); color: var(--color-muted); }
+.metric-value { font-size: var(--text-lg); font-weight: 650; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.metric-sub { font-size: var(--text-xs); color: var(--color-muted); }
+.rule-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: var(--space-xs); align-items: end; }
+@media (max-width: 48rem) { .rule-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule); }
+  .rule-row > :first-child { grid-column: 1 / -1; } .rule-gap { display: none; } }

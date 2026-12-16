@@ -137,8 +137,17 @@ RETRY_WAITS = (20, 60)          # seconds before the 2nd and 3rd try
 def gemini_watch(url: str, prompt: str, key: str, model: str, http=requests, on_retry=None) -> tuple[dict, dict]:
     """Ask Gemini to watch a public YouTube video and answer in JSON. Returns (parsed, usage).
     A busy model (5xx) or a dropped connection is retried after RETRY_WAITS; on_retry(n, wait, why) is told."""
+    return gemini_json([{"text": prompt}, {"file_data": {"file_uri": url}}], key, model, http=http, on_retry=on_retry)
+
+
+def gemini_text(prompt: str, key: str, model: str, http=requests, on_retry=None) -> tuple[dict, dict]:
+    """A text-only question to Gemini, answered in JSON (no video). Same retries as gemini_watch."""
+    return gemini_json([{"text": prompt}], key, model, http=http, on_retry=on_retry)
+
+
+def gemini_json(parts: list[dict], key: str, model: str, http=requests, on_retry=None) -> tuple[dict, dict]:
     import time
-    body = {"contents": [{"parts": [{"text": prompt}, {"file_data": {"file_uri": url}}]}],
+    body = {"contents": [{"parts": parts}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}}
     endpoint = GEMINI.format(model=model)
     waits = list(RETRY_WAITS)

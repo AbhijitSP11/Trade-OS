@@ -923,6 +923,47 @@ def cmd_yt_alias(st: Settings, args) -> None:
     print(f"'{args.name}' now means {args.symbol.upper()} for future videos.")
 
 
+def cmd_yt_strategy(st: Settings, args) -> None:
+    """List, draft (Gemini), set (from a JSON file) or test the strategies heard in videos."""
+    from .youtube import lab
+    try:
+        if args.action == "list":
+            items = lab.overview(st)["items"]
+            if not items:
+                print("No strategies heard yet: read some videos first (tradeos yt-run).")
+            for it in items:
+                r, t = it["rules"], it["result"]
+                state = "no rules yet" if not r else ("rules checked" if r.get("checked") else "rules NOT checked")
+                res = "" if not t else f" | {t['verdict']}{' (old rules)' if it['stale'] else ''}{' SYNTHETIC' if t['synthetic'] else ''}"
+                print(f"{it['id']}  {it['name']} ({it['channel_title']})  [{state}{res}]")
+            return
+        if not args.id:
+            sys.exit("give the strategy id (see tradeos yt-strategy list)")
+        if args.action == "draft":
+            r = lab.draft_rules(st, args.id)
+        elif args.action == "set":
+            r = lab.save_rules(st, args.id, json.loads(Path(args.file).read_text(encoding="utf-8")))
+        else:
+            t = lab.run_test(st, args.id, start=args.start, demo=args.demo)
+            print(f"{lab.VERDICT_TEXT[t['verdict']]}")
+            for w in t["why"]:
+                print(f"  {w}")
+            print(f"  report: {t['report']}")
+            if t["today"]["symbols"]:
+                print(f"  picks on {t['today']['date']}: {', '.join(t['today']['symbols'])}")
+            return
+        print(f"rules for {r['name']} ({'checked' if r.get('checked') else 'not checked yet'}):")
+        for line in lab.describe(r):
+            print(f"  - {line}")
+        print(f"  ranked by {r['sort']} ({'high first' if r['descending'] else 'low first'}); exits: {r['exits'] or 'your standard ones'}")
+        for a in r.get("assumptions", []):
+            print(f"  assumed: {a}")
+        if r.get("cannot_test"):
+            print(f"  not testable here: {r['cannot_test']}")
+    except lab.LabError as e:
+        sys.exit(str(e))
+
+
 def cmd_chart_pattern(st: Settings, args) -> None:
     """Save, list, delete or search a chart pattern written as numbers (see /chart in Claude Code)."""
     from .patterns import library
@@ -1198,6 +1239,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--channel"); s.add_argument("--top", type=int, default=60)
     s = sub.add_parser("yt-alias", help="tell Trade OS which NSE symbol a spoken company name means")
     s.add_argument("name"); s.add_argument("symbol")
+    s = sub.add_parser("yt-strategy", help="test strategies heard in videos: list, draft ID, set ID --file F, test ID")
+    s.add_argument("action", choices=["list", "draft", "set", "test"]); s.add_argument("id", nargs="?", default="")
+    s.add_argument("--file", help="rules JSON for set"); s.add_argument("--demo", action="store_true", help="test on SYNTHETIC data")
+    s.add_argument("--start", default="2017-01-01")
     s = sub.add_parser("chart-pattern", help="chart patterns written as numbers: add FILE|-, list, match NAME|FILE, drop NAME")
     s.add_argument("action", choices=["add", "list", "match", "drop"]); s.add_argument("target", nargs="?", default="")
     s.add_argument("--demo", action="store_true", help="search SYNTHETIC data")
@@ -1227,7 +1272,7 @@ def main(argv: list[str] | None = None) -> None:
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
         "lookalike": cmd_lookalike, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
-        "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
+        "yt-alias": cmd_yt_alias, "yt-strategy": cmd_yt_strategy, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
     }[args.cmd](st, args)
 
 
