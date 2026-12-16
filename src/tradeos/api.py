@@ -1,7 +1,8 @@
 """Local read-mostly API for the dashboard. Binds to 127.0.0.1 by default.
 
-It can run backtests (simulation) and read reports, settings and data status.
-There is no endpoint that places, modifies or cancels any order.
+It can run backtests (simulation) and read reports, settings and data status. The paper desk
+endpoints record simulated orders in a local file. There is no endpoint that places, modifies or
+cancels any real order, and nothing here talks to a broker.
 """
 from __future__ import annotations
 
@@ -193,9 +194,11 @@ def create_app(st: Settings) -> FastAPI:
 
     @app.get("/api/screener")
     def screener(refresh: bool = False):
+        from .screener.custom import custom_screens, to_dict
         from .screener.engine import cached_screen, preset_dicts
         df = cached_screen(st, force=refresh)
-        return {"date": None if df.empty else df["date"].iloc[0], "presets": preset_dicts(),
+        presets = [{**p, "custom": False} for p in preset_dicts()] + [to_dict(p, True) for p in custom_screens(st)]
+        return {"date": None if df.empty else df["date"].iloc[0], "presets": presets,
                 "rows": [] if df.empty else _records(df.round(4))}
 
     @app.get("/api/sectors")
@@ -686,6 +689,9 @@ def create_app(st: Settings) -> FastAPI:
             return read_run(st, run_id)
         except FileNotFoundError:
             raise HTTPException(404, "run not found")
+
+    from .api_extra import register
+    register(app, st, _records)
 
     if UI_DIST.exists():
         app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")

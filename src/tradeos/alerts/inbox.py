@@ -1,0 +1,321 @@
+"""Alerts and the inbox.
+
+Alerts you set live in data/manual/alerts.json (one list). Kinds:
+  price_above  SYMBOL closed at or above LEVEL (fires on the day it crosses up)
+  price_below  SYMBOL closed at or below LEVEL (fires on the day it crosses down)
+  move         SYMBOL moved PCT % or more in a day, either way
+  volume       SYMBOL traded RATIO times its 20-day average volume or more
+  screen_enter a stock joined screen SCREEN (built-in preset or your saved screen)
+  screen_exit  a stock left screen SCREEN
+
+Automatic alerts (switch off in [alerts] of settings.toml):
+  paper        paper desk fills, exits and time-exit warnings
+  watchlist    a watched stock's verdict changed (e.g. Watch -> Buy candidate)
+  radar        a radar setup triggered, hit its target or was stopped
+  journal      a journal call reached its target or stop, or finished outside its range
+
+Everything lands in data/store/alerts/inbox.json, once (each item has a stable id), and is
+evaluated on end-of-day data after `tradeos daily`. Optional Telegram message for new items when
+TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env and [alerts] telegram = true.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+from ..config import Settings
+from ..data.store import Store
+
+KINDS = {
+    "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
+    "volume": "Volume spike", "screen_enter": "Stock joins a screen", "screen_exit": "Stock leaves a screen",
+}
+AUTO = ("paper", "watchlist", "radar", "journal")
+_SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
+KEEP_ITEMS = 2000
+
+
+class AlertError(ValueError):
+    pass
+
+
+def _dir(st: Settings) -> Path:
+    d = Store(st.data_dir).store / "alerts"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _rules_path(st: Settings) -> Path:
+    return Store(st.data_dir).manual / "alerts.json"
+
+
+def _read(path: Path, default):
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def _write(path: Path, obj) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=1, default=str))
+    tmp.replace(path)
+
+
+def settings(st: Settings) -> dict:
+    a = st.section("alerts")
+    return {"telegram": bool(a.get("telegram", False)), **{k: bool(a.get(k, True)) for k in AUTO}}
+
+
+# ---- rules ---------------------------------------------------------------------------------
+
+def rules(st: Settings) -> list[dict]:
+    return _read(_rules_path(st), [])
+
+
+def add_rule(st: Settings, raw: dict) -> dict:
+    kind = raw.get("kind")
+    if kind not in KINDS:
+        raise AlertError(f"kind must be one of {', '.join(KINDS)}")
+    r = {"id": uuid.uuid4().hex[:8], "kind": kind, "note": str(raw.get("note", ""))[:300], "active": True,
+         "created": datetime.now().isoformat(timespec="seconds")}
+    if kind.startswith("screen_"):
+        from ..screener.custom import find
+        sid = str(raw.get("screen", ""))
+        if find(st, sid) is None:
+            raise AlertError(f"unknown screen {sid!r} (tradeos screen --list)")
+        r["screen"] = sid
+    else:
+        sym = str(raw.get("symbol", "")).strip().upper()
+        if not _SYM.match(sym):
+            raise AlertError("symbol is required, e.g. TCS")
+        r["symbol"] = sym
+        key = {"price_above": "level", "price_below": "level", "move": "pct", "volume": "ratio"}[kind]
+        try:
+            v = float(raw.get(key))
+        except (TypeError, ValueError):
+            raise AlertError(f"{key} must be a number") from None
+        if v <= 0:
+            raise AlertError(f"{key} must be above zero")
+        r[key] = v
+    all_ = rules(st)
+    all_.append(r)
+    _write(_rules_path(st), all_)
+    return r
+
+
+def drop_rule(st: Settings, rule_id: str) -> bool:
+    all_ = rules(st)
+    keep = [r for r in all_ if r["id"] != rule_id]
+    _write(_rules_path(st), keep)
+    return len(keep) < len(all_)
+
+
+def toggle_rule(st: Settings, rule_id: str, active: bool) -> bool:
+    all_ = rules(st)
+    hit = False
+    for r in all_:
+        if r["id"] == rule_id:
+            r["active"], hit = active, True
+    _write(_rules_path(st), all_)
+    return hit
+
+
+def describe(r: dict) -> str:
+    k = r["kind"]
+    if k == "price_above":
+        return f"{r['symbol']} closes at or above {r['level']:,.2f}"
+    if k == "price_below":
+        return f"{r['symbol']} closes at or below {r['level']:,.2f}"
+    if k == "move":
+        return f"{r['symbol']} moves {r['pct']:g}% or more in a day"
+    if k == "volume":
+        return f"{r['symbol']} trades {r['ratio']:g}x its 20-day volume"
+    return f"a stock {'joins' if k == 'screen_enter' else 'leaves'} the screen {r['screen']}"
+
+
+# ---- evaluation ----------------------------------------------------------------------------
+
+def _item(date: str, kind: str, symbol: str | None, title: str, detail: str = "", source: str = "alert",
+          key: str | None = None) -> dict:
+    return {"id": f"{source}:{kind}:{key or symbol or ''}:{date}", "date": date, "kind": kind, "symbol": symbol,
+            "title": title, "detail": detail, "source": source}
+
+
+def _screen_hits(st: Settings, screen: pd.DataFrame, date: str) -> dict[str, list[str]]:
+    """Today's members of every screen used by an alert, saved so tomorrow can compare."""
+    from ..screener.custom import find
+    from ..screener.engine import apply
+    ids = sorted({r["screen"] for r in rules(st) if r.get("active") and r["kind"].startswith("screen_")})
+    hits = {}
+    for sid in ids:
+        p = find(st, sid)
+        if p is not None:
+            hits[sid] = sorted(apply(screen, p.conditions)["symbol"])
+    d = _dir(st) / "screen_hits"
+    d.mkdir(exist_ok=True)
+    if hits:
+        _write(d / f"{date}.json", hits)
+    return hits
+
+
+def _prev_hits(st: Settings, date: str) -> dict[str, list[str]]:
+    d = _dir(st) / "screen_hits"
+    prior = sorted(p for p in d.glob("*.json") if p.stem < date) if d.exists() else []
+    return _read(prior[-1], {}) if prior else {}
+
+
+def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
+    if screen.empty:
+        return []
+    date = str(screen["date"].iloc[0])
+    by = {r["symbol"]: r for r in screen.to_dict(orient="records")}
+    out = []
+    hits = _screen_hits(st, screen, date)
+    prev = _prev_hits(st, date)
+    for r in rules(st):
+        if not r.get("active", True):
+            continue
+        k = r["kind"]
+        if k.startswith("screen_"):
+            if r["screen"] not in prev:
+                continue  # first day this screen is tracked: nothing to compare with
+            now, before = set(hits.get(r["screen"], [])), set(prev[r["screen"]])
+            changed = (now - before) if k == "screen_enter" else (before - now)
+            for s in sorted(changed):
+                row = by.get(s, {})
+                verb = "joined" if k == "screen_enter" else "left"
+                out.append(_item(date, k, s, f"{s} {verb} the screen {r['screen']}",
+                                 f"Close {row.get('close', 0):,.2f}, day {row.get('day_pct') or 0:+.2f}%" if row else "",
+                                 key=f"{r['id']}:{s}"))
+            continue
+        row = by.get(r["symbol"])
+        if row is None or row.get("close") is None:
+            continue
+        close, day = float(row["close"]), row.get("day_pct")
+        prev_close = close / (1 + day / 100) if day is not None else None
+        fired = False
+        if k == "price_above":
+            fired = close >= r["level"] and (prev_close is None or prev_close < r["level"])
+        elif k == "price_below":
+            fired = close <= r["level"] and (prev_close is None or prev_close > r["level"])
+        elif k == "move":
+            fired = day is not None and abs(day) >= r["pct"]
+        elif k == "volume":
+            fired = (row.get("volume_ratio") or 0) >= r["ratio"]
+        if fired:
+            vr = row.get("volume_ratio")
+            out.append(_item(date, k, r["symbol"], describe(r).replace(" closes", " closed").replace(" moves", " moved")
+                             .replace(" trades", " traded"),
+                             f"Close {close:,.2f}, day {day or 0:+.2f}%" + (f", volume {vr:.1f}x average" if vr else "")
+                             + (f". Note: {r['note']}" if r.get("note") else ""), key=r["id"]))
+    return out
+
+
+def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
+    cfg = settings(st)
+    out: list[dict] = []
+    date = str(screen["date"].iloc[0]) if not screen.empty else None
+    if cfg["paper"]:
+        from ..paper import desk
+        led = desk.load(st, create=False)
+        for e in (led or {}).get("events", [])[-200:]:
+            out.append({"id": e["id"], "date": e["date"], "kind": f"paper_{e['kind']}", "symbol": e["symbol"],
+                        "title": e["text"], "detail": "", "source": "paper"})
+    if cfg["watchlist"]:
+        from ..rules.watchlist import DAILY
+        store = Store(st.data_dir)
+        d = store.read_partitioned(DAILY, columns=["date", "entry_id", "symbol", "verdict", "score"],
+                                   start=pd.Timestamp.today() - pd.Timedelta(days=30))
+        if not d.empty:
+            days = sorted(d["date"].unique())[-2:]
+            if len(days) == 2:
+                a = d[d["date"] == days[0]].set_index("entry_id")
+                b = d[d["date"] == days[1]].set_index("entry_id")
+                for eid in b.index.intersection(a.index):
+                    va, vb = a.loc[eid, "verdict"], b.loc[eid, "verdict"]
+                    if va != vb:
+                        day = str(pd.Timestamp(days[1]).date())
+                        out.append(_item(day, "verdict", b.loc[eid, "symbol"],
+                                         f"{b.loc[eid, 'symbol']}: {va} -> {vb}",
+                                         f"Score {a.loc[eid, 'score']:.0f} -> {b.loc[eid, 'score']:.0f}", "watchlist", key=eid))
+    if cfg["radar"] and date:
+        try:
+            from ..screener.engine import load_bars
+            from ..screener.radar import history
+            hist = history(Store(st.data_dir), load_bars(st), date)
+            for h in hist.to_dict(orient="records") if not hist.empty else []:
+                if h["status"] in ("Target hit", "Stopped", "Triggered"):
+                    res = "" if h["result_pct"] is None else f", {h['result_pct']:+.1f}%"
+                    out.append({"id": f"radar:{h['status']}:{h['symbol']}:{h['setup']}:{h['date']}", "date": date,
+                                "kind": "radar", "symbol": h["symbol"],
+                                "title": f"{h['symbol']} {h['setup_label']} setup from {h['date']}: {h['status'].lower()}{res}",
+                                "detail": f"Trigger {h['trigger']:,.2f}, stop {h['stop']:,.2f}, target {h['target']:,.2f}",
+                                "source": "radar"})
+        except Exception:  # noqa: BLE001 - radar alerts are best effort
+            pass
+    if cfg["journal"]:
+        from ..journal.grading import TABLE, events
+        g = Store(st.data_dir).read_table(TABLE)
+        if g is not None and not g.empty:
+            words = {"target_hit": "reached its target", "stop_hit": "hit its stop",
+                     "above_range": "finished above its forecast range", "below_range": "finished below its forecast range"}
+            for e in events(g):
+                out.append({"id": f"journal:{e['event']}:{e['signal_id']}", "date": str(e["event_date"])[:10],
+                            "kind": "journal", "symbol": e["symbol"],
+                            "title": f"{e['symbol']} call from {str(e['signal_date'])[:10]} {words.get(e['event'], e['event'])}",
+                            "detail": "Run /review to see what changed before it.", "source": "journal"})
+    return out
+
+
+def inbox(st: Settings) -> list[dict]:
+    return _read(_dir(st) / "inbox.json", [])
+
+
+def run(st: Settings, notify: bool = True) -> dict:
+    """Evaluate every alert on the latest data; add new items to the inbox. Returns the new items."""
+    from ..screener.engine import cached_screen
+    screen = cached_screen(st)
+    found = user_alerts(st, screen) + auto_alerts(st, screen)
+    items = inbox(st)
+    seen = {i["id"] for i in items}
+    now = datetime.now().isoformat(timespec="seconds")
+    new = []
+    for f in found:
+        if f["id"] in seen:
+            continue
+        seen.add(f["id"])
+        new.append({**f, "read": False, "created": now})
+    items = (items + new)[-KEEP_ITEMS:]
+    _write(_dir(st) / "inbox.json", items)
+    sent = telegram(st, new) if notify and new else 0
+    return {"new": new, "total": len(items), "unread": sum(1 for i in items if not i["read"]), "telegram_sent": sent}
+
+
+def mark_read(st: Settings, ids: list[str] | None = None) -> int:
+    items = inbox(st)
+    n = 0
+    for i in items:
+        if not i["read"] and (ids is None or i["id"] in ids):
+            i["read"], n = True, n + 1
+    _write(_dir(st) / "inbox.json", items)
+    return n
+
+
+def telegram(st: Settings, items: list[dict]) -> int:
+    """Send new items to your own Telegram bot chat. Off unless configured; failures are only logged."""
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not settings(st)["telegram"] or not token or not chat:
+        return 0
+    import requests
+    text = "Trade OS alerts\n" + "\n".join(f"- {i['title']}" for i in items[:30])
+    if len(items) > 30:
+        text += f"\n... and {len(items) - 30} more in the Inbox tab"
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", data={"chat_id": chat, "text": text}, timeout=15)
+        return len(items) if r.ok else 0
+    except requests.RequestException:
+        return 0

@@ -1,0 +1,336 @@
+"""Commands for the paper desk, alerts and inbox, breadth, the explorer, seasonality, stock
+comparison, replay practice, Monte Carlo and saved screens. Registered by cli.main()."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+
+from .config import Settings
+
+_COND = re.compile(r"^\s*([a-z0-9_]+)\s*(>=|<=|==)\s*(\S+)\s*$")
+
+
+def _pct(v, d=1):
+    return "–" if v is None else f"{v:+.{d}f}%"
+
+
+# ---- paper desk -----------------------------------------------------------------------------
+
+def cmd_paper(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        v = desk.view(st)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"Paper desk as of {v['as_of']} (started {v['started']}). Simulation only: no real orders.")
+    print(f"Equity Rs {v['equity']:,.0f} ({_pct(v['total_return_pct'])}), cash Rs {v['cash']:,.0f}, "
+          f"Nifty 50 over the same days {_pct(v['benchmark_return_pct'])}, max drawdown {v['max_drawdown_pct']:.1f}%\n")
+    if v["positions"]:
+        print(f"{'Stock':<12} {'Qty':>6} {'Entry':>10} {'Last':>10} {'P&L':>9} {'Stop':>10} {'Target':>10} {'Left':>5}")
+        for p in v["positions"]:
+            print(f"{p['symbol']:<12} {p['qty']:>6} {p['entry_price']:>10,.2f} {p['last_close']:>10,.2f} "
+                  f"{_pct(p['unrealised_pct']):>9} {p['stop']:>10,.2f} {p['target']:>10,.2f} {p['sessions_left']:>5}")
+    else:
+        print("No open positions.")
+    for o in v["pending"]:
+        print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the next open)")
+    s = v["stats"]
+    if s["trades"]:
+        print(f"\nClosed trades: {s['trades']}, won {s['win_rate_pct']:.0f}%, average {_pct(s['expectancy_pct'])}, "
+              f"realised Rs {s['realised_pnl']:,.0f}")
+
+
+def cmd_paper_buy(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        if args.preview:
+            pv = desk.preview_buy(st, args.symbol)
+            for c in pv["checks"]:
+                print(f"[{'ok' if c['ok'] else 'NO'}] {c['check']} {c['detail']}")
+            if pv.get("est_qty"):
+                print(f"about {pv['est_qty']} shares at ~{pv['est_price']:,.2f}, stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f}")
+            return
+        o = desk.place_buy(st, args.symbol, source=args.source, note=args.note)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    if o["status"] == "rejected":
+        sys.exit(f"Rejected: {o['reason']}")
+    pv = o["preview"]
+    print(f"Paper buy {o['symbol']} queued (order {o['id']}): about {pv['est_qty']} shares, fills at the next session's open. "
+          f"Stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f} (reset from the fill price).")
+
+
+def cmd_paper_sell(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        o = desk.place_sell(st, args.position, note=args.note)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the next session's open.")
+
+
+def cmd_paper_cancel(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        o = desk.cancel(st, args.order)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"Cancelled {o['side']} {o['symbol']} ({o['id']}).")
+
+
+def cmd_paper_reset(st: Settings, args) -> None:
+    from .paper import desk
+    if not args.yes:
+        sys.exit("This starts a fresh paper desk. The old ledger is kept as a dated file. Add --yes to confirm.")
+    kept = desk.reset(st)
+    print(f"Fresh desk. Old ledger kept at {kept}" if kept else "No desk yet; nothing to reset.")
+
+
+# ---- alerts and inbox -----------------------------------------------------------------------
+
+def cmd_alerts(st: Settings, args) -> None:
+    from .alerts import inbox
+    rs = inbox.rules(st)
+    if not rs:
+        print("No alerts set. Example: tradeos alert-add price_above TCS --level 4200")
+    for r in rs:
+        print(f"{r['id']}  {'on ' if r.get('active', True) else 'off'}  {inbox.describe(r)}" + (f"  ({r['note']})" if r.get("note") else ""))
+    a = inbox.settings(st)
+    print("\nAutomatic: " + ", ".join(f"{k} {'on' if a[k] else 'off'}" for k in inbox.AUTO)
+          + f"; Telegram {'on' if a['telegram'] else 'off'}")
+
+
+def cmd_alert_add(st: Settings, args) -> None:
+    from .alerts import inbox
+    raw = {"kind": args.kind, "symbol": args.symbol, "level": args.level, "pct": args.pct, "ratio": args.ratio,
+           "screen": args.screen, "note": args.note}
+    if args.kind.startswith("screen_"):
+        raw["screen"] = args.screen or args.symbol
+    try:
+        r = inbox.add_rule(st, raw)
+    except inbox.AlertError as e:
+        sys.exit(str(e))
+    print(f"Alert {r['id']} set: {inbox.describe(r)}. Checked after each tradeos daily.")
+
+
+def cmd_alert_drop(st: Settings, args) -> None:
+    from .alerts import inbox
+    print("removed" if inbox.drop_rule(st, args.id) else f"no alert {args.id}")
+
+
+def cmd_inbox(st: Settings, args) -> None:
+    from .alerts import inbox
+    if args.check:
+        r = inbox.run(st)
+        print(f"{len(r['new'])} new alert(s)")
+    items = inbox.inbox(st)
+    show = items if args.all else [i for i in items if not i["read"]]
+    if not show:
+        print("Inbox empty." if args.all else "No unread alerts (tradeos inbox --all for everything).")
+    for i in sorted(show, key=lambda x: (x["date"], x["created"]), reverse=True)[: args.top]:
+        print(f"{i['date']}  {i['source']:<9} {i['title']}" + (f"\n{'':>22}{i['detail']}" if i.get("detail") else ""))
+    if args.read:
+        print(f"marked {inbox.mark_read(st)} as read")
+
+
+# ---- breadth, explorer, seasonality, compare --------------------------------------------------
+
+def cmd_breadth(st: Settings, args) -> None:
+    from .market.breadth import breadth
+    b = breadth(st)
+    if not b["date"] or not b.get("today"):
+        sys.exit("No NSE data stored yet. Run: tradeos eod --backfill")
+    t = b["today"]
+    print(f"Market breadth on {b['date']} ({b['universe']} stocks)")
+    print(t["reading"])
+    print(f"advancers {t['advancers']:.0f}, decliners {t['decliners']:.0f}; above 50-day "
+          f"{t['above_50d_pct'] or 0:.0f}% (week ago {t['above_50d_week_ago'] or 0:.0f}%), above 200-day {t['above_200d_pct'] or 0:.0f}%")
+    for k, label in (("gainers", "Top gainers"), ("losers", "Top losers"), ("volume", "Volume spikes")):
+        rows = b["movers"].get(k, [])[:5]
+        parts = []
+        for r in rows:
+            vr = f" {r['volume_ratio']:.1f}x" if k == "volume" and r["volume_ratio"] else ""
+            parts.append(f"{r['symbol']} {_pct(r['day_pct'])}{vr}")
+        print(f"{label}: " + ", ".join(parts))
+
+
+def _conditions(items: list[str]) -> list[dict]:
+    out = []
+    for raw in items:
+        m = _COND.match(raw)
+        if not m:
+            sys.exit(f"Bad condition {raw!r}. Write it like ret_3d<=-10 or deliv_pct>=60")
+        f, op, v = m.groups()
+        val = {"true": True, "false": False}.get(v.lower())
+        out.append({"field": f, "op": op, "value": val if val is not None else float(v)})
+    return out
+
+
+def cmd_next(st: Settings, args) -> None:
+    from .explore.behaviour import FIELDS, ExploreError, explore
+    if args.fields:
+        for k, v in FIELDS.items():
+            print(f"{k:<20} {v}")
+        return
+    if not args.cond:
+        sys.exit("Give at least one condition, e.g. tradeos next ret_3d<=-10 deliv_pct>=60 (tradeos next --fields)")
+    try:
+        r = explore(st, _conditions(args.cond), symbols=args.symbols.split(",") if args.symbols else None,
+                    sector=args.sector, start=args.start, end=args.to, include_holdout=args.holdout, cooldown=args.cooldown)
+    except ExploreError as e:
+        sys.exit(str(e))
+    print(f"{r['events']} matches in {r['stocks']} stocks, {r['start']} to {r['end']} "
+          f"({r['matches_before_cooldown']} before the {r['cooldown']}-session cooldown)\n")
+    print(f"{'After':>8} {'Avg':>8} {'Median':>8} {'Up %':>6} {'Any day':>9} {'Edge':>8}")
+    for s in r["summary"]:
+        print(f"{s['horizon']:>5} d  {_pct(s['event_mean']):>8} {_pct(s['event_median']):>8} "
+              f"{(s['event_up_pct'] or 0):>5.0f}% {_pct(s['base_mean']):>9} {_pct(s['edge']):>8}")
+    fh = r["first_hit"]
+    if fh["target_first_pct"] is not None:
+        print(f"\n{fh['target_pct']:.0f}% target before {fh['stop_pct']:.0f}% stop within {fh['window']} sessions: "
+              f"{fh['target_first_pct']:.0f}% of decided cases ({fh['target']} target, {fh['stop']} stop, {fh['neither']} neither)")
+    for n in r["notes"]:
+        print(f"note: {n}")
+
+
+def cmd_seasonality(st: Settings, args) -> None:
+    from .explore.compare import MONTHS, CompareError, seasonality
+    try:
+        s = seasonality(st, symbol=args.symbol, sector=args.sector)
+    except CompareError as e:
+        sys.exit(str(e))
+    print(f"Seasonality: {s['label']} ({s['first']} to {s['last']})")
+    print("Year  " + " ".join(f"{m:>6}" for m in MONTHS) + "   Year")
+    for y in s["years"]:
+        print(f"{y['year']}  " + " ".join("     –" if y[m] is None else f"{y[m]:>+6.1f}" for m in MONTHS) + f" {y['year_ret']:>+6.1f}")
+    print("Avg   " + " ".join("     –" if m["avg"] is None else f"{m['avg']:>+6.1f}" for m in s["months"]))
+    print("Up %  " + " ".join("     –" if m["up_pct"] is None else f"{m['up_pct']:>6.0f}" for m in s["months"]))
+    print(s["note"])
+
+
+def cmd_compare_stocks(st: Settings, args) -> None:
+    from .explore.compare import CompareError, compare
+    try:
+        c = compare(st, args.symbols, args.period)
+    except CompareError as e:
+        sys.exit(str(e))
+    print(f"{', '.join(c['symbols'])} from {c['start']} to {c['end']}\n")
+    print(f"{'Stock':<12} {'Return':>8} {'Vol':>6} {'Max DD':>8} {'Now DD':>8} {'Deliv':>6} {'Score':>6} Verdict")
+    for r in c["rows"]:
+        deliv = "–" if r["avg_delivery_20d"] is None else f"{r['avg_delivery_20d']:.0f}%"
+        score = "–" if r.get("score") is None else f"{r['score']:.0f}"
+        print(f"{r['symbol']:<12} {_pct(r['total_return_pct']):>8} {(r['volatility_pct'] or 0):>5.0f}% "
+              f"{r['max_drawdown_pct']:>7.1f}% {r['current_drawdown_pct']:>7.1f}% {deliv:>6} {score:>6} {r.get('verdict') or ''}")
+
+
+# ---- replay, Monte Carlo, saved screens ------------------------------------------------------
+
+def cmd_replay_score(st: Settings, args) -> None:
+    from .practice.replay import scorecard
+    s = scorecard(st)
+    if not s["hands"]:
+        print("No practice hands yet. Open the Practice tab in the dashboard (tradeos serve).")
+        return
+    print(f"{s['hands']} hands: {s['buys']} buys (won {s['buy_win_pct'] or 0:.0f}%), {s['avoids']} avoids "
+          f"(right {s['avoid_correct_pct'] or 0:.0f}%)")
+    print(f"Your average buy {_pct(s['your_avg_buy_pct'])} vs buying every hand {_pct(s['baseline_avg_pct'])}: "
+          f"skill {_pct(s['skill_pct'])}. {s['note']}")
+
+
+def cmd_montecarlo(st: Settings, args) -> None:
+    from . import runs
+    from .backtest.montecarlo import monte_carlo
+    try:
+        d = runs.report_dir(st, args.report)
+    except Exception:  # noqa: BLE001
+        sys.exit(f"No report {args.report!r} (tradeos variants or the Results tab list them)")
+    mc = monte_carlo(runs.read_csv(d / "trades.csv"), int(st.section("portfolio").get("max_positions", 5)))
+    if mc["trades"] < 5:
+        sys.exit(mc["note"])
+    a, br, rd = mc["actual"], mc["bootstrap_return"], mc["reshuffle_drawdown"]
+    print(f"{mc['trades']} trades, {mc['runs']} runs (seed {mc['seed']})")
+    print(f"Backtest: return {_pct(a['return_pct'])}, max drawdown {a['max_drawdown_pct']:.1f}%")
+    print(f"Bootstrap return: 5% {_pct(br['p5'])}, median {_pct(br['p50'])}, 95% {_pct(br['p95'])}; "
+          f"chance of a loss {mc['loss_chance_pct']:.0f}%")
+    print(f"Reshuffled drawdown: median {rd['p50']:.1f}%, worst 5% {rd['p5']:.1f}%")
+    for n in mc["notes"]:
+        print(f"note: {n}")
+
+
+def cmd_screen_save(st: Settings, args) -> None:
+    from .screener.custom import ScreenError, save
+    raw = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+    try:
+        p = save(st, json.loads(raw))
+    except (ScreenError, json.JSONDecodeError) as e:
+        sys.exit(f"Not saved: {e}")
+    print(f"Saved screen {p.id} ({p.label}). Run: tradeos screen --preset {p.id}")
+
+
+def cmd_screen_drop(st: Settings, args) -> None:
+    from .screener.custom import drop
+    print("removed" if drop(st, args.id) else f"no saved screen {args.id}")
+
+
+def register(sub) -> dict:
+    s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
+    s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
+    s.add_argument("symbol"); s.add_argument("--source", default="manual"); s.add_argument("--note", default="")
+    s.add_argument("--preview", action="store_true", help="show the size and every gate without placing it")
+    s = sub.add_parser("paper-sell", help="queue a paper sell of an open position (symbol or position id)")
+    s.add_argument("position"); s.add_argument("--note", default="")
+    s = sub.add_parser("paper-cancel", help="cancel a waiting paper order by id")
+    s.add_argument("order")
+    s = sub.add_parser("paper-reset", help="start a fresh paper desk (the old ledger is kept)")
+    s.add_argument("--yes", action="store_true")
+    sub.add_parser("alerts", help="list your alerts and which automatic alerts are on")
+    s = sub.add_parser("alert-add", help="add an alert: price_above, price_below, move, volume, screen_enter, screen_exit")
+    s.add_argument("kind"); s.add_argument("symbol", nargs="?", default="")
+    s.add_argument("--level", type=float); s.add_argument("--pct", type=float); s.add_argument("--ratio", type=float)
+    s.add_argument("--screen"); s.add_argument("--note", default="")
+    s = sub.add_parser("alert-drop", help="remove an alert by id")
+    s.add_argument("id")
+    s = sub.add_parser("inbox", help="unread alerts (from tradeos daily); --check to evaluate now, --read to mark read")
+    s.add_argument("--all", action="store_true"); s.add_argument("--read", action="store_true")
+    s.add_argument("--check", action="store_true"); s.add_argument("--top", type=int, default=50)
+    sub.add_parser("breadth", help="market breadth: advancers, share above 50/200-day, new highs and lows, movers")
+    s = sub.add_parser("next", help="what happened next after days matching conditions, e.g. ret_3d<=-10 deliv_pct>=60")
+    s.add_argument("cond", nargs="*"); s.add_argument("--fields", action="store_true")
+    s.add_argument("--symbols"); s.add_argument("--sector"); s.add_argument("--from", dest="start"); s.add_argument("--to")
+    s.add_argument("--holdout", action="store_true", help="include the held-back research period (logged)")
+    s.add_argument("--cooldown", type=int, default=10)
+    s = sub.add_parser("seasonality", help="month-by-month returns for a stock, a sector (--sector) or the Nifty 50")
+    s.add_argument("symbol", nargs="?"); s.add_argument("--sector")
+    s = sub.add_parser("compare-stocks", help="up to 5 stocks side by side: return, risk, delivery, score")
+    s.add_argument("symbols", nargs="+"); s.add_argument("--period", default="1y", choices=["3m", "6m", "1y", "3y", "5y", "max"])
+    sub.add_parser("replay-score", help="your bar replay practice scorecard (play in the Practice tab)")
+    s = sub.add_parser("montecarlo", help="Monte Carlo on a backtest report's trades (reshuffle and bootstrap)")
+    s.add_argument("report")
+    s = sub.add_parser("screen-save", help="save your own screen from a JSON file (or - for stdin); used by /screen")
+    s.add_argument("file")
+    s = sub.add_parser("screen-drop", help="remove one of your saved screens")
+    s.add_argument("id")
+    return {
+        "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
+        "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,
+        "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "seasonality": cmd_seasonality,
+        "compare-stocks": cmd_compare_stocks, "replay-score": cmd_replay_score, "montecarlo": cmd_montecarlo,
+        "screen-save": cmd_screen_save, "screen-drop": cmd_screen_drop,
+    }
+
+
+def daily_hook(st: Settings) -> None:
+    """Run after the rest of tradeos daily: advance the paper desk, then collect alerts."""
+    from .paper import desk
+    if desk._path(st).exists():
+        r = desk.update(st)
+        for e in r["events"]:
+            print(f"paper: {e['text']}")
+        if not r["events"]:
+            print(f"paper desk: {r['processed']} new session(s), no fills or exits")
+    from .alerts import inbox
+    r = inbox.run(st)
+    print(f"inbox: {len(r['new'])} new alert(s), {r['unread']} unread" + (f", {r['telegram_sent']} sent to Telegram" if r["telegram_sent"] else ""))
+    for i in r["new"][:15]:
+        print(f"  {i['title']}")

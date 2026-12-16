@@ -17,6 +17,28 @@ import { Watchlist } from './pages/Watchlist'
 import { Journal } from './pages/Journal'
 import { Patterns } from './pages/Patterns'
 import { YouTube } from './pages/YouTube'
+import { Inbox } from './pages/Inbox'
+import { Paper } from './pages/Paper'
+import { Market } from './pages/Market'
+import { Explore } from './pages/Explore'
+import { Practice } from './pages/Practice'
+import { CommandBar, type Command } from './components/CommandBar'
+import { api2 } from './api2'
+
+const TABS = [
+  { id: 'inbox', label: 'Inbox' }, { id: 'paper', label: 'Paper desk' }, { id: 'market', label: 'Market' },
+  { id: 'results', label: 'Results' }, { id: 'run', label: 'Run' }, { id: 'watchlist', label: 'Watchlist' },
+  { id: 'journal', label: 'Journal' }, { id: 'youtube', label: 'YouTube' }, { id: 'portfolio', label: 'Portfolio' },
+  { id: 'screener', label: 'Screener' }, { id: 'sectors', label: 'Sectors' }, { id: 'patterns', label: 'Patterns' },
+  { id: 'radar', label: 'Radar' }, { id: 'explore', label: 'Explore' }, { id: 'practice', label: 'Practice' },
+  { id: 'stock', label: 'Stock lookup' }, { id: 'quality', label: 'Data quality' }, { id: 'data', label: 'Setup' },
+]
+
+function setParam(key: string, value: string) {
+  const params = new URLSearchParams(window.location.search)
+  params.set(key, value)
+  window.history.replaceState(null, '', `?${params.toString()}`)
+}
 
 export default function App() {
   const [tab, setTab] = useUrlState('tab', 'results')
@@ -26,6 +48,25 @@ export default function App() {
   const [status, setStatus] = useState<DataStatus | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
+  const [unread, setUnread] = useState(0)
+  const [ctx, setCtx] = useState({ symbol: '', nav: 0 })
+  const loadUnread = useCallback(() => { api2.inbox().then((i) => setUnread(i.unread)).catch(() => {}) }, [])
+  useEffect(() => { loadUnread() }, [loadUnread, tab])
+
+  const onCommand = useCallback((c: Command) => {
+    if (c.kind === 'tab') { setTab(c.tab); return }
+    const sym = c.symbol
+    const go: Record<string, () => void> = {
+      lookup: () => { setStock(sym); setTab('stock') },
+      compare: () => { setParam('explore', 'compare'); setParam('cmp', sym); setTab('explore') },
+      season: () => { setParam('explore', 'season'); setTab('explore') },
+      buy: () => setTab('paper'),
+      alert: () => setTab('inbox'),
+      replay: () => setTab('practice'),
+    }
+    setCtx((x) => ({ symbol: sym, nav: x.nav + 1 }))
+    go[c.action]?.()
+  }, [setTab, setStock])
 
   const refresh = useCallback(async () => {
     try {
@@ -47,6 +88,7 @@ export default function App() {
     return () => window.removeEventListener('focus', onFocus)
   }, [refresh])
 
+  const open = (s: string) => { setStock(s); setTab('stock') }
   const selected = report || reports?.[0]?.id || null
   const canRunReal = !!status && status.price_symbols > 0 && status.constituents > 0
 
@@ -59,22 +101,11 @@ export default function App() {
             heading={<TopNavHeading heading="Trade OS" />}
             centerContent={
               <TabList value={tab} onChange={setTab} aria-label="Sections">
-                <Tab value="results" label="Results" />
-                <Tab value="run" label="Run" />
-                <Tab value="watchlist" label="Watchlist" />
-                <Tab value="journal" label="Journal" />
-                <Tab value="youtube" label="YouTube" />
-                <Tab value="portfolio" label="Portfolio" />
-                <Tab value="screener" label="Screener" />
-                <Tab value="sectors" label="Sectors" />
-                <Tab value="patterns" label="Patterns" />
-                <Tab value="radar" label="Radar" />
-                <Tab value="stock" label="Stock lookup" />
-                <Tab value="quality" label="Data quality" />
-                <Tab value="data" label="Setup" />
+                {TABS.map((t) => <Tab key={t.id} value={t.id} label={t.id === 'inbox' && unread ? `Inbox (${unread})` : t.label} />)}
               </TabList>
             }
-            endContent={<Token label="Paper only" size="sm" color="yellow" description="Trade OS never places a real order" />}
+            endContent={<span className="flex items-center gap-2"><CommandBar tabs={TABS} onCommand={onCommand} />
+              <Token label="Paper only" size="sm" color="yellow" description="Trade OS never places a real order" /></span>}
           />
         </div>
       </div>
@@ -94,8 +125,13 @@ export default function App() {
         {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'youtube' && <YouTube onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'patterns' && <Patterns onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
-        {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
+        {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} onPaperBuy={(s) => onCommand({ kind: 'stock', symbol: s, action: 'buy' })} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
+        {tab === 'inbox' && <Inbox key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} onChange={loadUnread} />}
+        {tab === 'paper' && <Paper key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
+        {tab === 'market' && <Market onOpenStock={open} />}
+        {tab === 'explore' && <Explore key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
+        {tab === 'practice' && <Practice key={ctx.nav} initialSymbol={ctx.symbol} />}
         {tab === 'quality' && <Quality />}
         {tab === 'data' && <Data status={status} error={serverError} />}
       </main>

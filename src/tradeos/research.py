@@ -157,6 +157,15 @@ def checklist(st: Settings, summary: dict, trades: pd.DataFrame, meta: dict) -> 
                            f"t-stat {t:.2f} on daily returns" + (" (2 or more is the usual bar)." if t >= 2
                                                                   else ": below 2, this could easily be luck.")))
 
+    if n >= 5:
+        from .backtest.montecarlo import monte_carlo
+        mc = monte_carlo(trades, int(st.section("portfolio").get("max_positions", 5)))
+        loss = mc["loss_chance_pct"]
+        items.append(_item("monte_carlo", "Survives reshuffled trades", "pass" if loss <= 10 else "warn",
+                           f"Resampling the trades 1,000 times: {loss:.0f}% of runs lost money; drawdown in 95% of "
+                           f"reshuffles was no worse than {mc['reshuffle_drawdown']['p5']:.1f}%."
+                           + ("" if loss <= 10 else " The result depends on a few lucky trades.")))
+
     vc = variant_counts(st, strategy, synthetic)
     label = BY_ID[strategy].label if strategy in BY_ID else strategy
     items.append(_item("variants", "Every variant tried is disclosed", "warn" if vc["distinct"] >= 20 else "info",

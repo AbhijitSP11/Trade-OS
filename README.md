@@ -134,6 +134,25 @@ The research is measurement, not advice: returns, trend, range position, liquidi
 "down 7% or more from your buy price" (the swing stop rule, for reference) or "more than 20% of the portfolio".
 Your statement, snapshots and reports never leave your computer and are git-ignored.
 
+## Paper desk, inbox and market tools
+
+All on stored end-of-day data, paper only.
+
+- **Paper desk** (`tradeos paper`, `paper-buy SYMBOL [--preview]`, `paper-sell`, `paper-cancel`, `paper-reset --yes`):
+  orders fill at the next open plus slippage, through the same risk rules as the backtester (position size,
+  max positions, 30% sector cap, 7% stop, 20% target, 40-session time exit). Buy from Stock lookup, Radar or the
+  command bar. Each `tradeos daily` moves the desk forward.
+- **Inbox and alerts** (`tradeos inbox`, `alerts`, `alert-add`, `alert-drop`): your price, move, volume and
+  screen alerts, plus automatic ones from the paper desk, watchlist, radar and journal. Telegram is optional.
+- **Market** tab (`tradeos breadth`): advancers/decliners, share above the 50 and 200-day averages, new highs and
+  lows, and a Nifty 500 heatmap by sector.
+- **Explore** tab: "what happened next" after days that match your conditions (`tradeos next "ret_3d<=-10"`),
+  seasonality (`tradeos seasonality`) and compare up to 5 stocks (`tradeos compare-stocks`).
+- **Practice** tab: bar replay on a random past chart, optionally blind; scored against buying every hand.
+- **Monte Carlo** on any backtest (Results tab, `tradeos montecarlo REPORT`), also in the checklist.
+- **/screen** in Claude Code turns a plain-English screen into a saved screen (`screen-save`, `screen-drop`).
+- **Command bar**: press `/` or Ctrl+K, type a symbol, then DES, CMP, SEAS, BUY, ALRT or REPLAY.
+
 ## First real backtest
 
 Steps 1 and 4 are the paid Dhan route (`ENABLE_DHAN=true`). On the free route, replace them with

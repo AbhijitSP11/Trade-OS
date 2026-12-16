@@ -305,7 +305,7 @@ export interface ScreenRow extends Record<string, unknown> {
 }
 
 export type ScreenCondition = { field: string; op: '>=' | '<=' | '=='; value: number | boolean }
-export type ScreenPreset = { id: string; label: string; description: string; sort: string; descending: boolean; conditions: ScreenCondition[] }
+export type ScreenPreset = { id: string; label: string; description: string; sort: string; descending: boolean; conditions: ScreenCondition[]; custom?: boolean }
 export type Screener = { date: string | null; presets: ScreenPreset[]; rows: ScreenRow[] }
 
 export type Leader = { symbol: string; ret: number } | null
