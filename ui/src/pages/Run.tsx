@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { DateInput } from '@astryxdesign/core/DateInput'
@@ -67,6 +68,9 @@ export function Run({ canRunReal, onDone }: { canRunReal: boolean; onDone: (id: 
   const busy = !!job?.running
 
   return (
+    <div className="space-y-4">
+    <PageHeader eyebrow="Strategy" title="Run a backtest"
+                description="Test a strategy on past Nifty 500 data with point-in-time index membership, real costs and the same exits as the paper desk. Results open in Backtest results." />
     <div className="grid gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
       <Panel title="Run a backtest" note="Simulation only">
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); run() }}>
@@ -125,6 +129,7 @@ export function Run({ canRunReal, onDone }: { canRunReal: boolean; onDone: (id: 
           </p>
         </Panel>
       </div>
+    </div>
     </div>
   )
 }

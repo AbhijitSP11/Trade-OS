@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Button } from '@astryxdesign/core/Button'
@@ -8,11 +9,11 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { api, type GroupStat, type RuleStat, type RulebookRun, type RulebookRunItem, type CompareJob } from '../api'
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
+import { axis, tooltip } from '../components/Bits'
 
 type ISODate = `${number}${number}${number}${number}-${number}${number}-${number}${number}`
 
-const axis = { stroke: 'var(--color-muted)', tick: { fill: 'var(--color-muted)', fontSize: 12 }, tickLine: false, axisLine: false }
-const tip = { contentStyle: { background: 'var(--color-paper-3)', border: '1px solid var(--color-rule)', borderRadius: 6, fontSize: 13 } }
+const tip = tooltip
 
 /** "How these rules did in the past": replay the rulebook at month-ends and show what followed. */
 export function RulebookTest({ draft, onDraftHandled }: { draft: string | null; onDraftHandled: () => void }) {
@@ -101,7 +102,7 @@ function Result({ r }: { r: RulebookRun }) {
     <div className="space-y-4">
       <p className="text-sm">
         Rulebook <span className="measured">{r.rulebook}</span> replayed at <span className="measured">{r.month_ends}</span> month-ends,
-        {' '}{r.start} to {r.end}, <span className="measured">{r.stocks}</span> stocks, <span className="measured">{r.observations?.toLocaleString('en-IN')}</span> scores.
+        {' '}{r.start} to {fmtDate(r.end)}, <span className="measured">{r.stocks}</span> stocks, <span className="measured">{r.observations?.toLocaleString('en-IN')}</span> scores.
       </p>
       {r.notes?.map((n) => <p key={n} className="text-sm is-muted">Note: {n}</p>)}
 

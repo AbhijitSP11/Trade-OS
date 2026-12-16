@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -9,13 +10,13 @@ import { Token } from '@astryxdesign/core/Token'
 import { api, type CompareCurves, type CompareStrategy, type CompareSummary } from '../api'
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
+import { axis, tooltip } from '../components/Bits'
 
 const COLORS = ['var(--color-series-1)', 'var(--color-series-2)', 'var(--color-series-3)', 'var(--color-series-4)']
 const n = (v: unknown) => (typeof v === 'number' ? v : null)
 const signed = (v: unknown, d = 1) => <span className={`measured ${signClass(n(v))}`}>{pct(n(v), d, true)}</span>
 const plain = (v: unknown, d = 2) => <span className="measured">{num(n(v), d)}</span>
-const axis = { stroke: 'var(--color-muted)', tick: { fill: 'var(--color-muted)', fontSize: 12 }, tickLine: false, axisLine: false }
-const tip = { contentStyle: { background: 'var(--color-paper-3)', border: '1px solid var(--color-rule)', borderRadius: 6, fontSize: 13 } }
+const tip = tooltip
 
 type Row = CompareStrategy & { key: string }
 
@@ -74,7 +75,7 @@ export function Compare({ id }: { id: string }) {
       ))}
 
       <Panel title="Strategies side by side"
-             note={`Same stocks, costs, sizing and exits; only the entry differs. ${s.start} to ${s.end}, default settings.`} bodyClassName="p-2">
+             note={`Same stocks, costs, sizing and exits; only the entry differs. ${fmtDate(s.start)} to ${fmtDate(s.end)}, default settings.`} bodyClassName="p-2">
         <Table data={rows} columns={cols} idKey="key" density="compact" verticalAlign="middle" />
         <p className="px-2 pt-3 text-sm is-muted max-w-[90ch]">
           Walk-forward: every {s.test_months} months, the setting with the best Sharpe over the previous {s.train_years} years is

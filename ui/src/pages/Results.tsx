@@ -1,3 +1,6 @@
+import { PrintButton, PrintCover } from '../components/Print'
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useEffect, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Selector } from '@astryxdesign/core/Selector'
@@ -78,10 +81,20 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Backtest results</h1>
-        <Selector label="Report" isLabelHidden options={options} value={selected ?? undefined} onChange={(v) => v && onSelect(v)} width={360} size="sm" />
-      </div>
+      <PageHeader eyebrow="Strategy" title="Backtest results"
+                  description="How a strategy would have done on past Nifty 500 data, after costs, against the Nifty 50 Total Returns Index, with the checks that catch luck and overfitting."
+                  actions={<>
+              {selected && <PrintButton file={`${options.find((o) => o.value === selected)?.label ?? 'Backtest'} report`} />}
+              <Selector label="Report" isLabelHidden options={options} value={selected ?? undefined} onChange={(v) => v && onSelect(v)} width={360} size="sm" />
+            </>} />
+      {current && (
+        <PrintCover kind={isCompare ? 'Strategy comparison' : 'Backtest report'}
+                    title={options.find((o) => o.value === selected)?.label ?? 'Backtest'}
+                    subtitle={`${fmtDate(current.start)} to ${fmtDate(current.end)} · Nifty 500, point-in-time membership, after costs${current.used_holdout ? ' · includes the held-back period' : ''}`}
+                    facts={!isCompare && s ? [['Return a year', pct(s.cagr_pct)], ['Nifty 50 TRI', pct(s.benchmark_cagr_pct)], ['Worst fall', pct(s.max_drawdown_pct)],
+                      ['Sharpe', num(s.sharpe)], ['Trades', String(s.trades)], ['Won', pct(s.win_rate_pct, 0)], ['Ended with', lakhs(s.end_equity)]] : [['Report', current.id]]}
+                    note={current.synthetic ? 'SYNTHETIC DEMO DATA: random walks, not real stocks. Figures only show the engine works.' : 'Past results on stored data. They do not promise future returns.'} />
+      )}
 
       {isCompare && selected ? <Compare id={selected} /> : <>
       {current?.synthetic && (
@@ -102,7 +115,7 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
                 <span className="panel-note">
                   <span className="legend-swatch" style={{ borderColor: 'var(--color-cool)' }} />Strategy
                   <span className="legend-swatch ml-3" style={{ borderColor: 'var(--color-muted)', borderTopStyle: 'dashed' }} />Nifty 50 TRI
-                  <span className="ml-3 measured">{s.start} to {s.end}</span>
+                  <span className="ml-3 measured">{fmtDate(s.start)} to {fmtDate(s.end)}</span>
                 </span>
               </div>
               <EquityChart data={data.equity} />

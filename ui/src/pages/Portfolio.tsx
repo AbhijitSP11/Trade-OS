@@ -1,3 +1,6 @@
+import { fmtDate } from '../format'
+import { PageHeader, EmptyGuide } from '../components/ui'
+import { Briefcase } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
@@ -6,7 +9,6 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { api, type Holding, type Portfolio as PortfolioData } from '../api'
 import { Panel } from '../components/Panel'
@@ -34,7 +36,7 @@ function columns(onOpenStock: (s: string) => void): TableColumn<Holding>[] {
     { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 170 }), sortable: true, renderCell: (h) => (
       <div className="min-w-0">
         {h.symbol
-          ? <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(h.symbol!)}>{h.symbol}</button>
+          ? <button type="button" className="link-sym" onClick={() => onOpenStock(h.symbol!)}>{h.symbol}</button>
           : <span className="font-medium is-muted">No NSE symbol</span>}
         <div className="text-xs is-muted truncate">{h.name}</div>
       </div>) },
@@ -102,30 +104,28 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
   const t = data.totals
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[length:var(--text-xl)]">Portfolio</h1>
-          {data.as_of && t && (
-            <p className="measured is-muted mt-1">Statement {data.as_of} · prices to {t.market_date ?? 'statement date'} · stays on this computer</p>
-          )}
-        </div>
-        {data.as_of && (
-          <div className="flex flex-wrap items-end gap-3">
-            {data.snapshots.length > 1 && (
-              <Selector label="Statement date" isLabelHidden size="sm" width={180} value={asOf || data.as_of}
-                        onChange={(v) => setAsOf(v ?? '')}
-                        options={[...data.snapshots].reverse().map((s) => ({ value: s, label: `Statement ${s}` }))} />
-            )}
-            {uploader('input')}
-          </div>
-        )}
-      </div>
+      <PageHeader eyebrow="Today" title="Portfolio"
+                  description="Your real holdings from the broker statement, valued at the latest close and checked every day for trend breaks, big falls and concentration."
+                  meta={data.as_of && t ? [`Statement ${fmtDate(data.as_of)}`, `prices to ${t.market_date ? fmtDate(t.market_date) : 'statement date'}`, 'stays on this computer'] : ['stays on this computer']}
+                  actions={data.as_of ? (
+                    <>
+                      {data.snapshots.length > 1 && (
+                        <Selector label="Statement date" isLabelHidden size="sm" width={180} value={asOf || data.as_of}
+                                  onChange={(v) => setAsOf(v ?? '')}
+                                  options={[...data.snapshots].reverse().map((s) => ({ value: s, label: `Statement ${fmtDate(s)}` }))} />
+                      )}
+                      {uploader('input')}
+                    </>
+                  ) : undefined} />
 
       {upload && <Banner status={upload.status} title={upload.status === 'success' ? 'Statement imported' : 'Could not read that file'} description={upload.text} onDismiss={() => setUpload(null)} />}
 
       {!data.as_of || !t ? (
         <div className="panel p-6 space-y-4">
-          <EmptyState title="No holdings yet" description="Upload your holdings statement. Trade OS matches each stock to NSE by ISIN, then researches it every day from the NSE data you fetch." />
+          <EmptyGuide icon={Briefcase} title="No holdings yet"
+                      steps={['In Groww, download your "Holdings statement for stocks" as .xlsx or .csv.',
+                              'Drop it below. Each stock is matched to NSE by ISIN; nothing leaves this computer.',
+                              'Every evening tradeos daily values it at the latest close and flags trend breaks, big falls and concentration.']} />
           {uploader('dropzone')}
         </div>
       ) : (

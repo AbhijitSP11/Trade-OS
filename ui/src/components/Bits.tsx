@@ -5,16 +5,17 @@ import { pct, signClass } from '../format'
 
 export const axis = {
   stroke: 'var(--color-muted)',
-  tick: { fill: 'var(--color-muted)', fontSize: 12, fontFamily: 'var(--font-outlier)' },
+  tick: { fill: 'var(--color-muted)', fontSize: 11, fontFamily: 'var(--font-outlier)' },
   tickLine: false,
   axisLine: false,
 }
 export const tooltip = {
   contentStyle: {
-    background: 'var(--color-paper-3)', border: '1px solid var(--color-rule)', borderRadius: 6, fontSize: 13,
-    fontFamily: 'var(--font-outlier)', color: 'var(--color-ink)',
+    background: 'var(--color-paper-2)', border: '1px solid var(--color-rule-2)', borderRadius: 8, fontSize: 12,
+    fontFamily: 'var(--font-outlier)', color: 'var(--color-ink)', padding: '8px 10px', fontVariantNumeric: 'tabular-nums',
   },
-  labelStyle: { color: 'var(--color-muted)' },
+  labelStyle: { color: 'var(--color-muted)', fontSize: 11, marginBottom: 4 },
+  itemStyle: { padding: '1px 0' },
   cursor: { stroke: 'var(--color-rule-2)' },
 }
 

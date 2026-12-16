@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useEffect, useState } from 'react'
 import { api2, type Mood } from '../api2'
 import { Panel } from './Panel'
@@ -24,7 +25,7 @@ export function MoodPanel() {
   const t = m.last_test
   const strip = m.series.slice(-120)
   return (
-    <Panel title="Market mood" note={`${m.date} · read before any new buy`}>
+    <Panel title="Market mood" note={`${fmtDate(m.date)} · read before any new buy`}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-2">
@@ -42,7 +43,7 @@ export function MoodPanel() {
           </ul>
           <p className="is-muted">{GATE[m.gate]} Change it in settings.toml [regime].</p>
           <div className="mood-strip" role="img" aria-label="Mood over the last sessions">
-            {strip.map((d) => <span key={d.date} className={`mood-${d.mood}`} title={`${d.date}: ${d.mood}`} />)}
+            {strip.map((d) => <span key={d.date} className={`mood-${d.mood}`} title={`${fmtDate(d.date)}: ${d.mood}`} />)}
           </div>
           <p className="text-xs is-muted">Last {strip.length} sessions: green good, amber caution, red weak.</p>
         </div>
@@ -58,7 +59,7 @@ export function MoodPanel() {
                     <td className="num">{r.trades ?? 0}</td><td className="num">{pct(r.win_rate_pct, 0)}</td></tr>))}
                 </tbody>
               </table>
-              <p className="text-xs is-muted mt-1">{t.strategy} strategy, {t.start} to {t.end}, tested {t.tested_at.slice(0, 10)}
+              <p className="text-xs is-muted mt-1">{t.strategy} strategy, {fmtDate(t.start)} to {fmtDate(t.end)}, tested {t.tested_at.slice(0, 10)}
                 {t.synthetic ? ' · SYNTHETIC DATA, not real stocks' : ''}. Keep a gate only if it cuts the worst fall without giving up most of the return.</p>
             </div>
           )}

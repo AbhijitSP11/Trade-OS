@@ -1,3 +1,7 @@
+import { axis } from '../components/Bits'
+import { axisDate } from '../format'
+import { PageHeader } from '../components/ui'
+import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -58,10 +62,9 @@ export function Sectors({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Sector map</h1>
-        <span className="measured is-muted">{data.sectors.length} Nifty 500 sectors · close of {data.date}</span>
-      </div>
+      <PageHeader eyebrow="Research" title="Sector map"
+                  description="Which sectors lead and lag the Nifty 50 over a day, a week, a month and three months, and the stocks driving each one."
+                  meta={[`${data.sectors.length} Nifty 500 sectors`, `close of ${fmtDate(data.date)}`]} />
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         <SegmentedControl label="Period" size="sm" value={p.id} onChange={setPeriod}>
@@ -105,7 +108,7 @@ export function Sectors({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
       <SectorDrill key={sector} sector={sector} period={p} onOpenStock={onOpenStock} />
 
-      <p className="text-sm is-muted max-w-[80ch]">
+      <p className="footnote">
         Sectors are the industry labels in the Nifty 500 list, and use today's members. Returns are NSE closing prices adjusted
         for splits, with invalid rows left out. {b?.source}. A strong sector is a place to look, not a buy signal.
       </p>
@@ -149,7 +152,7 @@ function SectorDrill({ sector, period, onOpenStock }: { sector: string; period: 
   const cols = useMemo<TableColumn<ScreenRow>[]>(() => [
     { key: 'symbol', header: 'Stock', width: proportional(1.5, { minWidth: 180 }), sortable: true, renderCell: (r) => (
       <div className="min-w-0">
-        <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
+        <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
         {r.in_portfolio && <span className="ml-2"><Token label="Held" size="sm" color="blue" /></span>}
         <div className="text-xs is-muted truncate">{r.company}</div>
       </div>) },
@@ -168,7 +171,7 @@ function SectorDrill({ sector, period, onOpenStock }: { sector: string; period: 
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={d.series} margin={{ left: 0, right: 16, top: 8, bottom: 0 }}>
             <CartesianGrid vertical={false} stroke="var(--color-rule)" />
-            <XAxis dataKey="date" stroke="var(--color-muted)" fontSize={12} minTickGap={48} />
+            <XAxis dataKey="date" {...axis} minTickGap={48} tickFormatter={axisDate('short')} />
             <YAxis domain={['auto', 'auto']} stroke="var(--color-muted)" fontSize={12} width={44} />
             <ReferenceLine y={100} stroke="var(--color-rule-2)" />
             <Tooltip formatter={(v) => Number(v).toFixed(1)} contentStyle={{ background: 'var(--color-paper-2)', border: '1px solid var(--color-rule)' }} />

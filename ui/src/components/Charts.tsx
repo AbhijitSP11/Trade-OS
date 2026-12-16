@@ -1,25 +1,8 @@
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { EquityPoint } from '../api'
 import { lakhs } from '../format'
+import { axis, tooltip } from './Bits'
 
-const axis = {
-  stroke: 'var(--color-muted)',
-  tick: { fill: 'var(--color-muted)', fontSize: 12, fontFamily: 'var(--font-outlier)' },
-  tickLine: false,
-  axisLine: false,
-}
-const tooltip = {
-  contentStyle: {
-    background: 'var(--color-paper-3)',
-    border: '1px solid var(--color-rule)',
-    borderRadius: 6,
-    fontSize: 13,
-    fontFamily: 'var(--font-outlier)',
-    color: 'var(--color-ink)',
-  },
-  labelStyle: { color: 'var(--color-muted)' },
-  cursor: { stroke: 'var(--color-rule-2)' },
-}
 const year = (d: string) => d.slice(0, 4)
 
 export function EquityChart({ data }: { data: EquityPoint[] }) {

@@ -1,3 +1,7 @@
+import { EmptyGuide } from '../components/ui'
+import { BellRing } from 'lucide-react'
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useCallback, useEffect, useState } from 'react'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -6,7 +10,6 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { api2, type AlertsData, type InboxItem } from '../api2'
 import { Panel } from '../components/Panel'
 
@@ -41,10 +44,9 @@ export function Inbox({ onOpenStock, onChange, initialSymbol = '' }: { onOpenSto
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Inbox</h1>
-        <span className="measured is-muted">{unread.length} unread · checked after each tradeos daily</span>
-      </div>
+      <PageHeader eyebrow="Today" title="Inbox"
+                  description="Your alerts in one place: price levels you set, paper desk fills and exits, watchlist verdict changes, new radar setups and journal grades."
+                  meta={[`${unread.length} unread`, 'checked after each tradeos daily']} />
 
       <Panel title={showRead ? 'All alerts' : 'Unread alerts'} note="Newest first">
         <div className="flex flex-wrap gap-2 pb-3">
@@ -55,12 +57,13 @@ export function Inbox({ onOpenStock, onChange, initialSymbol = '' }: { onOpenSto
           <Button label={showRead ? 'Show unread only' : 'Show read too'} size="sm" variant="secondary" onClick={() => setShowRead(!showRead)} />
         </div>
         {shown.length === 0
-          ? <EmptyState title="Nothing new" description="Alerts you set below, paper desk fills and exits, watchlist verdict changes, radar setups and journal hits land here." />
+          ? <EmptyGuide icon={BellRing} title="You're all caught up"
+                        text="Alerts you set below, paper desk fills and exits, watchlist verdict changes, new radar setups and journal grades land here after each tradeos daily." />
           : (
             <ul className="divide-y divide-[var(--color-rule)]">
               {shown.map((i) => (
                 <li key={i.id} className={`flex flex-wrap items-start gap-3 py-2 ${i.read ? 'opacity-60' : ''}`}>
-                  <span className="measured is-muted w-24 shrink-0">{i.date}</span>
+                  <span className="measured is-muted w-24 shrink-0">{fmtDate(i.date)}</span>
                   <Token label={i.source} size="sm" color={SOURCE[i.source] ?? 'gray'} />
                   <span className="min-w-0 flex-1">
                     {i.symbol ? <button type="button" className="text-left hover:underline" onClick={() => onOpenStock(i.symbol as string)}>{i.title}</button> : i.title}

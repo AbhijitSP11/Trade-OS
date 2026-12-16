@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/ui'
+import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
@@ -65,7 +67,7 @@ function columns(onOpenStock: (s: string) => void, extra: ScreenField[]): TableC
   return [
     { key: 'symbol', header: 'Stock', width: proportional(1.5, { minWidth: 180 }), sortable: true, renderCell: (r) => (
       <div className="min-w-0">
-        <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
+        <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
         {r.in_portfolio && <span className="ml-2"><Token label="Held" size="sm" color="blue" /></span>}
         <div className="text-xs is-muted truncate">{r.company || r.sector || ''}</div>
       </div>) },
@@ -184,10 +186,9 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
   const csvCols = ['symbol', 'company', 'sector', ...BASE_COLS, ...shownExtra.map((f) => f.id)]
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Screener</h1>
-        <span className="measured is-muted">{data.rows.length.toLocaleString('en-IN')} stocks with data · close of {data.date}</span>
-      </div>
+      <PageHeader eyebrow="Research" title="Screener"
+                  description="Filter the Nifty 500 by price, trend, momentum, volume and company numbers. Start from a preset, add your own filters, save the screen."
+                  meta={[`${data.rows.length.toLocaleString('en-IN')} stocks with data`, `close of ${fmtDate(data.date)}`]} />
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Screens">
         {presetOptions.map((p) => (
@@ -265,7 +266,7 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
                    limit={limit} onMore={() => setLimit(limit + 200)} onOpenStock={onOpenStock} extra={shownExtra} />
         )}
       </Panel>
-      <p className="text-sm is-muted max-w-[80ch]">
+      <p className="footnote">
         Indicators use NSE closing prices, adjusted for splits, with invalid rows left out. RSI is 14-day (Wilder), MACD is 12/26/9,
         Supertrend is 10/3, relative strength compares returns with the Nifty 50. "Crosses" means it happened at today's close.
         Weekly fields group days into weeks ending Friday. Delivery % needs NSE's full bhavcopy rows, and company numbers come from

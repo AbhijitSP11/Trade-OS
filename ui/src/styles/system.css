@@ -1,0 +1,209 @@
+/* Trade OS design system, layer 2: the pieces every screen shares.
+ * Loaded unlayered after index.css so it wins over Astryx's own layers.
+ *
+ * Rules of the system
+ * - One type scale (tokens.css): 26 page title, 16 panel title, 14 body, 13 tables, 12 captions, 11 column labels.
+ * - Numbers are tabular and right-aligned; up is green, down is red, nothing else is green or red.
+ * - Every panel says what it shows (title) and how to read it (note or InfoTip), never in long paragraphs.
+ * - Key numbers sit in a StatGrid at the top of a screen; details below.
+ */
+
+/* ---------- Shell ---------- */
+.app { background: linear-gradient(to right, var(--color-sidebar) var(--sidebar-w), transparent 0); }
+@media (max-width: 60rem) { .app { background: none; } }
+.status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-inline-end: 6px; vertical-align: 1px; background: var(--color-muted); }
+.status-dot.is-ok { background: var(--color-ok); } .status-dot.is-warn { background: var(--color-amber); } .status-dot.is-bad { background: var(--color-bad); }
+main.shell { padding-block: var(--space-lg) var(--space-xl); }
+
+/* ---------- Page header ---------- */
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-sm) var(--space-lg);
+  padding-bottom: var(--space-md); margin-bottom: var(--space-2xs); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.page-head-text { min-width: 0; display: grid; gap: 6px; }
+.page-eyebrow { font-size: var(--text-2xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted); }
+.page-title { font-size: var(--text-display); font-weight: 650; letter-spacing: -0.022em; line-height: 1.15; max-width: none; }
+.page-desc { font-size: var(--text-md); line-height: 1.5; color: var(--color-ink-2); max-width: 82ch; }
+.page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-sm); font-size: var(--text-xs); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.page-meta > * + *::before { content: ""; display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: var(--color-rule-2); margin-inline-end: var(--space-sm); vertical-align: middle; }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+/* Old page headers (h1 + note row) get the same look until each page moves to PageHeader. */
+main h1 { font-size: var(--text-display) !important; font-weight: 650; letter-spacing: -0.022em; line-height: 1.15; }
+
+/* ---------- Panels ---------- */
+.panel-head { min-height: 46px; padding: 10px var(--space-md); gap: var(--space-md); flex-wrap: wrap; }
+.panel-title { font-size: var(--text-section); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.panel-note { font-size: var(--text-xs); line-height: 1.45; text-align: end; max-width: 70ch; }
+.panel-body { padding: var(--space-md); }
+.panel-foot { padding: 10px var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-xs); color: var(--color-muted); line-height: 1.5; }
+.section-label { font-size: var(--text-2xs); font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--color-muted); }
+/* Long explanatory paragraphs under a screen read as footnotes, not body copy. */
+main p.text-xs.is-muted, main .footnote { font-size: var(--text-xs); line-height: 1.55; color: var(--color-muted); max-width: 110ch; }
+
+/* ---------- Key numbers ---------- */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); gap: var(--rule-hair);
+  background: var(--color-rule); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--shadow-card); }
+.stat-grid.is-flush { border: 0; border-radius: 0; box-shadow: none; }
+.stat { container-type: inline-size; position: relative; display: grid; align-content: start; gap: 4px; padding: 14px var(--space-md); background: var(--color-paper-2); min-width: 0; }
+.stat-label { display: flex; align-items: center; gap: 5px; font-size: var(--text-xs); font-weight: 500; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-value { font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat-value.is-lg { font-size: 1.75rem; }
+.stat-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--text-xs); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.stat.tone-ok { box-shadow: inset 0 2px 0 var(--color-ok); } .stat.tone-bad { box-shadow: inset 0 2px 0 var(--color-bad); }
+.stat.tone-warn { box-shadow: inset 0 2px 0 var(--color-amber); } .stat.tone-cool { box-shadow: inset 0 2px 0 var(--color-cool); }
+.stat-spark { position: absolute; inset-inline-end: var(--space-md); bottom: 14px; width: 72px; height: 24px; opacity: 0.9; }
+@container (max-width: 230px) { .stat-spark { display: none; } }
+/* The older Reading tiles get the same look */
+.reading-s { font-size: 1.375rem; font-weight: 650; }
+.label { font-size: var(--text-xs); }
+
+.delta { display: inline-flex; align-items: center; gap: 2px; padding: 1px 6px; border-radius: 4px; font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+.delta.is-ok { background: var(--color-ok-soft); color: var(--color-ok); } .delta.is-bad { background: var(--color-bad-soft); color: var(--color-bad); }
+.delta.is-flat { background: var(--color-paper-3); color: var(--color-muted); }
+
+/* ---------- Help tips: a small (i) that explains a term on hover or focus ---------- */
+.info-tip { position: relative; display: inline-grid; place-items: center; width: 15px; height: 15px; flex: none; border-radius: 50%;
+  color: var(--color-muted); cursor: help; vertical-align: -2px; background: none; border: 0; padding: 0; }
+.info-tip svg { width: 13px; height: 13px; }
+.info-tip:hover, .info-tip:focus-visible { color: var(--color-ink); }
+.info-tip-pop { position: absolute; z-index: var(--z-tooltip); inset-block-end: calc(100% + 8px); inset-inline-start: 50%; translate: -50% 4px;
+  width: max-content; max-width: 300px; padding: 8px 10px; border-radius: 8px; background: var(--color-ink); color: var(--color-paper);
+  font-size: var(--text-xs); font-weight: 400; line-height: 1.5; text-align: start; white-space: normal; letter-spacing: 0; text-transform: none;
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-micro), translate var(--dur-micro); box-shadow: var(--shadow-pop); }
+.info-tip:hover .info-tip-pop, .info-tip:focus-visible .info-tip-pop { opacity: 1; translate: -50% 0; }
+
+/* ---------- Guided empty states ---------- */
+.empty-guide { display: grid; justify-items: start; gap: var(--space-sm); padding: var(--space-lg) var(--space-md); }
+.empty-guide-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--color-accent-soft); color: var(--color-accent); }
+.empty-guide-icon svg { width: 18px; height: 18px; }
+.empty-guide-title { font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
+.empty-guide-text { font-size: var(--text-md); color: var(--color-ink-2); max-width: 70ch; line-height: 1.5; }
+.empty-steps { display: grid; gap: 8px; margin: 2px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.empty-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: var(--text-md); color: var(--color-ink-2); counter-increment: step; }
+.empty-steps li::before { content: counter(step); display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule-2); font-size: var(--text-2xs); font-weight: 600; color: var(--color-ink); }
+.empty-steps code, .cmd { font-family: var(--font-code); font-size: 0.92em; padding: 1px 5px; border-radius: 4px; background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule); color: var(--color-ink); }
+
+/* ---------- Data tables (Astryx Table and .data-table share one look) ---------- */
+.astryx-table, .data-table { font-size: var(--text-sm); }
+/* Tabular figures only where numbers line up (num/measured cells): Inter also widens hyphens under tnum. */
+.astryx-table-header-cell, .data-table th {
+  font-size: var(--text-xs) !important; font-weight: 600 !important; letter-spacing: 0;
+  color: var(--color-muted) !important; background: var(--color-paper-2); white-space: nowrap; }
+.astryx-table-header-cell [dir] { line-height: 1.25; }
+.astryx-table-header-cell .astryx-icon { opacity: 0.3; }
+.astryx-table-header-cell:hover .astryx-icon, .astryx-table-header-cell[aria-sort] .astryx-icon { opacity: 1; }
+.astryx-table tbody .astryx-table-row:nth-child(even), .data-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--color-paper-3) 45%, transparent); }
+.astryx-table tbody .astryx-table-row:hover, .data-table tbody tr:hover { background: var(--color-paper-3); }
+.astryx-table td, .data-table td { line-height: 1.4; }
+.data-table th { padding-block: 10px; }
+.data-table td { padding-block: 8px; vertical-align: middle; }
+/* Cells */
+.cell-sym { display: grid; min-width: 0; line-height: 1.25; }
+.cell-sym b, .cell-sym > :first-child { font-weight: 600; color: var(--color-ink); }
+.cell-sym small, .cell-sym > :nth-child(2) { font-size: var(--text-xs); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 46ch; font-size: var(--text-xs); line-height: 1.45; color: var(--color-ink-2); }
+.cell-bar { display: grid; grid-template-columns: 34px minmax(40px, 1fr); align-items: center; gap: 8px; min-width: 96px; }
+.cell-bar-track { display: block; height: 6px; border-radius: 3px; background: var(--color-paper-3); overflow: hidden; }
+.cell-bar-fill { display: block; height: 100%; border-radius: 3px; background: var(--color-accent); }
+.link-sym { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--color-ink); cursor: pointer; text-align: start; }
+.link-sym:hover { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- Controls ---------- */
+.filter-chip { height: 28px; font-size: var(--text-sm); }
+.page-tab { height: 32px; font-size: var(--text-sm); }
+.page-tabs { margin-top: var(--space-2xs); }
+.stat-chip { font-size: var(--text-xs); padding: 3px 9px; }
+.callout, .note-box { font-size: var(--text-sm); }
+
+/* ---------- Heatmap legend ---------- */
+.heat-legend { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-2xs); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.heat-legend-scale { display: flex; border-radius: 3px; overflow: hidden; }
+.heat-legend-scale span { width: 22px; height: 10px; }
+
+/* ---------- Charts ---------- */
+.chart-frame { position: relative; }
+.recharts-cartesian-axis-tick-value { font-variant-numeric: tabular-nums; }
+.recharts-legend-item-text { font-size: var(--text-xs); }
+.recharts-default-tooltip { box-shadow: var(--shadow-pop); }
+
+/* ---------- PDF reports (Download PDF = browser print, Save as PDF) ---------- */
+.pdf-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding-inline: 12px; border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink); font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
+.pdf-btn svg { width: 15px; height: 15px; }
+.pdf-btn:hover { border-color: var(--color-ink-2); }
+.print-only { display: none; }
+@media print {
+  @page {
+    size: A4; margin: 16mm 13mm 18mm;
+    @bottom-left { content: "Trade OS · Simulation and research only, not investment advice"; font: 7.5pt "Inter Variable", sans-serif; color: #6a6e78; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt "Inter Variable", sans-serif; color: #6a6e78; }
+  }
+  html { font-size: 12.5px; }
+  html, body, .app, [data-astryx-theme] { background: #fff !important; }
+  .sidebar, .topbar, .mobile-tabs, .page-tabs, .no-print, footer.shell, .page-actions, .top-progress, [role="radiogroup"],
+  [role="navigation"], .astryx-button, .pdf-btn, .icon-btn, .filter-chip, .page-tab, .search-trigger, .info-tip,
+  input, select, textarea, .astryx-table-header-cell .astryx-icon { display: none !important; }
+  .link-sym, .cell-sym button { color: inherit !important; }
+  .print-only { display: block; }
+  .app { display: block; }
+  main.shell { max-width: none; padding: 0 !important; }
+  .page-head { display: none; }
+  .panel, .panels, .stat-grid { box-shadow: none !important; border-color: #d9dce1 !important; }
+  .panel, .stat-grid, .chart-frame, figure, .recharts-wrapper, tr { break-inside: avoid; }
+  .panel { border-radius: 6px; }
+  .panel-head { min-height: 0; padding: 7px 12px; background: #f6f7f9 !important; }
+  .panel-body { padding: 10px 12px; }
+  .space-y-4 > * + *, .space-y-5 > * + * { margin-top: 10px !important; }
+  .astryx-table tbody .astryx-table-row:nth-child(even), .data-table tbody tr:nth-child(even) { background: #f6f7f9 !important; }
+  .table-scroll, .astryx-table-scroll-wrapper, .overflow-x-auto { overflow: visible !important; }
+  table { width: 100% !important; min-width: 0 !important; }
+  h1, h2, h3, h4, .panel-head { break-after: avoid; }
+  p, li { orphans: 3; widows: 3; }
+  .print-break { break-before: page; }
+  a { color: inherit !important; text-decoration: none !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  .print-cover { padding-bottom: 12px; margin-bottom: 14px; border-bottom: 2px solid #111; }
+  .print-brand { display: flex; align-items: center; gap: 8px; font-size: 9pt; color: #3c3f47; }
+  .print-mark { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: #111; color: #fff; font-weight: 700; font-size: 9pt; }
+  .print-kind { margin-inline-start: auto; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; font-size: 8pt; color: #3d4bf2; }
+  .print-title { margin-top: 14px; font-size: 22pt; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; max-width: none; color: #0f1115; }
+  .print-subtitle { margin-top: 4px; font-size: 11pt; color: #3c3f47; max-width: none; }
+  .print-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin-top: 12px; }
+  .print-facts dt { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.06em; color: #6a6e78; }
+  .print-facts dd { margin: 1px 0 0; font-size: 10pt; font-weight: 600; color: #0f1115; font-variant-numeric: tabular-nums; }
+  .print-note { margin-top: 10px; font-size: 8.5pt; color: #6a6e78; max-width: none; }
+}
+
+.fresh-pill { display: inline-flex; align-items: center; height: 28px; padding-inline: 10px; border-radius: 999px; font-size: var(--text-xs);
+  color: var(--color-muted); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
+.fresh-pill b { color: var(--color-ink); font-weight: 600; margin-inline-start: 4px; }
+.fresh-pill:hover { border-color: var(--color-rule-2); }
+@media (max-width: 40rem) { .fresh-pill { display: none; } }
+@media print { .print-flow { break-inside: auto !important; } .print-flow .panel-head { break-after: avoid; } .print-flow blockquote, .print-flow li, .print-flow tr { break-inside: avoid; } .print-flow p { orphans: 3; widows: 3; } }
+
+/* While a PDF is being prepared: lay the content out at A4 printable width so charts size themselves for paper. */
+html.print-prep .app { grid-template-columns: 0 695px; }
+html.print-prep .sidebar { visibility: hidden; }
+html.print-prep main.shell { padding-inline: 0; }
+@media print {
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  .stat-value.is-lg { font-size: 1.5rem; }
+  html.print-prep .app { grid-template-columns: minmax(0, 1fr); }
+}
+html.print-prep main .grid { grid-template-columns: minmax(0, 1fr) !important; }
+@media print { main .grid { grid-template-columns: minmax(0, 1fr) !important; } }
+@media print {
+  /* Astryx sizes columns for the screen; on paper let the browser fit every column to the page. */
+  .astryx-table { table-layout: auto !important; }
+  .astryx-table col, .astryx-table th, .astryx-table td { width: auto !important; min-width: 0 !important; max-width: none !important; }
+  .astryx-table td, .astryx-table th { padding: 4px 6px !important; font-size: 8.5pt !important; }
+  .cell-clip { max-width: none; -webkit-line-clamp: 3; }
+}
+@media print {
+  .panel:has(table) { break-inside: auto; }
+  .link-sym, .cell-sym b, .measured, .num { white-space: nowrap; }
+}
+@media print {
+  .astryx-table .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
+  .print-cover ~ .stat-grid { display: none; }
+}

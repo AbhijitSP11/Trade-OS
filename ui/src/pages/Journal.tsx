@@ -1,10 +1,13 @@
+import { EmptyGuide } from '../components/ui'
+import { NotebookPen } from 'lucide-react'
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { Table, pixel, proportional } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { api, type Grade, type JournalData, type NewsData, type ReviewEvent, type ScoreRow, type Signal } from '../api'
 import { Panel } from '../components/Panel'
@@ -34,19 +37,21 @@ export function Journal({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Signals journal</h1>
-        <span className="measured is-muted">{data.signals.length} signals · {data.grades.filter((g) => g.status === 'graded').length} grades done</span>
-      </div>
+      <PageHeader eyebrow="Strategy" title="Signals journal"
+                  description="Every forecast Claude locks in, graded at 3, 6 and 12 months against the Nifty, so you can see whose calls hold up."
+                  meta={[`${data.signals.length} signals`, `${data.grades.filter((g) => g.status === 'graded').length} grades done`]} />
       {data.tampered.length > 0 && (
         <Banner status="error" title="Some entries changed after they were logged" description={data.tampered.join(', ')} collapsible={false} />
       )}
 
       {data.signals.length === 0 ? (
-        <div className="panel py-10">
-          <EmptyState title="No signals yet"
-                      description="In Claude Code, run /predict SYMBOL for a stock on your watchlist. Claude writes a Buy, Hold or Avoid call with 3, 6 and 12 month forecasts, and it is locked here and graded when each period ends." />
-        </div>
+        <Panel>
+          <EmptyGuide icon={NotebookPen} title="No signals yet"
+                      text="The journal is how you find out whether a forecast, a rule or a YouTube channel is worth listening to."
+                      steps={[<>In Claude Code, run <code>/predict SYMBOL</code> for a stock on your watchlist.</>,
+                              'Claude writes a Buy, Hold or Avoid call with 3, 6 and 12 month forecasts; it is locked with a checksum.',
+                              'Each horizon is graded against the Nifty 50 when its trading days pass. Run /review to learn from the results.']} />
+        </Panel>
       ) : (
         <>
           <Scorecard rows={data.scorecard} keyName="source" title="Scorecard by source" />
@@ -61,7 +66,7 @@ export function Journal({ onOpenStock }: { onOpenStock: (s: string) => void }) {
       <Patterns data={data} onOpenStock={onOpenStock} />
       <NewsPanel />
 
-      <p className="text-sm is-muted max-w-[80ch]">
+      <p className="footnote">
         Signals are locked when logged and never change your rule score or verdict. Grading compares each one with the Nifty 50 over the
         same days. Brier score: 0 is perfect, 0.25 is a coin toss. Small samples say little; treat early numbers as leads.
       </p>
@@ -99,9 +104,9 @@ function SignalTable({ rows, onOpenStock }: { rows: Row[]; onOpenStock: (s: stri
     )
   }
   const cols = useMemo<TableColumn<Row>[]>(() => [
-    { key: 'date', header: 'Date', width: pixel(110), renderCell: (r) => <span className="measured">{r.date}</span> },
+    { key: 'date', header: 'Date', width: pixel(110), renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
     { key: 'symbol', header: 'Stock', width: proportional(1, { minWidth: 110 }), renderCell: (r) => (
-      <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
+      <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
     { key: 'source', header: 'Source', width: pixel(110), renderCell: (r) => <span className="text-sm">{r.author || r.source}</span> },
     { key: 'call', header: 'Call', width: pixel(80), renderCell: (r) => <Token label={r.call} size="sm" color={CALL_TOKEN[r.call]} /> },
     { key: 'rule_verdict', header: 'Rules said', width: pixel(130), renderCell: (r) => <span className="text-sm">{r.rule_verdict ?? '–'} {r.rule_score != null && <span className="measured is-muted">({r.rule_score})</span>}</span> },
@@ -157,9 +162,9 @@ function Events({ events, onOpenStock }: { events: ReviewEvent[]; onOpenStock: (
         {events.map((e) => (
           <div key={e.signal_id} className="text-sm">
             <p className="pb-1">
-              <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(e.symbol)}>{e.symbol}</button>
+              <button type="button" className="link-sym" onClick={() => onOpenStock(e.symbol)}>{e.symbol}</button>
               {' '}<Token label={EVENT_LABEL[e.event] ?? e.event} size="sm" color={e.event === 'target_hit' || e.event === 'above_range' ? 'green' : 'red'} />
-              <span className="measured is-muted"> {e.signal_date} → {e.event_date}</span>
+              <span className="measured is-muted"> {fmtDate(e.signal_date)} → {fmtDate(e.event_date)}</span>
             </p>
             {e.changes.length === 0 ? <p className="is-muted">{e.note || 'No snapshot changes recorded.'}</p> : (
               <ul className="space-y-0.5">

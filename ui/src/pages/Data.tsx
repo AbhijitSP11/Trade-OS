@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui'
 import { Table, pixel, proportional } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
 import { Token } from '@astryxdesign/core/Token'
@@ -35,14 +36,13 @@ export function Data({ status, error }: { status: DataStatus | null; error: stri
   const ready = rows.filter((r) => r.ok).length
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Data setup</h1>
-        <span className="measured is-muted">{ready} of {rows.length} ready</span>
-      </div>
+      <PageHeader eyebrow="Sources" title="Data setup"
+                  description="Everything Trade OS needs on this computer, what is loaded, and the command that loads what is missing."
+                  meta={[`${ready} of ${rows.length} inputs ready`]} />
       <Panel bodyClassName="p-2">
         <Table data={rows} columns={columns} idKey="id" density="balanced" verticalAlign="middle" />
       </Panel>
-      <p className="text-sm is-muted max-w-[70ch]">
+      <p className="footnote">
         Run these in PowerShell inside the Trade-OS folder with the virtual environment active. The README lists where each file comes from.
       </p>
     </div>

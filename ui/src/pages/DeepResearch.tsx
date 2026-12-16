@@ -1,3 +1,6 @@
+import { PrintButton, PrintCover } from '../components/Print'
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -49,12 +52,11 @@ export function DeepResearch({ initialSymbol, onOpenStock }: { initialSymbol?: s
 
   return (
     <div className="space-y-5">
-      <Panel title="Deep research" note="Documents → Gemini → verdict">
+      <PageHeader eyebrow="Research" title="Deep research"
+                  description="An analyst-style note on one company from its own filings: annual report, earnings calls, investor deck and credit rating. Every point cites a page, quotes are checked against the PDF, and earlier promises are carried forward."
+                  meta={[`${home.stocks.length} ${home.stocks.length === 1 ? 'company' : 'companies'} researched`, 'Documents → Gemini → verdict']} />
+      <Panel className="no-print" title="Open a company" note="Trade OS keeps only the pages that matter: MD&A, chairman's letter, related parties, contingent liabilities, auditor's report, segments.">
         <div className="space-y-3">
-          <p className="text-sm">Download a company's annual report, recent earnings call transcripts, investor presentation and credit rating report,
-            then add them here. Trade OS keeps only the pages that matter (MD&A, the chairman's letter, related parties, contingent liabilities,
-            the auditor's report, segments) and Gemini reads them next to the prices and Upstox numbers already stored. It checks whether
-            management kept its earlier promises and cites a page for every point.</p>
           <div className="flex flex-wrap items-end gap-2">
             <TextInput label="Stock symbol" size="sm" width={200} value={typed} onChange={setTyped} placeholder="e.g. TATAMOTORS" onEnter={open} />
             <Button label="Open" size="sm" variant="primary" isDisabled={!typed.trim()} onClick={open} />
@@ -327,6 +329,17 @@ function ReportView({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string;
   const outlook = Object.entries(r.outlook).filter(([, v]) => v)
   return (
     <div className="space-y-5">
+      <PrintCover kind="Company research report"
+                  title={r.context.company && r.context.company !== symbol ? `${r.context.company} (${symbol})` : symbol}
+                  subtitle={r.one_line}
+                  facts={[['Verdict', `${VERDICT[r.verdict].label}, ${r.confidence} confidence`],
+                          ['Last close', r.context.close != null ? `₹${r.context.close.toLocaleString('en-IN')} on ${fmtDate(r.context.date)}` : '–'],
+                          ['Your rule score', r.context.rule_score != null ? `${Math.round(r.context.rule_score)} / 100` : '–'],
+                          ['Report written', day(r.created)],
+                          ['Documents read', String(r.docs.length)],
+                          ['Promises kept', r.promise_score.kept_pct == null ? '–' : `${r.promise_score.kept_pct}% of ${r.promise_score.judged}`],
+                          ['Red flags', String(r.red_flags.length)]]}
+                  note="Gemini's reading of the company's own filings, with page references (D1 p.12 = document 1, page 12; the list is at the end). Tables are computed by Trade OS. Not investment advice." />
       <section className="panel">
         <header className="panel-head flex-wrap">
           <div className="min-w-0">
@@ -339,6 +352,7 @@ function ReportView({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string;
           <div className="flex items-center gap-2">
             <Token label={VERDICT[r.verdict].label} color={VERDICT[r.verdict].tone} />
             <span className="text-sm is-muted">{r.confidence} confidence</span>
+            <PrintButton file={`${symbol} research report`} />
           </div>
         </header>
         <div className="panel-body space-y-3">
@@ -537,6 +551,17 @@ function ReportV2({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string; o
 
   return (
     <div className="space-y-5">
+      <PrintCover kind="Company research report"
+                  title={r.context.company && r.context.company !== symbol ? `${r.context.company} (${symbol})` : symbol}
+                  subtitle={r.one_line}
+                  facts={[['Verdict', `${VERDICT[r.verdict].label}, ${r.confidence} confidence`],
+                          ['Last close', r.context.close != null ? `₹${r.context.close.toLocaleString('en-IN')} on ${fmtDate(r.context.date)}` : '–'],
+                          ['Your rule score', r.context.rule_score != null ? `${Math.round(r.context.rule_score)} / 100` : '–'],
+                          ['Report written', day(r.created)],
+                          ['Documents read', String(r.docs.length)],
+                          ['Promises kept', r.promise_score.kept_pct == null ? '–' : `${r.promise_score.kept_pct}% of ${r.promise_score.judged}`],
+                          ['Red flags', String(r.red_flags.length)]]}
+                  note="Gemini's reading of the company's own filings, with page references (D1 p.12 = document 1, page 12; the list is at the end). Tables are computed by Trade OS. Not investment advice." />
       <section className="panel">
         <header className="panel-head flex-wrap">
           <div className="min-w-0">
@@ -549,6 +574,7 @@ function ReportV2({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string; o
           <div className="flex items-center gap-2">
             <Token label={VERDICT[r.verdict].label} color={VERDICT[r.verdict].tone} />
             <span className="text-sm is-muted">{r.confidence} confidence</span>
+            <PrintButton file={`${symbol} research report`} />
           </div>
         </header>
         <div className="panel-body space-y-4">
@@ -575,7 +601,7 @@ function ReportV2({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string; o
         <button type="button" className="filter-chip" onClick={() => jump('docs')}>Documents</button>
       </div>
 
-      <section id="sec-thesis" className="panel scroll-mt-40">
+      <section id="sec-thesis" className="panel scroll-mt-40 print-flow">
         <header className="panel-head"><h2 className="panel-title">Investment thesis</h2><span className="panel-note">Next 3 to 12 months</span></header>
         <div className="panel-body space-y-4">
           {r.thesis && (
@@ -602,7 +628,7 @@ function ReportV2({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string; o
       </section>
 
       {sections.map((s) => (
-        <section key={s.key} id={`sec-${s.key}`} className="panel scroll-mt-40">
+        <section key={s.key} id={`sec-${s.key}`} className="panel scroll-mt-40 print-flow">
           <header className="panel-head flex-wrap">
             <h2 className="panel-title">{s.title}</h2>
             <span className={`panel-note ${s.words < s.min_words * 0.6 ? 'is-warn' : ''}`}

@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/ui'
+import { fmtDate } from '../format'
 import type { TmLevels } from '../components/TimeMachine'
 import { useEffect, useMemo, useState } from 'react'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
@@ -43,10 +45,9 @@ export function Radar({ onOpenStock, onPaperBuy, onTimeMachine }: { onOpenStock:
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Setup radar</h1>
-        <span className="measured is-muted">{data.setups.length} setups forming · close of {data.date}</span>
-      </div>
+      <PageHeader eyebrow="Research" title="Setup radar"
+                  description="Stocks close to a known setup for the next session, with the trigger, stop and target already worked out."
+                  meta={[`${data.setups.length} setups forming`, `close of ${fmtDate(data.date)}`]} />
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Setup types">
         <Button label={`All (${data.setups.length})`} size="sm" variant={kind === ALL ? 'primary' : 'secondary'} onClick={() => setKind(ALL)} />
@@ -65,7 +66,7 @@ export function Radar({ onOpenStock, onPaperBuy, onTimeMachine }: { onOpenStock:
 
       <FollowUp data={data} onOpenStock={onOpenStock} />
 
-      <p className="text-sm is-muted max-w-[80ch]">
+      <p className="footnote">
         Levels to watch, not orders: Trade OS places no trades. The stop is the setup's own low, but never more than the configured
         stop below the trigger; the target is the configured target above it. Each evening's list is saved, and later sessions show
         whether it triggered and which level was reached first (if both in one day, the stop is assumed).
@@ -80,15 +81,15 @@ function SetupTable({ rows, onOpenStock, onPaperBuy, onTimeMachine }: { rows: Ra
   const cols = useMemo<TableColumn<RadarSetup>[]>(() => [
     { key: 'symbol', header: 'Stock', width: proportional(1.5, { minWidth: 180 }), sortable: true, renderCell: (r) => (
       <div className="min-w-0">
-        <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
+        <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
         {r.in_portfolio && <span className="ml-2"><Token label="Held" size="sm" color="blue" /></span>}
         <div className="text-xs is-muted truncate">{r.company || r.sector || ''}</div>
       </div>) },
-    { key: 'paper', header: '', width: pixel(250), renderCell: (r) => (
+    { key: 'paper', header: '', width: pixel(212), renderCell: (r) => (
       <div className="flex gap-2">
-        <Button label="Time Machine" size="sm" variant="secondary"
+        <Button label="Replay" size="sm" variant="secondary" tooltip="Replay this trade 10,000 times in the Time Machine"
                 onClick={() => onTimeMachine?.(r.symbol, { entry: r.trigger, stopPct: (r.trigger - r.stop) / r.trigger, targetPct: r.target / r.trigger - 1 })} />
-        <Button label="Paper buy…" size="sm" variant="secondary" onClick={() => onPaperBuy?.(r.symbol)} />
+        <Button label="Paper buy" size="sm" variant="secondary" onClick={() => onPaperBuy?.(r.symbol)} />
       </div>) },
     { key: 'setup_label', header: 'Setup', width: proportional(1, { minWidth: 160 }), sortable: true, renderCell: (r) => <span className="text-sm">{r.setup_label}</span> },
     { key: 'close', header: 'Close', width: pixel(90), align: 'end', sortable: true, renderCell: (r) => price(r.close) },
@@ -108,9 +109,9 @@ function FollowUp({ data, onOpenStock }: { data: RadarData; onOpenStock: (s: str
   const [limit, setLimit] = useState(30)
   const rows = useMemo(() => data.history.map((r) => ({ ...r, key: `${r.date}-${r.symbol}-${r.setup}` })), [data])
   const cols = useMemo<TableColumn<RadarFollowUp>[]>(() => [
-    { key: 'date', header: 'Radar date', width: pixel(110), renderCell: (r) => <span className="measured">{r.date}</span> },
+    { key: 'date', header: 'Radar date', width: pixel(110), renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
     { key: 'symbol', header: 'Stock', width: proportional(1, { minWidth: 120 }), renderCell: (r) => (
-      <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
+      <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
     { key: 'setup_label', header: 'Setup', width: proportional(1, { minWidth: 160 }), renderCell: (r) => <span className="text-sm">{r.setup_label}</span> },
     { key: 'trigger', header: 'Trigger', width: pixel(90), align: 'end', renderCell: (r) => price(r.trigger) },
     { key: 'status', header: 'Outcome', width: pixel(120), renderCell: (r) => <Token label={r.status} size="sm" color={STATUS_TOKEN[r.status] ?? 'gray'} /> },

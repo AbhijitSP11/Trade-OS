@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useMemo, useState } from 'react'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
@@ -16,9 +17,9 @@ const columns: TableColumn<Trade>[] = [
   { key: 'sector', header: 'Sector', width: proportional(1.6, { minWidth: 140 }), sortable: true,
     renderCell: (t) => <span className="is-muted">{t.sector}</span> },
   { key: 'entry_date', header: 'Bought', width: pixel(116), sortable: true,
-    renderCell: (t) => <span className="measured">{t.entry_date}</span> },
+    renderCell: (t) => <span className="measured">{fmtDate(t.entry_date)}</span> },
   { key: 'exit_date', header: 'Sold', width: pixel(116), sortable: true,
-    renderCell: (t) => <span className="measured">{t.exit_date}</span> },
+    renderCell: (t) => <span className="measured">{fmtDate(t.exit_date)}</span> },
   { key: 'days_held', header: 'Days', width: pixel(72), align: 'end', sortable: true,
     renderCell: (t) => <span className="measured">{t.days_held}</span> },
   { key: 'entry_price', header: 'Buy', width: pixel(104), align: 'end', sortable: true,
