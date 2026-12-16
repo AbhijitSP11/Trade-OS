@@ -10,6 +10,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { api, type ScreenCondition, type ScreenRow, type Screener as ScreenerData } from '../api'
 import { Panel } from '../components/Panel'
+import { api2 } from '../api2'
 import { pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
 
@@ -91,7 +92,7 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
     )
   }
 
-  const presetOptions = [...data.presets.map((p) => ({ value: p.id, label: p.label })), { value: 'none', label: 'All stocks (no filter)' }]
+  const presetOptions = [...data.presets.map((p) => ({ value: p.id, label: p.custom ? `${p.label} (yours)` : p.label })), { value: 'none', label: 'All stocks (no filter)' }]
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -111,6 +112,11 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
         note={preset ? preset.description : 'Every stock that traded on the latest day. Sort any column.'}
         bodyClassName="p-2"
       >
+        {preset?.custom && (
+          <p className="px-2 pb-2 text-sm is-muted">Your saved screen: {preset.conditions.map((c) => `${c.field} ${c.op} ${String(c.value)}`).join(', ')}.{' '}
+            <button type="button" className="underline" onClick={async () => { await api2.dropScreen(preset.id); window.location.reload() }}>Remove it</button>.
+            Make more with /screen in Claude Code.</p>
+        )}
         <div className="flex flex-wrap items-center gap-3 px-2 pb-3 pt-1">
           <TextInput label="Search" isLabelHidden value={q} onChange={(v) => setQ(v)} placeholder="Symbol or name" width={200} size="sm" />
           <Selector label="Universe" isLabelHidden size="sm" width={170} value={uni} onChange={(v) => setUniverse(v ?? ALL)}

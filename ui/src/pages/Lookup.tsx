@@ -10,6 +10,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
+import { PaperBuyButton } from '../components/Bits'
 import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit } from '../api'
 import { Panel } from '../components/Panel'
 import { pct } from '../format'
@@ -146,6 +147,11 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
           }}
         />
       </div>
+      {data && (
+        <div className="flex flex-wrap items-start gap-2">
+          <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
+        </div>
+      )}
 
       {error && <Banner status="warning" title={`Nothing stored for ${symbol.toUpperCase()}`} description={error} collapsible={false} />}
 

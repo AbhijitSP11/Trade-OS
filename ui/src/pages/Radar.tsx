@@ -19,7 +19,7 @@ const STATUS_TOKEN: Record<string, 'green' | 'red' | 'blue' | 'gray' | 'yellow'>
 const price = (v: number) => <span className="measured">{v.toFixed(2)}</span>
 const signed = (v: number | null | undefined, d = 1) => <span className={`measured ${signClass(v)}`}>{pct(v, d, true)}</span>
 
-export function Radar({ onOpenStock }: { onOpenStock: (s: string) => void }) {
+export function Radar({ onOpenStock, onPaperBuy }: { onOpenStock: (s: string) => void; onPaperBuy?: (s: string) => void }) {
   const [data, setData] = useState<RadarData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [kind, setKind] = useUrlState('setup', ALL)
@@ -57,7 +57,7 @@ export function Radar({ onOpenStock }: { onOpenStock: (s: string) => void }) {
              bodyClassName="p-2">
         {rows.length === 0
           ? <p className="px-2 py-3 text-sm is-muted">No setups of this kind tonight.</p>
-          : <SetupTable rows={rows} onOpenStock={onOpenStock} />}
+          : <SetupTable rows={rows} onOpenStock={onOpenStock} onPaperBuy={onPaperBuy} />}
       </Panel>
 
       <FollowUp data={data} onOpenStock={onOpenStock} />
@@ -71,7 +71,7 @@ export function Radar({ onOpenStock }: { onOpenStock: (s: string) => void }) {
   )
 }
 
-function SetupTable({ rows, onOpenStock }: { rows: RadarSetup[]; onOpenStock: (s: string) => void }) {
+function SetupTable({ rows, onOpenStock, onPaperBuy }: { rows: RadarSetup[]; onOpenStock: (s: string) => void; onPaperBuy?: (s: string) => void }) {
   const { sortedData, sortConfig } = useTableSortableState<RadarSetup>({ data: rows, defaultSort: [{ sortKey: 'to_trigger_pct', direction: 'ascending' }] })
   const sortable = useTableSortable<RadarSetup>(sortConfig)
   const cols = useMemo<TableColumn<RadarSetup>[]>(() => [
@@ -81,6 +81,7 @@ function SetupTable({ rows, onOpenStock }: { rows: RadarSetup[]; onOpenStock: (s
         {r.in_portfolio && <span className="ml-2"><Token label="Held" size="sm" color="blue" /></span>}
         <div className="text-xs is-muted truncate">{r.company || r.sector || ''}</div>
       </div>) },
+    { key: 'paper', header: '', width: pixel(130), renderCell: (r) => <Button label="Paper buy…" size="sm" variant="secondary" onClick={() => onPaperBuy?.(r.symbol)} /> },
     { key: 'setup_label', header: 'Setup', width: proportional(1, { minWidth: 160 }), sortable: true, renderCell: (r) => <span className="text-sm">{r.setup_label}</span> },
     { key: 'close', header: 'Close', width: pixel(90), align: 'end', sortable: true, renderCell: (r) => price(r.close) },
     { key: 'trigger', header: 'Trigger', width: pixel(90), align: 'end', sortable: true, renderCell: (r) => <span className="measured font-semibold">{r.trigger.toFixed(2)}</span> },
@@ -91,7 +92,7 @@ function SetupTable({ rows, onOpenStock }: { rows: RadarSetup[]; onOpenStock: (s
     { key: 'reward_risk', header: 'Reward : risk', width: pixel(104), align: 'end', sortable: true, renderCell: (r) => <span className="measured">{r.reward_risk.toFixed(1)}</span> },
     { key: 'rsi14', header: 'RSI', width: pixel(60), align: 'end', sortable: true, renderCell: (r) => <span className="measured">{r.rsi14 == null ? '–' : r.rsi14.toFixed(0)}</span> },
     { key: 'trend', header: 'Trend', width: pixel(110), sortable: true, renderCell: (r) => <Token label={r.trend ?? '–'} size="sm" color={TREND_TOKEN[r.trend ?? ''] ?? 'gray'} /> },
-  ], [onOpenStock])
+  ], [onOpenStock, onPaperBuy])
   return <Table data={sortedData} columns={cols} idKey="key" density="compact" verticalAlign="middle" hasHover plugins={{ sortable }} />
 }
 

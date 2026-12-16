@@ -11,6 +11,7 @@ import { Panel } from '../components/Panel'
 import { RulesList } from '../components/RulesList'
 import { TradesTable } from '../components/TradesTable'
 import { Checklist, checklistNote } from '../components/Checklist'
+import { MonteCarloPanel } from '../components/MonteCarloPanel'
 import { Compare } from './Compare'
 import { lakhs, num, pct, rupees, signClass } from '../format'
 
@@ -151,6 +152,8 @@ export function Results({ reports, reportsError, selected, onSelect, settings, o
               {settings ? <RulesList s={settings} /> : <Skeleton height={220} />}
             </Panel>
           </div>
+
+          <MonteCarloPanel reportId={s.id} />
 
           <Panel title="Every trade" bodyClassName="p-4">
             <TradesTable trades={data.trades} />

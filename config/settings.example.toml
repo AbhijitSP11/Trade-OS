@@ -128,3 +128,17 @@ max_minutes_per_video = 90          # longer videos are skipped
 max_minutes_per_day = 300           # stays under the free tier's 8 hours a day
 lookback_videos = 10                # newest uploads checked per channel each run
 skip_shorts_under_minutes = 2
+
+[paper]
+# Paper desk (Paper desk tab, `tradeos paper`). Simulation only: no real orders.
+# Leave out to use portfolio.capital_inr. Changing it later needs `tradeos paper-reset --yes`.
+# starting_capital = 1300000
+
+[alerts]
+# Inbox, checked after each `tradeos daily` (or "Check now" on the Inbox tab).
+# Your own price / move / volume / screen alerts live in data/manual/alerts.json.
+paper = true       # paper desk fills, exits and time-exit warnings
+watchlist = true   # rulebook verdict changes
+radar = true       # radar setups triggered, stopped or hit target
+journal = true     # forecasts graded at 3m / 6m / 1y
+telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env

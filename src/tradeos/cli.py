@@ -190,6 +190,8 @@ def cmd_daily(st: Settings, args) -> None:
     _patterns_daily(st)
     _youtube_daily(st)
     _journal_daily(st, fetch_news=not args.no_news)
+    from .cli_extra import daily_hook
+    daily_hook(st)
     from .portfolio.research import snapshots
     from .data.store import Store
     if snapshots(Store(st.data_dir)):
@@ -455,15 +457,20 @@ def cmd_watch_drop(st: Settings, args) -> None:
 
 
 def cmd_screen(st: Settings, args) -> None:
-    from .screener.engine import PRESET_BY_ID, PRESETS, apply, cached_screen
+    from .screener.custom import FIELDS, all_screens, find
+    from .screener.engine import PRESET_BY_ID, apply, cached_screen
+    if args.fields:
+        for k, (kind, desc) in FIELDS.items():
+            print(f"{k:<20} {'yes/no' if kind == 'bool' else 'number':<7} {desc}")
+        return
     if args.list:
-        for p in PRESETS:
-            print(f"{p.id:<14} {p.label}: {p.description}")
+        for p in all_screens(st):
+            print(f"{p.id:<14} {p.label}{'' if p.id in PRESET_BY_ID else ' (yours)'}: {p.description}")
         return
     df = cached_screen(st, force=args.refresh)
     if df.empty:
         sys.exit("No NSE data stored yet. Run: tradeos eod")
-    p = PRESET_BY_ID.get(args.preset)
+    p = find(st, args.preset)
     if p is None:
         sys.exit(f"Unknown preset {args.preset!r}. See: tradeos screen --list")
     if args.universe == "nifty500":
@@ -1076,7 +1083,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--preset", default="breakout")
     s.add_argument("--universe", choices=["all", "nifty500", "portfolio"], default="all")
     s.add_argument("--top", type=int, default=30)
-    s.add_argument("--list", action="store_true", help="list the presets")
+    s.add_argument("--list", action="store_true", help="list the presets and your saved screens")
+    s.add_argument("--fields", action="store_true", help="list the fields a screen can use (for /screen)")
     s.add_argument("--refresh", action="store_true", help="recompute even if the data has not changed")
     s = sub.add_parser("sectors", help="rank Nifty 500 sectors against the Nifty 50 (1 day to 3 months)")
     s.add_argument("--period", choices=["1d", "1w", "1m", "3m"], default="1m")
@@ -1177,6 +1185,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
     s.add_argument("--ui-port", type=int, default=5173)
 
+    from .cli_extra import register
+    extra = register(sub)
+
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     st = load_settings(args.config)
@@ -1191,7 +1202,7 @@ def main(argv: list[str] | None = None) -> None:
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
         "lookalike": cmd_lookalike, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
-        "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev,
+        "yt-alias": cmd_yt_alias, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
     }[args.cmd](st, args)
 
 

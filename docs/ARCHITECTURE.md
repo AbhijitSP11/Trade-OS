@@ -47,14 +47,19 @@ channel was right.
 | Indicators | `screener/sectors.py`, `links/` | Built | Sector map; correlation of market-neutral sector moves; lead-lag after unusual moves (proven only if t >= 3 before the split and same sign after); ripple alerts; closest stock peers |
 | Decision | `rules/rulebook.py` | Built | Load, check and version the rulebook |
 | Decision | `rules/scoring.py` | Built | Score 0-100 and verdict per stock, every point shown |
-| Decision | `risk/rules.py` | Built | Position and sector limits for backtests and the paper loop |
+| Decision | `risk/rules.py` | Built | Position and sector limits for backtests and the paper desk |
+| Decision | `paper/desk.py` | Built | Paper desk: orders fill at the next open plus slippage through `risk/rules.py`; costs, stop/target/time exits, equity vs Nifty 50 ETF; ledger `store/paper/desk.json` |
+| Tracking | `alerts/inbox.py` | Built | Your alerts (`data/manual/alerts.json`: price cross, move, volume, screen enter/exit) plus paper, watchlist, radar and journal events into one inbox (`store/alerts/inbox.json`); optional Telegram |
 | Tracking | `rules/watchlist.py` | Built | Auto-add passes, manual add/drop, daily score rows, archive, parameter snapshots |
 | Tracking | `journal/store.py`, `journal/grading.py` | Built | Locked signals (SHA-256 per entry, `tradeos journal --verify`); grading at 3m/6m/1y, target/stop first, Brier, scorecards per source and channel |
 | Learning | `journal/changes.py` | Built | What changed before hits and misses (from snapshots); pattern cards; daily matches across the watchlist |
 | Learning | `backtest/`, `research.py` | Built | Swing backtester, walk-forward compare, checklist, held-back period |
 | Learning | `backtest/rulebook_test.py` | Built | Replay the rulebook at past month-ends (point-in-time prices, members, dated fundamentals); score band and verdict vs 3m/6m/1y excess returns, per-rule pass/fail gap, rank correlation, top-N monthly portfolio after costs; draft-vs-saved compare. Reports in `reports/rulebook/`, logged to `reports/variants.csv` |
+| Indicators | `market/breadth.py` | Built | Breadth (advancers, % above 50/200-day, new highs/lows, A/D line) and a sector heatmap |
+| Learning | `explore/` | Built | What happened next after matching days (vs any day, by year, stop/target first; logged to `reports/variants.csv`), seasonality, compare up to 5 stocks |
+| Learning | `practice/replay.py`, `backtest/montecarlo.py` | Built | Bar replay practice hands (never in the held-back period); Monte Carlo reshuffle/bootstrap of backtest trades |
 | Interface | `cli.py`, `api.py`, `ui/` | Built, growing | `tradeos <command>`, local API on 127.0.0.1, dashboard tabs |
-| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns`, `/chart` |
+| Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns`, `/chart`, `/screen` |
 
 ## Data store
 
