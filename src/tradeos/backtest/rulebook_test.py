@@ -241,7 +241,8 @@ def run(st: Settings, rb: Rulebook, inp: Inputs, start, end, top_n: int = 5, pro
     fund_rules = [r for r in rules if r["missing_pct"] > 50]
     if fund_rules:
         notes.append("Mostly no data for: " + ", ".join(r["label"] for r in fund_rules)
-                     + ". Add dated rows to data/manual/fundamentals.csv to test them; until then they score 0 in the past.")
+                     + ". Upstox history starts about 3 years back and builds up from your first fetch; dated rows in "
+                     "data/manual/fundamentals.csv fill earlier years. Until then they score 0 in the past.")
     if inp.bench is None:
         notes.append("No benchmark data: excess returns are missing; raw returns shown instead.")
     notes.append("Returns are close to close, dividends not included, so all returns are slightly understated.")

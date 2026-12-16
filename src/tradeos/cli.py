@@ -186,6 +186,8 @@ def cmd_daily(st: Settings, args) -> None:
     res = run_radar(st)
     if res["date"]:
         print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
+    from .cli_extra import upstox_daily
+    upstox_daily(st)
     _update_watchlist(st)
     _patterns_daily(st)
     _youtube_daily(st)
@@ -261,7 +263,7 @@ def cmd_rules(st: Settings, args) -> None:
         from .screener.engine import cached_screen
         scr = cached_screen(st)
         print("Screener fields:", ", ".join(sorted(c for c in scr.columns if c not in ("symbol", "date", "company"))) or "(run tradeos eod first)")
-        print("Fundamentals (data/manual/fundamentals.csv):")
+        print("Fundamentals (Upstox via tradeos upstox-fund, and data/manual/fundamentals.csv):")
         for k, v in {**FIELDS, **DERIVED}.items():
             print(f"  {k:<22} {v}")
         return

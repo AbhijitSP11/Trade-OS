@@ -129,6 +129,15 @@ max_minutes_per_day = 300           # stays under the free tier's 8 hours a day
 lookback_videos = 10                # newest uploads checked per channel each run
 skip_shorts_under_minutes = 2
 
+[upstox]
+# Company fundamentals from the Upstox API (`tradeos upstox-fund`, `tradeos fund SYMBOL`). Needs
+# UPSTOX_ACCESS_TOKEN in .env. Each stock costs 8-9 requests; raw answers stay under data/raw/upstox.
+daily = true                        # refresh the stalest stocks during `tradeos daily`
+daily_limit = 80                    # stocks per daily run (about 12 minutes at 1 request a second)
+max_age_days = 7                    # a stock fetched within this many days is skipped (weekly snapshots)
+seconds_between_requests = 1.0      # Upstox allows 2000 per 30 minutes; 1 a second stays under it
+basis = "consolidated"              # statements: consolidated first, standalone when a company has none
+
 [paper]
 # Paper desk (Paper desk tab, `tradeos paper`). Simulation only: no real orders.
 # Leave out to use portfolio.capital_inr. Changing it later needs `tradeos paper-reset --yes`.
