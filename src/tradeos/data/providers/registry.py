@@ -10,8 +10,8 @@ from .yahoo import YahooFinanceProvider
 
 
 def build_providers(st: Settings) -> dict[str, MarketDataProvider]:
-    if st.data("PRIMARY_EOD_PROVIDER").upper() != "NSE":
-        raise ValueError("PRIMARY_EOD_PROVIDER must be NSE: it is the only official free EOD source wired in.")
+    if st.data("PRIMARY_EOD_PROVIDER").upper() not in ("UPSTOX", "NSE"):
+        raise ValueError("PRIMARY_EOD_PROVIDER must be UPSTOX (needs UPSTOX_ACCESS_TOKEN) or NSE (bhavcopy).")
     if st.data("DATA_MODE").upper() != "EOD":
         raise ValueError("DATA_MODE must be EOD. Live/intraday needs ENABLE_DHAN and the (unbuilt) live feed.")
     if st.data("REALTIME_DATA_ENABLED") and not st.data("ENABLE_DHAN"):
@@ -25,7 +25,9 @@ def build_providers(st: Settings) -> dict[str, MarketDataProvider]:
         import pandas as pd
         t = pd.read_parquet(store_ids)
         dhan_ids = dict(zip(t["symbol"], t["security_id"]))
+    from .upstox_candles import UpstoxCandlesProvider
     return {
+        "UPSTOX": UpstoxCandlesProvider(st.data("PRIMARY_EOD_PROVIDER").upper() == "UPSTOX"),
         "NSE": NSEBhavcopyProvider(raw, nse_cfg.get("delivery_url_template", DEFAULT_URL),
                                    nse_cfg.get("min_seconds_between_requests", 1.5)),
         "YAHOO": YahooFinanceProvider(raw, enabled=st.data("SECONDARY_EOD_PROVIDER").upper() == "YAHOO",

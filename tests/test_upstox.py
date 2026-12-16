@@ -254,3 +254,88 @@ def test_daily_skips_without_token(st, monkeypatch, capsys):
     monkeypatch.delenv("UPSTOX_ACCESS_TOKEN", raising=False)
     upstox_daily(st)
     assert "skipped" in capsys.readouterr().out
+
+
+# ---- daily candles (primary prices) -----------------------------------------------------------
+
+from tradeos.data import upstox_eod  # noqa: E402
+from tradeos.data.validate import VERIFIED, ValidationConfig, validate  # noqa: E402
+
+
+class CandleClient:
+    """Serves daily candles for ACME from a price table; `factor` divides every price (a split)."""
+    def __init__(self, closes: dict[str, float], factor=1.0):
+        self.closes, self.factor, self.urls = closes, factor, []
+
+    def request(self, url, params=None, label=""):
+        self.urls.append(url)
+        if url.endswith("/v2/news"):
+            return 200, {"status": "success", "data": {"NSE_EQ|INE000A01011": [
+                {"heading": "Acme wins order", "summary": "s", "article_link": "https://www.example.com/a",
+                 "published_time": 1765900000000, "thumbnail": ""}]}, "metadata": {"page": {"total_pages": 1}}}
+        parts = url.split("/")
+        hi, lo = parts[-2], parts[-1]
+        rows = [[f"{d}T00:00:00+05:30", c / self.factor, c / self.factor * 1.01, c / self.factor * 0.99, c / self.factor, 1000, 0]
+                for d, c in self.closes.items() if lo <= d <= hi]
+        return 200, {"status": "success", "data": {"candles": rows[::-1]}}   # newest first, as Upstox sends
+
+
+def closes(days, start=100.0):
+    return {str(d.date()): start + i for i, d in enumerate(days)}
+
+
+def test_candles_url_and_chunks_by_decade():
+    c = CandleClient({"2010-01-04": 10.0, "2024-01-01": 20.0})
+    got, err = upstox.daily_candles(c, "INE000A01011", date(2005, 1, 1), date(2026, 12, 15))
+    assert err is None and [g[4] for g in got] == [10.0, 20.0]
+    assert c.urls[0] == "https://api.upstox.com/v3/historical-candle/NSE_EQ%7CINE000A01011/days/1/2026-12-15/2016-12-18"
+    assert len(c.urls) == 3
+
+
+def test_first_upstox_fetch_replaces_old_nse_rows_and_later_runs_are_incremental(st):
+    store = Store(st.data_dir)
+    days = pd.bdate_range("2026-11-02", "2026-12-15")
+    store.upsert_partitioned("eod", pd.DataFrame({"date": days[:5], "symbol": "ACME", "open": 1, "high": 1, "low": 1,
+                                                  "close": 1.0, "volume": 1, "source": "NSE"}), ["symbol", "date"])
+    c = CandleClient(closes(days))
+    r = upstox_eod.fetch_eod(st, store, ["ACME"], date(2026, 12, 1), date(2026, 12, 10), date(2026, 11, 1),
+                             client=c, echo=None)
+    assert r["full_history"] == ["ACME"]
+    eod = store.read_partitioned("eod", symbols=["ACME"])
+    assert (eod["source"] == "UPSTOX").all() and eod["date"].min() == days[0] and eod["close"].iloc[0] == 100.0
+    r = upstox_eod.fetch_eod(st, store, ["ACME"], date(2026, 12, 11), date(2026, 12, 15), date(2026, 11, 1),
+                             client=c, echo=None)
+    assert r["full_history"] == [] and r["readjusted"] == []
+    assert c.urls[-1].endswith("/2026-12-15/2026-11-30")       # last stored day minus 10 days of overlap
+    assert store.read_partitioned("eod", symbols=["ACME"])["date"].max() == pd.Timestamp("2026-12-15")
+
+
+def test_split_detected_from_overlap_refetches_whole_history(st):
+    store = Store(st.data_dir)
+    days = pd.bdate_range("2026-11-02", "2026-12-15")
+    upstox_eod.fetch_eod(st, store, ["ACME"], date(2026, 11, 2), date(2026, 12, 10), date(2026, 11, 1),
+                         client=CandleClient(closes(days)), echo=None)
+    r = upstox_eod.fetch_eod(st, store, ["ACME"], date(2026, 12, 11), date(2026, 12, 15), date(2026, 11, 1),
+                             client=CandleClient(closes(days), factor=2.0), echo=None)
+    assert r["readjusted"] == ["ACME"]
+    eod = store.read_partitioned("eod", symbols=["ACME"]).sort_values("date")
+    assert eod["close"].iloc[0] == 50.0 and len(eod) == len(days)   # every day now on the new basis
+
+
+def test_upstox_rows_get_no_split_factor_and_are_checked_against_yahoo_adjusted_close():
+    d = pd.to_datetime(["2026-12-10", "2026-12-11"])
+    rows = pd.DataFrame({"date": d, "symbol": "ACME", "open": 50.0, "high": 51.0, "low": 49.0, "close": 50.0,
+                         "volume": 10, "source": "UPSTOX"})
+    # Yahoo fetched after a 2:1 split on 11 Dec serves 50 for both days (adjusted), with the split marked.
+    yahoo = pd.DataFrame({"date": d, "symbol": "ACME", "close": 50.0, "split": [0.0, 2.0],
+                          "fetched_at": pd.Timestamp("2026-12-12")})
+    actions = pd.DataFrame({"symbol": ["ACME"], "kind": ["split"], "ex_date": ["2026-12-11"], "value": [2.0]})
+    v = validate(rows, yahoo, actions, ValidationConfig())
+    assert (v["status"] == VERIFIED).all() and (v["split_factor"] == 1.0).all()
+
+
+def test_news_from_upstox_is_tagged_with_the_stock(st):
+    from tradeos.news.store import upstox_news
+    items, errors = upstox_news(st, ["ACME"], client=CandleClient({}))
+    assert not errors and items[0]["symbols"] == ["ACME"] and items[0]["source"] == "example.com"
+    assert items[0]["provider"] == "upstox" and items[0]["published"].startswith("2025-12-16")

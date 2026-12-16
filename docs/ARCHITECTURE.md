@@ -37,7 +37,7 @@ channel was right.
 
 | Layer | Module | Status | What it does |
 |---|---|---|---|
-| Data | `data/` (pipeline, providers, store, universe, nse_masters) | Built | Free EOD prices: NSE bhavcopy, Yahoo cross-check, validation statuses, point-in-time Nifty 500 |
+| Data | `data/` (pipeline, providers, upstox_eod, store, universe, nse_masters) | Built | EOD prices: Upstox daily candles (NSE bhavcopy as fallback), Yahoo cross-check, validation statuses, point-in-time Nifty 500 |
 | Data | `rules/fundamentals.py` | Built | Company numbers from Upstox and `data/manual/fundamentals.csv` (your export), merged field by field |
 | Data | `data/upstox.py`, `rules/upstox_fundamentals.py` | Built | Upstox Fundamentals API client; dated raw snapshots, facts with LODR public dates, point-in-time rule rows |
 | Data | `news/` | Built | GDELT + Business Standard RSS headlines per watched stock (headline, source, time, link only), sentiment, story threads, sector mood |
@@ -111,7 +111,7 @@ Market-hours polling (news every 15 minutes and price/volume jump alerts) is pla
 
 ## Daily flow (`tradeos daily`, after 18:30 IST)
 
-1. `eod`: fetch the day's bhavcopy, cross-check, validate.
+1. `eod`: fetch the day's Upstox candles (or bhavcopy), cross-check, validate.
 2. Screener cache refresh.
 3. Setup radar.
 4. **Watchlist**: score every stock with the current rulebook, add new passes (best first, up to

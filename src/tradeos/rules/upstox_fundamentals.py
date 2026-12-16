@@ -340,12 +340,13 @@ def load_rows(store: Store) -> pd.DataFrame:
 # ---- sync -----------------------------------------------------------------------------------
 
 def isin_map(st: Settings) -> dict[str, str]:
-    """Symbol -> ISIN from the NSE equity list, the Nifty 500 file and your portfolio statements."""
+    """Symbol -> ISIN from the NSE equity and ETF lists, the Nifty 500 file and your portfolio statements."""
     store = Store(st.data_dir)
     m: dict[str, str] = {}
-    eq = store.read_table("equity_list")
-    if eq is not None and "isin" in eq:
-        m.update({s: i for s, i in zip(eq["symbol"], eq["isin"]) if isinstance(i, str) and i.startswith("IN")})
+    for t in ("etf_list", "equity_list"):
+        eq = store.read_table(t)
+        if eq is not None and "isin" in eq:
+            m.update({s: i for s, i in zip(eq["symbol"], eq["isin"]) if isinstance(i, str) and i.startswith("IN")})
     try:
         from ..runs import load_universe
         cur = load_universe(store, "current").current

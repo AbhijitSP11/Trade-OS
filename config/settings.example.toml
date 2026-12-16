@@ -10,7 +10,7 @@ reports_dir = "reports"
 # (for example in .env), which wins over this file. Free end-of-day data first; nothing paid
 # is switched on by default.
 DATA_MODE = "EOD"                       # EOD only. Live/intraday needs a paid feed (ENABLE_DHAN).
-PRIMARY_EOD_PROVIDER = "NSE"            # NSE Bhavcopy (official, free)
+PRIMARY_EOD_PROVIDER = "UPSTOX"         # Upstox daily candles (needs UPSTOX_ACCESS_TOKEN); "NSE" = bhavcopy download
 SECONDARY_EOD_PROVIDER = "YAHOO"        # yfinance, unofficial, personal research only: cross-check, never a sole source
 ENABLE_MONEYCONTROL = false             # no official API exists; the provider is a disabled stub
 ENABLE_DHAN = false                     # paid Dhan Data API (about Rs 589/month with GST)
@@ -130,13 +130,17 @@ lookback_videos = 10                # newest uploads checked per channel each ru
 skip_shorts_under_minutes = 2
 
 [upstox]
-# Company fundamentals from the Upstox API (`tradeos upstox-fund`, `tradeos fund SYMBOL`). Needs
+# Upstox (needs UPSTOX_ACCESS_TOKEN in .env): daily prices when PRIMARY_EOD_PROVIDER = "UPSTOX", news, and
+# company fundamentals from the Upstox API (`tradeos upstox-fund`, `tradeos fund SYMBOL`). Needs
 # UPSTOX_ACCESS_TOKEN in .env. Each stock costs 8-9 requests; raw answers stay under data/raw/upstox.
 daily = true                        # refresh the stalest stocks during `tradeos daily`
 daily_limit = 80                    # stocks per daily run (about 12 minutes at 1 request a second)
 max_age_days = 7                    # a stock fetched within this many days is skipped (weekly snapshots)
 seconds_between_requests = 1.0      # Upstox allows 2000 per 30 minutes; 1 a second stays under it
 basis = "consolidated"              # statements: consolidated first, standalone when a company has none
+eod_scope = "tracked"               # daily prices for: "tracked" = Nifty 500 (ever) + portfolio + watchlist + NIFTYBEES,
+                                    # "all" = every NSE equity too (about 2,000 more requests a run)
+news = true                         # Upstox company news (last 7 days) for watched stocks in tradeos news / daily
 
 [paper]
 # Paper desk (Paper desk tab, `tradeos paper`). Simulation only: no real orders.

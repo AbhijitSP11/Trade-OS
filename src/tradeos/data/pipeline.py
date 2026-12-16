@@ -1,7 +1,9 @@
 """The BRD pipeline: Fetch -> Validate -> Normalize -> Store (-> indicators, screens later).
 
-    1. Fetch NSE bhavcopy days (primary). Raw files kept in data/raw/nse/bhavcopy/.
-    2. Store normalized NSE rows in store/eod/<year>.parquet (actual prices, IST trading dates).
+    1. Fetch the primary source: Upstox daily candles per stock (PRIMARY_EOD_PROVIDER = UPSTOX,
+       data/upstox_eod.py, already split/bonus adjusted), or NSE bhavcopy days (NSE; raw files
+       in data/raw/nse/bhavcopy/). Without an Upstox token the run falls back to NSE and says so.
+    2. Store normalized rows in store/eod/<year>.parquet (IST trading dates, `source` column).
     3. Fetch Yahoo rows for tracked symbols (secondary), raw kept in data/raw/yahoo/,
        normalized in store/yahoo/<year>.parquet with the day they were fetched.
     4. Validate every tracked NSE row -> store/eod_validated/<year>.parquet with status and reasons.
@@ -93,7 +95,74 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
     runlog = RunLog(store, "eod")
     tracked = [s.upper() for s in symbols] if symbols else tracked_symbols(st, store)
 
-    # 1-2. NSE primary
+    # 1-2. Primary source
+    primary = st.data("PRIMARY_EOD_PROVIDER").upper()
+    readjusted: list[str] = []
+    if primary == "UPSTOX" and not (providers.get("UPSTOX") and providers["UPSTOX"].enabled):
+        echo("Upstox is the primary source but UPSTOX_ACCESS_TOKEN is not set in .env: using the NSE bhavcopy this run")
+        runlog.step("upstox_fetch", skipped="no UPSTOX_ACCESS_TOKEN; fell back to NSE")
+        primary = "NSE"
+    if primary == "UPSTOX":
+        from .upstox import UpstoxError
+        from .upstox_eod import fetch_eod, targets
+        if end == market_today(st) and datetime.now(ZoneInfo(st.data("MARKET_TIMEZONE"))).hour < 16:
+            end = end - timedelta(days=1)  # today's candle is not final before the close
+        syms = [s.upper() for s in symbols] if symbols else targets(st, store, tracked)
+        full_start = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
+        echo(f"Upstox daily candles for {len(syms)} stocks up to {end} (1 request each, about {len(syms) // 60 + 1} min; "
+             f"stocks without Upstox history get {st.data('HISTORICAL_DATA_RANGE')})")
+        try:
+            r = fetch_eod(st, store, syms, start, end, full_start, eod_table=EOD, echo=echo, force_full=backfill)
+        except UpstoxError as e:
+            echo(f"  Upstox stopped: {e}")
+            runlog.step("upstox_fetch", error=str(e))
+            r = {"rows": 0, "fetched": [], "full_history": [], "readjusted": [], "failures": {}, "no_isin": []}
+        readjusted = r["readjusted"]
+        runlog.step("upstox_fetch", end=end, rows=r["rows"], stocks=len(r["fetched"]), full_history=len(r["full_history"]),
+                    readjusted=readjusted, failures=[f"{k}: {v}" for k, v in r["failures"].items()][:50],
+                    no_isin=r["no_isin"][:50])
+        echo(f"  stored {r['rows']} Upstox rows for {len(r['fetched'])} stocks"
+             + (f"; full history for {len(r['full_history'])}" if r["full_history"] else "")
+             + (f"; re-adjusted after a split or bonus: {', '.join(readjusted)}" if readjusted else "")
+             + (f"; {len(r['failures'])} failed" if r["failures"] else "")
+             + (f"; {len(r['no_isin'])} without an ISIN (tradeos nse-masters)" if r["no_isin"] else ""))
+        if not symbols:
+            tracked = sorted(set(tracked or []) | set(syms))
+        if r["full_history"]:
+            start = min(start, full_start)  # the cross-check below must cover the new history too
+    else:
+        _nse_fetch(st, store, providers, start, end, runlog, echo)
+
+    # 3. Yahoo secondary
+    yahoo = providers["YAHOO"]
+    if use_yahoo and yahoo.enabled and tracked:
+        echo(f"Yahoo cross-check data for {len(tracked)} symbols, {start} to {end}")
+        try:
+            y = yahoo.daily_bars(tracked, start, end, progress=lambda n, total: echo(f"  batch {n}/{total}"))
+            if readjusted:  # a split or bonus re-adjusted the whole Upstox history: refresh Yahoo's too
+                full = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
+                y = pd.concat([y, yahoo.daily_bars(readjusted, full, end)], ignore_index=True)
+            y["fetched_at"] = pd.Timestamp(market_today(st))
+            yw = store.upsert_partitioned(YAHOO, y, ["symbol", "date"])
+            runlog.step("yahoo_fetch", rows=yw, failures=[f"{b}: {e}" for b, e in yahoo.failures][:50])
+            echo(f"  stored {yw} Yahoo rows ({len(yahoo.failures)} batches or symbols with problems)")
+        except ProviderDisabled as e:
+            runlog.step("yahoo_fetch", skipped=str(e))
+            echo(f"  skipped: {e}")
+    else:
+        why = ("switched off" if not yahoo.enabled else "--no-yahoo" if not use_yahoo
+               else "no symbol list: import the Nifty 500 list or pass --symbols")
+        runlog.step("yahoo_fetch", skipped=why)
+        echo(f"Yahoo skipped ({why}); rows can't be VERIFIED without it")
+
+    summary = run_validate(st, symbols=tracked, runlog=runlog, echo=echo)
+    path = runlog.save(summary={k: summary[k] for k in ("rows", "symbols", "counts", "last_date")})
+    echo(f"log: {path}")
+    return summary
+
+
+def _nse_fetch(st: Settings, store: Store, providers: dict, start: date, end: date, runlog: "RunLog", echo) -> None:
+    """NSE bhavcopy days (PRIMARY_EOD_PROVIDER = NSE, or no Upstox token)."""
     nse = providers["NSE"]
     echo(f"NSE bhavcopy {start} to {end} (about {max(0, (end - start).days) * 5 // 7} trading days, "
          f"{nse.info().note.split('.')[0].lower()}; cached days are not downloaded again)")
@@ -112,30 +181,6 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
                 days=0 if bars.empty else int(bars["date"].nunique()),
                 failures=[f"{d}: {e}" for d, e in getattr(nse, "failures", [])])
     echo(f"  stored {written} NSE rows")
-
-    # 3. Yahoo secondary
-    yahoo = providers["YAHOO"]
-    if use_yahoo and yahoo.enabled and tracked:
-        echo(f"Yahoo cross-check data for {len(tracked)} symbols, {start} to {end}")
-        try:
-            y = yahoo.daily_bars(tracked, start, end, progress=lambda n, total: echo(f"  batch {n}/{total}"))
-            y["fetched_at"] = pd.Timestamp(market_today(st))
-            yw = store.upsert_partitioned(YAHOO, y, ["symbol", "date"])
-            runlog.step("yahoo_fetch", rows=yw, failures=[f"{b}: {e}" for b, e in yahoo.failures][:50])
-            echo(f"  stored {yw} Yahoo rows ({len(yahoo.failures)} batches or symbols with problems)")
-        except ProviderDisabled as e:
-            runlog.step("yahoo_fetch", skipped=str(e))
-            echo(f"  skipped: {e}")
-    else:
-        why = ("switched off" if not yahoo.enabled else "--no-yahoo" if not use_yahoo
-               else "no symbol list: import the Nifty 500 list or pass --symbols")
-        runlog.step("yahoo_fetch", skipped=why)
-        echo(f"Yahoo skipped ({why}); rows can't be VERIFIED without it")
-
-    summary = run_validate(st, symbols=tracked, runlog=runlog, echo=echo)
-    path = runlog.save(summary={k: summary[k] for k in ("rows", "symbols", "counts", "last_date")})
-    echo(f"log: {path}")
-    return summary
 
 
 def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog | None = None, echo=print) -> dict:
