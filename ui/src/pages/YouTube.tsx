@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -73,10 +74,9 @@ export function YouTube({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 className="text-[length:var(--text-xl)]">YouTube calls</h1>
-        <span className="text-sm is-muted">{plural(data.channels.filter((c) => c.active).length, 'channel')} followed · {data.calls.filter((c) => c.status === 'logged').length} calls in the journal</span>
-      </div>
+      <PageHeader eyebrow="Sources" title="YouTube calls"
+                  description="Stock calls from the channels you follow, read by Gemini, matched to NSE symbols and logged to the journal to be graded like any other forecast."
+                  meta={[plural(data.channels.filter((c) => c.active).length, 'channel') + ' followed', `${data.calls.filter((c) => c.status === 'logged').length} calls in the journal`]} />
 
       {(!data.keys.youtube || !data.keys.gemini) && <KeysNote keys={data.keys} />}
 

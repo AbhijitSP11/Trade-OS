@@ -56,3 +56,10 @@ export const compactIN = (v: number | null | undefined) => {
   if (a >= 1e5) return `${(v / 1e5).toFixed(2)} L`
   return inr.format(v)
 }
+
+/** Chart axis date: 2026-03-04 -> "4 Mar" when the chart spans under a year, else "Mar '26". */
+export const axisDate = (span: 'short' | 'long' = 'long') => (v: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v))
+  if (!m) return String(v)
+  return span === 'short' ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}` : `${MONTHS[Number(m[2]) - 1]} '${m[1].slice(2)}`
+}

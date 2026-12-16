@@ -1,3 +1,6 @@
+import { axisDate } from '../format'
+import { PageHeader, StatGrid, Stat, Delta } from '../components/ui'
+import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, Treemap, XAxis, YAxis } from 'recharts'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -7,7 +10,7 @@ import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { api2, type Breadth, type Heatmap, type Mover } from '../api2'
 import { Panel } from '../components/Panel'
 import { MoodPanel } from '../components/MoodPanel'
-import { Reading, Signed, axis, tooltip } from '../components/Bits'
+import { Signed, axis, tooltip } from '../components/Bits'
 import { pct } from '../format'
 import { useUrlState } from '../useUrlState'
 
@@ -28,19 +31,27 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Market</h1>
-        <span className="measured is-muted">{b.universe} Nifty 500 stocks · close of {b.date}</span>
-      </div>
-      <p className="text-[length:var(--text-lead)] max-w-[80ch]">{t.reading}</p>
+      <PageHeader eyebrow="Today" title="Market"
+                  description={t.reading}
+                  meta={[`${b.universe} Nifty 500 stocks`, `close of ${fmtDate(b.date)}`]} />
       <MoodPanel />
 
-      <section className="panels sm:grid-cols-2 lg:grid-cols-4" aria-label="Breadth today">
-        <Reading label="Rose / fell today" value={`${t.advancers} / ${t.decliners}`} sub={`${t.unchanged} unchanged`} />
-        <Reading label="Above 50-day average" value={pct(t.above_50d_pct, 0)} sub={`a week ago ${pct(t.above_50d_week_ago, 0)}`} />
-        <Reading label="Above 200-day average" value={pct(t.above_200d_pct, 0)} sub={`a week ago ${pct(t.above_200d_week_ago, 0)}`} />
-        <Reading label="52-week highs / lows" value={t.has_52w ? `${t.new_highs} / ${t.new_lows}` : '–'} sub={t.has_52w ? `of ${t.has_52w} with a year of data` : 'needs a year of data'} />
-      </section>
+      <StatGrid label="Breadth today">
+        <Stat label="Rose / fell today" value={`${t.advancers} / ${t.decliners}`} sub={`${t.unchanged} unchanged`}
+              tone={t.advancers > t.decliners ? 'ok' : t.advancers < t.decliners ? 'bad' : undefined}
+              spark={series.slice(-30).map((x) => x.ad_line)} tip="Stocks up and down on the day. The small line is the advance-decline line over 30 sessions." />
+        <Stat label="Above 50-day average" value={pct(t.above_50d_pct, 0)}
+              delta={<Delta v={t.above_50d_pct != null && t.above_50d_week_ago != null ? t.above_50d_pct - t.above_50d_week_ago : null} d={0} suffix=" pts" />}
+              sub="vs a week ago" spark={series.slice(-60).map((x) => x.above_50d_pct ?? NaN)}
+              tip="Share of stocks above their 50-day average: short-term health. Above 50% is broad strength." />
+        <Stat label="Above 200-day average" value={pct(t.above_200d_pct, 0)}
+              delta={<Delta v={t.above_200d_pct != null && t.above_200d_week_ago != null ? t.above_200d_pct - t.above_200d_week_ago : null} d={0} suffix=" pts" />}
+              sub="vs a week ago" spark={series.slice(-60).map((x) => x.above_200d_pct ?? NaN)}
+              tip="Share of stocks above their 200-day average: the long-term trend of the whole market." />
+        <Stat label="52-week highs / lows" value={t.has_52w ? `${t.new_highs} / ${t.new_lows}` : '–'}
+              sub={t.has_52w ? `of ${t.has_52w} with a year of data` : 'needs a year of data'}
+              tone={t.has_52w ? (t.new_highs > t.new_lows ? 'ok' : t.new_highs < t.new_lows ? 'bad' : undefined) : undefined} />
+      </StatGrid>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Share of stocks above their averages" note={`Last ${series.length} sessions`}>
@@ -48,7 +59,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={series} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                 <CartesianGrid stroke="var(--color-rule)" vertical={false} />
-                <XAxis dataKey="date" {...axis} minTickGap={50} />
+                <XAxis dataKey="date" {...axis} minTickGap={50} tickFormatter={axisDate('long')} />
                 <YAxis {...axis} width={40} domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} />
                 <ReferenceLine y={50} stroke="var(--color-rule-2)" />
                 <Tooltip {...tooltip} formatter={(v) => pct(Number(v), 0)} />
@@ -64,7 +75,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={series} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                 <CartesianGrid stroke="var(--color-rule)" vertical={false} />
-                <XAxis dataKey="date" {...axis} minTickGap={50} />
+                <XAxis dataKey="date" {...axis} minTickGap={50} tickFormatter={axisDate('long')} />
                 <YAxis {...axis} width={50} />
                 <Tooltip {...tooltip} />
                 <Line dataKey="ad_line" name="A/D line" stroke="var(--color-cool)" dot={false} isAnimationActive={false} />
@@ -78,7 +89,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
         <div className="h-44" role="img" aria-label="New 52-week highs and lows per day">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={series.map((s) => ({ date: s.date, highs: s.new_highs, lows: -s.new_lows }))} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} stackOffset="sign">
-              <XAxis dataKey="date" {...axis} minTickGap={50} />
+              <XAxis dataKey="date" {...axis} minTickGap={50} tickFormatter={axisDate('long')} />
               <YAxis {...axis} width={40} tickFormatter={(v: number) => String(Math.abs(v))} />
               <ReferenceLine y={0} stroke="var(--color-rule-2)" />
               <Tooltip {...tooltip} formatter={(v) => Math.abs(Number(v))} />
@@ -96,7 +107,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
         <MoverList title="Top losers" rows={b.movers?.losers ?? []} onOpenStock={onOpenStock} />
         <MoverList title="Volume spikes" rows={b.movers?.volume ?? []} onOpenStock={onOpenStock} volume />
       </div>
-      <p className="text-sm is-muted max-w-[80ch]">Nifty 500 members on today's list, NSE closes adjusted for splits; movers trade ₹10 cr+ a day. Breadth describes the market; it is not a signal.</p>
+      <p className="footnote">Nifty 500 members on today's list, NSE closes adjusted for splits; movers trade ₹10 cr+ a day. Breadth describes the market; it is not a signal.</p>
     </div>
   )
 }

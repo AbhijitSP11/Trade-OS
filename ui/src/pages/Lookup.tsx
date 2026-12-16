@@ -1,3 +1,7 @@
+import { PageHeader, StatGrid, Stat, Delta, EmptyGuide } from '../components/ui'
+import { Search as SearchIcon } from 'lucide-react'
+import { fmtDate } from '../format'
+import type { Mover } from '../api2'
 import { useEffect, useMemo, useState } from 'react'
 import { Typeahead, TypeaheadItem } from '@astryxdesign/core/Typeahead'
 import type { SearchableItem, SearchSource } from '@astryxdesign/core/Typeahead'
@@ -7,7 +11,6 @@ import type { TableColumn } from '@astryxdesign/core/Table'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
-import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { PaperBuyButton } from '../components/Bits'
 import { TimeMachineButton } from '../components/TimeMachine'
@@ -15,7 +18,7 @@ import { api, type QualityStatus, type StockBar, type StockHistory, type StockHi
 import { Panel } from '../components/Panel'
 import { PriceChart, type Candle, type Level } from '../components/PriceChart'
 import { api2, type Levels } from '../api2'
-import { pct } from '../format'
+import { pct, signClass } from '../format'
 
 type Item = SearchableItem<StockHit>
 
@@ -44,7 +47,7 @@ const compact = (v: number) => (v >= 1e7 ? `${(v / 1e7).toFixed(1)}Cr` : v >= 1e
 interface Row extends StockBar, Record<string, unknown> { id: string }
 
 const columns: TableColumn<Row>[] = [
-  { key: 'date', header: 'Date', width: pixel(112), renderCell: (r) => <span className="measured">{r.date}</span> },
+  { key: 'date', header: 'Date', width: pixel(112), renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
   { key: 'open', header: 'Open', width: pixel(96), align: 'end', renderCell: (r) => <span className="measured">{price(r.open)}</span> },
   { key: 'high', header: 'High', width: pixel(96), align: 'end', renderCell: (r) => <span className="measured">{price(r.high)}</span> },
   { key: 'low', header: 'Low', width: pixel(96), align: 'end', renderCell: (r) => <span className="measured">{price(r.low)}</span> },
@@ -58,15 +61,6 @@ const columns: TableColumn<Row>[] = [
       <span className="text-sm is-muted">{[r.reasons, r.symbol !== r.id.split(':')[0] ? `traded as ${r.symbol}` : ''].filter(Boolean).join('; ')}</span>) },
 ]
 
-function Reading({ label, value, sub, cls = '' }: { label: string; value: string; sub?: string; cls?: string }) {
-  return (
-    <div className="px-4 py-3">
-      <div className="label">{label}</div>
-      <div className={`reading-s mt-1 ${cls}`}>{value}</div>
-      {sub && <div className="measured is-muted mt-0.5">{sub}</div>}
-    </div>
-  )
-}
 
 export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; onSymbol: (s: string) => void; onDeepResearch?: (s: string) => void }) {
   const [picked, setPicked] = useState<Item | null>(null)
@@ -135,26 +129,29 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Stock lookup</h1>
-        <Typeahead<Item>
-          label="Find a stock"
-          isLabelHidden
-          placeholder="Symbol, company or old symbol"
-          width={360}
-          searchSource={source}
-          value={picked}
-          hasEntriesOnFocus
-          maxMenuItems={12}
-          emptySearchText="No stored stock matches. Only stocks in your NSE data are listed."
-          onChange={(item) => { setPicked(item); if (item) onSymbol(item.id) }}
-          renderItem={(item) => {
-            const h = item.auxiliaryData
-            const desc = [h?.company, h?.matched_former ? `formerly ${h.matched_former}` : ''].filter(Boolean).join(' · ')
-            return <TypeaheadItem item={item} description={desc || undefined} />
-          }}
-        />
-      </div>
+      <PageHeader eyebrow={data ? 'Stock lookup' : 'Research'} title={data ? data.symbol : 'Stock lookup'}
+                  description={data ? (data.company || 'Daily price history, levels, patterns and research for one stock.') : 'Search any stored stock by symbol, company name or a symbol it used before.'}
+                  meta={data ? [data.former.length ? `formerly ${data.former.join(', ')}` : null, `${fmtDate(data.first_date)} to ${fmtDate(data.last_date)}`,
+                                `${data.days.toLocaleString('en-IN')} trading days`] : undefined}
+                  actions={
+                    <Typeahead<Item>
+                    label="Find a stock"
+                    isLabelHidden
+                    placeholder="Symbol, company or old symbol"
+                    width={360}
+                    searchSource={source}
+                    value={picked}
+                    hasEntriesOnFocus
+                    maxMenuItems={12}
+                    emptySearchText="No stored stock matches. Only stocks in your NSE data are listed."
+                    onChange={(item) => { setPicked(item); if (item) onSymbol(item.id) }}
+                    renderItem={(item) => {
+                      const h = item.auxiliaryData
+                      const desc = [h?.company, h?.matched_former ? `formerly ${h.matched_former}` : ''].filter(Boolean).join(' · ')
+                      return <TypeaheadItem item={item} description={desc || undefined} />
+                    }}
+                  />
+                  } />
       {data && (
         <div className="flex flex-wrap items-start gap-2">
           <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
@@ -166,35 +163,27 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
 
       {error && <Banner status="warning" title={`Nothing stored for ${symbol.toUpperCase()}`} description={error} collapsible={false} />}
 
-      {!symbol && !error && (
-        <div className="panel py-10">
-          <EmptyState
-            title="Search for a stock"
-            description="Type a symbol like TVSMOTOR, part of a company name, or a symbol the company used before. History comes from the NSE files you have fetched with tradeos eod. Company names and old symbols need tradeos nse-masters."
-          />
-        </div>
-      )}
+      {!symbol && !error && <LookupStart onPick={onSymbol} />}
 
       {loading && !data && <Skeleton height={420} />}
 
       {data && stats && (
         <>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="reading-s">{data.symbol}</span>
-            {data.company && <span className="text-[length:var(--text-md)]">{data.company}</span>}
-            {data.former.length > 0 && <span className="text-sm is-muted">formerly {data.former.join(', ')}</span>}
-            <span className="measured is-muted ml-auto">{data.first_date} to {data.last_date} · {data.days.toLocaleString('en-IN')} trading days</span>
-          </div>
-
-          <div className="panels grid-cols-2 md:grid-cols-5">
-            <Reading label={`Close ${stats.last.date}`} value={price(stats.last.close)} cls="is-cool"
-                     sub={stats.change == null ? undefined : pct(stats.change, 2, true) + ' on the day'} />
-            <Reading label="52-week high" value={price(stats.hi)} sub="split-adjusted" />
-            <Reading label="52-week low" value={price(stats.lo)} sub="split-adjusted" />
-            <Reading label="Avg volume, 20 days" value={compact(stats.avgVol)} sub="shares a day" />
-            <Reading label="Data quality" value={`${data.counts.VERIFIED ?? 0} / ${data.days}`}
-                     sub={`verified${data.counts.INVALID ? ` · ${data.counts.INVALID} invalid` : ''}${data.counts.NOT_CHECKED ? ` · ${data.counts.NOT_CHECKED} not checked` : ''}`} />
-          </div>
+          <StatGrid label={`${data.symbol} key numbers`}>
+            <Stat label={`Close, ${fmtDate(stats.last.date, true)}`} value={price(stats.last.close)} large
+                  delta={<Delta v={stats.change} d={2} title="Change on the day" />} sub="on the day"
+                  spark={data.bars.slice(-60).map((b) => b.split_adj_close ?? b.close ?? NaN)} />
+            <Stat label="52-week high" value={price(stats.hi)}
+                  sub={stats.hi && stats.last.split_adj_close ? `${pct((stats.last.split_adj_close / stats.hi - 1) * 100, 1)} from high` : 'split-adjusted'}
+                  tip="Highest split-adjusted close over the last 252 sessions." />
+            <Stat label="52-week low" value={price(stats.lo)}
+                  sub={stats.lo && stats.last.split_adj_close ? `${pct((stats.last.split_adj_close / stats.lo - 1) * 100, 1, true)} above low` : 'split-adjusted'} />
+            <Stat label="Avg volume, 20 days" value={compact(stats.avgVol)} sub="shares a day" />
+            <Stat label="Data quality" value={`${(((data.counts.VERIFIED ?? 0) / Math.max(1, data.days)) * 100).toFixed(0)}%`}
+                  tone={data.counts.INVALID ? 'warn' : undefined}
+                  tip="Share of days whose close matched a second source. Unverified days are skipped by backtests."
+                  sub={`${(data.counts.VERIFIED ?? 0).toLocaleString('en-IN')} of ${data.days.toLocaleString('en-IN')} verified${data.counts.INVALID ? ` · ${data.counts.INVALID} invalid` : ''}`} />
+          </StatGrid>
 
           <Panel
             title="Price and volume"
@@ -222,7 +211,7 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
           >
             <PriceChart candles={candles} style={chartStyle === 'line' ? 'line' : 'candles'} height={420} levels={showLevels ? levelLines : undefined}
                         label={`${data.symbol} daily ${chartStyle === 'line' ? 'close' : 'candles'} and volume`} />
-            <p className="mt-2 text-sm is-muted">
+            <p className="mt-2 footnote">
               Actual NSE prices. Amber dots mark days that are not verified; backtests skip them.
               {lv?.support && <> Blue lines are support, amber resistance: the nearest of each, plus levels touched 3+ times within 15% (swing lows/highs of the last year). Nearest support {lv.support.price.toLocaleString('en-IN')} ({lv.support.distance_pct.toFixed(1)}%){lv.resistance && <>, resistance {lv.resistance.price.toLocaleString('en-IN')} (+{lv.resistance.distance_pct.toFixed(1)}%)</>}.</>}
               {data.has_splits ? ' This stock had a split or bonus, so actual prices jump on that day.' : ''}
@@ -238,6 +227,47 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
             )}
           </Panel>
         </>
+      )}
+    </div>
+  )
+}
+
+/** Empty Stock lookup: how to search, plus today's biggest movers to start from. */
+function LookupStart({ onPick }: { onPick: (s: string) => void }) {
+  const [movers, setMovers] = useState<{ gainers: Mover[]; losers: Mover[]; volume: Mover[] } | null>(null)
+  useEffect(() => {
+    api2.breadth().then((b) => setMovers({ gainers: b.movers?.gainers ?? [], losers: b.movers?.losers ?? [], volume: b.movers?.volume ?? [] })).catch(() => setMovers(null))
+  }, [])
+  const list = (title: string, rows: Mover[], extra: (m: Mover) => string) => (
+    <Panel title={title} bodyClassName="p-0">
+      {rows.length === 0 ? <p className="p-4 text-sm is-muted">Nothing yet.</p> : (
+        <ul className="divide-y divide-[var(--color-rule)]">
+          {rows.slice(0, 6).map((m) => (
+            <li key={m.symbol}>
+              <button type="button" onClick={() => onPick(m.symbol)}
+                      className="w-full flex items-center justify-between gap-3 px-4 py-2 text-start hover:bg-[var(--color-paper-3)]">
+                <span className="cell-sym"><b>{m.symbol}</b><small>{m.company || m.sector || ''}</small></span>
+                <span className={`text-sm measured ${title.includes('volume') ? '' : signClass(m.day_pct)}`}>{extra(m)}</span>
+              </button>
+            </li>))}
+        </ul>)}
+    </Panel>
+  )
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <EmptyGuide icon={SearchIcon} title="Find a stock"
+                    text="Use the search box above, or press / anywhere. Every stock you have NSE prices for is searchable."
+                    steps={['Type a symbol (TVSMOTOR), part of a company name (TVS Motor) or a symbol it used before.',
+                            'See its chart with support and resistance, key numbers and every stored daily row.',
+                            'From here: paper buy it, replay the trade in the Time Machine, or open deep research.']} />
+      </Panel>
+      {movers && (movers.gainers.length > 0 || movers.losers.length > 0) && (
+        <div className="grid gap-4 md:grid-cols-3">
+          {list('Top gainers today', movers.gainers, (m) => pct(m.day_pct, 1, true))}
+          {list('Top losers today', movers.losers, (m) => pct(m.day_pct, 1, true))}
+          {list('Unusual volume', movers.volume, (m) => `${m.volume_ratio?.toFixed(1) ?? '–'}x`)}
+        </div>
       )}
     </div>
   )

@@ -1,3 +1,6 @@
+import { fmtDate } from '../format'
+import { axisDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -21,14 +24,15 @@ export function Explore({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: 
   const [mode, setMode] = useUrlState('explore', 'next')
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Explore</h1>
-        <SegmentedControl label="Tool" size="sm" value={mode} onChange={setMode}>
-          <SegmentedControlItem value="next" label="What happened next" />
-          <SegmentedControlItem value="season" label="Seasonality" />
-          <SegmentedControlItem value="compare" label="Compare stocks" />
-        </SegmentedControl>
-      </div>
+      <PageHeader eyebrow="Research" title="Explore"
+                  description="Ask the price history questions: what usually happened after days like this, which months a stock tends to do well, and how stocks compare."
+                  actions={
+                    <SegmentedControl label="Tool" size="sm" value={mode} onChange={setMode}>
+                      <SegmentedControlItem value="next" label="What happened next" />
+                      <SegmentedControlItem value="season" label="Seasonality" />
+                      <SegmentedControlItem value="compare" label="Compare stocks" />
+                    </SegmentedControl>
+                  } />
       {mode === 'next' && <NextExplorer onOpenStock={onOpenStock} />}
       {mode === 'season' && <Seasonality initial={initialSymbol} />}
       {mode === 'compare' && <Compare initial={initialSymbol} onOpenStock={onOpenStock} />}
@@ -98,7 +102,7 @@ function NextResult({ r, onOpenStock }: { r: ExploreResult; onOpenStock: (s: str
   type Rec = Record<string, string | number | null> & { key: string }
   const recent = useMemo<Rec[]>(() => r.recent.map((x, i) => ({ ...x, key: `${x.symbol}-${x.date}-${i}` })), [r])
   const cols = useMemo<TableColumn<Rec>[]>(() => [
-    { key: 'date', header: 'Date', width: pixel(110), renderCell: (x) => <span className="measured">{x.date}</span> },
+    { key: 'date', header: 'Date', width: pixel(110), renderCell: (x) => <span className="measured">{typeof x.date === "string" ? fmtDate(x.date) : x.date}</span> },
     { key: 'symbol', header: 'Stock', width: proportional(1, { minWidth: 110 }), renderCell: (x) => (
       <button type="button" className="hover:underline font-medium" onClick={() => onOpenStock(String(x.symbol))}>{x.symbol}</button>) },
     { key: 'day_pct', header: 'Day', width: pixel(80), align: 'end', renderCell: (x) => <Signed v={x.day_pct as number | null} /> },
@@ -113,7 +117,7 @@ function NextResult({ r, onOpenStock }: { r: ExploreResult; onOpenStock: (s: str
     <>
       <div className="flex flex-wrap items-baseline gap-3">
         <span className="reading-s">{r.events} matches</span>
-        <span className="measured is-muted">in {r.stocks} stocks, {r.start} to {r.end} · {r.matches_before_cooldown} before the {r.cooldown}-session cooldown</span>
+        <span className="measured is-muted">in {r.stocks} stocks, {fmtDate(r.start)} to {fmtDate(r.end)} · {r.matches_before_cooldown} before the {r.cooldown}-session cooldown</span>
         {r.small_sample && <Token label="Too few to trust" size="sm" color="yellow" />}
       </div>
       {r.notes.length > 0 && <ul className="text-sm is-muted list-disc pl-5">{r.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
@@ -280,12 +284,12 @@ function Compare({ initial, onOpenStock }: { initial: string; onOpenStock: (s: s
       {error && <Banner status="error" title="Could not compare" description={error} collapsible={false} />}
       {c && (
         <>
-          <Panel title="Growth of ₹100" note={`${c.start} to ${c.end}${c.benchmark ? ' · dashed = Nifty 50 ETF' : ''}`}>
+          <Panel title="Growth of ₹100" note={`${fmtDate(c.start)} to ${fmtDate(c.end)}${c.benchmark ? ' · dashed = Nifty 50 ETF' : ''}`}>
             <div className="h-72" role="img" aria-label="Growth of 100 rupees for each stock">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={c.series} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                   <CartesianGrid stroke="var(--color-rule)" vertical={false} />
-                  <XAxis dataKey="date" {...axis} minTickGap={50} />
+                  <XAxis dataKey="date" {...axis} minTickGap={50} tickFormatter={axisDate('long')} />
                   <YAxis {...axis} width={44} domain={['auto', 'auto']} />
                   <ReferenceLine y={100} stroke="var(--color-rule-2)" />
                   <Tooltip {...tooltip} formatter={(v) => Number(v).toFixed(1)} />

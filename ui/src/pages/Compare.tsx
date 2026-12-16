@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -74,7 +75,7 @@ export function Compare({ id }: { id: string }) {
       ))}
 
       <Panel title="Strategies side by side"
-             note={`Same stocks, costs, sizing and exits; only the entry differs. ${s.start} to ${s.end}, default settings.`} bodyClassName="p-2">
+             note={`Same stocks, costs, sizing and exits; only the entry differs. ${fmtDate(s.start)} to ${fmtDate(s.end)}, default settings.`} bodyClassName="p-2">
         <Table data={rows} columns={cols} idKey="key" density="compact" verticalAlign="middle" />
         <p className="px-2 pt-3 text-sm is-muted max-w-[90ch]">
           Walk-forward: every {s.test_months} months, the setting with the best Sharpe over the previous {s.train_years} years is

@@ -1,3 +1,5 @@
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
 import { useCallback, useEffect, useState } from 'react'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
@@ -43,10 +45,9 @@ export function Practice({ initialSymbol = '' }: { initialSymbol?: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Practice: bar replay</h1>
-        <span className="measured is-muted">A past chart up to one day. You decide, then the future is shown.</span>
-      </div>
+      <PageHeader eyebrow="Strategy" title="Practice: bar replay"
+                  description="A past chart up to one day. Step forward bar by bar, call Buy or Avoid, then the future is shown and your call is scored against buying every hand."
+                  meta={['Kept apart from the journal']} />
       {error && <Banner status="error" title="Replay problem" description={error} collapsible={false} />}
 
       {score && score.hands > 0 && (
@@ -100,7 +101,7 @@ export function Practice({ initialSymbol = '' }: { initialSymbol?: string }) {
           <ul className="space-y-1 text-sm">
             {score.recent.map((r) => (
               <li key={r.id} className="flex flex-wrap gap-3">
-                <span className="measured is-muted w-24">{r.date}</span><span className="font-medium w-28">{r.symbol}</span>
+                <span className="measured is-muted w-24">{fmtDate(r.date)}</span><span className="font-medium w-28">{r.symbol}</span>
                 <span className="w-14">{r.action}</span><span className="w-36">{EXIT_LABELS[r.outcome] ?? r.outcome}</span>
                 <Signed v={r.return_pct} /> <span className={r.correct ? 'is-ok' : 'is-bad'}>{r.correct ? 'right' : 'wrong'}</span>
               </li>
@@ -108,7 +109,7 @@ export function Practice({ initialSymbol = '' }: { initialSymbol?: string }) {
           </ul>
         </Panel>
       )}
-      <p className="text-sm is-muted max-w-[80ch]">Practice hands are kept apart from the journal, so they never mix with real forecasts. Days in the held-back research period are never dealt.</p>
+      <p className="footnote">Practice hands are kept apart from the journal, so they never mix with real forecasts. Days in the held-back research period are never dealt.</p>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -174,7 +175,7 @@ function Result({ r, stale, text, onOpenStock }: { r: LabResult; stale: boolean;
     <div className="space-y-3 border-t border-[var(--color-rule)] pt-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">Test result</h3>
-        <span className="text-xs is-muted">{r.start} to {r.end} · tested {new Date(r.tested_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+        <span className="text-xs is-muted">{fmtDate(r.start)} to {fmtDate(r.end)} · tested {new Date(r.tested_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
       </div>
       {r.synthetic && <p className="callout is-warn">Synthetic data: random walks, not real stocks. This shows the test ran, not whether the strategy works.</p>}
       {stale && <p className="callout is-warn">The rules changed after this test. Test again to see the new rules' result.</p>}

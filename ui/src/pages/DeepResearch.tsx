@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
@@ -49,12 +50,11 @@ export function DeepResearch({ initialSymbol, onOpenStock }: { initialSymbol?: s
 
   return (
     <div className="space-y-5">
-      <Panel title="Deep research" note="Documents → Gemini → verdict">
+      <PageHeader eyebrow="Research" title="Deep research"
+                  description="An analyst-style note on one company from its own filings: annual report, earnings calls, investor deck and credit rating. Every point cites a page, quotes are checked against the PDF, and earlier promises are carried forward."
+                  meta={[`${home.stocks.length} ${home.stocks.length === 1 ? 'company' : 'companies'} researched`, 'Documents → Gemini → verdict']} />
+      <Panel title="Open a company" note="Trade OS keeps only the pages that matter: MD&A, chairman's letter, related parties, contingent liabilities, auditor's report, segments.">
         <div className="space-y-3">
-          <p className="text-sm">Download a company's annual report, recent earnings call transcripts, investor presentation and credit rating report,
-            then add them here. Trade OS keeps only the pages that matter (MD&A, the chairman's letter, related parties, contingent liabilities,
-            the auditor's report, segments) and Gemini reads them next to the prices and Upstox numbers already stored. It checks whether
-            management kept its earlier promises and cites a page for every point.</p>
           <div className="flex flex-wrap items-end gap-2">
             <TextInput label="Stock symbol" size="sm" width={200} value={typed} onChange={setTyped} placeholder="e.g. TATAMOTORS" onEnter={open} />
             <Button label="Open" size="sm" variant="primary" isDisabled={!typed.trim()} onClick={open} />

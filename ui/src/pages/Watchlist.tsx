@@ -1,3 +1,6 @@
+import { PageHeader, StatGrid, Stat, BarCell } from '../components/ui'
+import { PageTabs } from '../components/PageTabs'
+import { fmtDate } from '../format'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
@@ -31,6 +34,7 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
+  const [tab, setTab] = useUrlState('wtab', 'list')
 
   const load = useCallback(() => api.watchlist().then((d) => { setData(d); setError(null) }).catch((e) => setError(String(e))), [])
   useEffect(() => { load() }, [load])
@@ -51,49 +55,70 @@ export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void })
   if (!data) return <Skeleton height={420} />
 
   const count = (v: Verdict) => data.active.filter((r) => r.verdict === v).length
+  const scored = data.active.filter((r) => r.score != null)
+  const avgScore = scored.length ? scored.reduce((a, r) => a + (r.score ?? 0), 0) / scored.length : null
+  const incomplete = data.active.filter((r) => r.incomplete).length
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Watchlist</h1>
-        <span className="measured is-muted">
-          {data.active.length} active · rulebook {data.rulebook.label}{data.date ? ` · close of ${data.date}` : ''}
-        </span>
-      </div>
+      <PageHeader eyebrow="Research" title="Watchlist"
+                  description="Stocks that pass your rulebook's filters, scored 0 to 100 by its rules, with a Buy candidate, Watch or Not worth it verdict."
+                  meta={[`${data.active.length} active`, `rulebook ${data.rulebook.label}`, data.date ? `close of ${fmtDate(data.date)}` : null]} />
 
       {notice && <Banner status="info" title={notice} collapsible={false} />}
 
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Verdicts">
-          <Button label={`All (${data.active.length})`} size="sm" variant={verdict === ALL ? 'primary' : 'secondary'} onClick={() => setVerdict(ALL)} />
-          {VERDICTS.map((v) => (
-            <Button key={v} label={`${v} (${count(v)})`} size="sm" variant={verdict === v ? 'primary' : 'secondary'} onClick={() => setVerdict(v)} />
-          ))}
+      <StatGrid label="Watchlist summary">
+        <Stat label="On the list" value={data.active.length} sub={`${data.archived.length} archived`} />
+        <Stat label="Buy candidates" value={count('Buy candidate')} tone={count('Buy candidate') ? 'ok' : undefined}
+              tip={`Score of ${data.rulebook.verdict.buy_min} or more, complete data and no disqualifier.`} />
+        <Stat label="Watch" value={count('Watch')} tone={count('Watch') ? 'warn' : undefined} tip="Score between the Watch line and the Buy line." />
+        <Stat label="Not worth it" value={count('Not worth it')} />
+        <Stat label="Average score" value={avgScore == null ? '–' : avgScore.toFixed(0)} sub="out of 100" />
+        <Stat label="Missing data" value={incomplete} tone={incomplete ? 'warn' : undefined}
+              tip="Stocks where some rules had no data (often company numbers). They can never be Buy candidates until the data is there."
+              sub={incomplete ? 'add fundamentals.csv' : 'all complete'} />
+      </StatGrid>
+
+      <PageTabs label="Watchlist sections" value={tab as 'list' | 'rules' | 'test'} onChange={setTab} tabs={[
+        { id: 'list', label: 'Stocks', count: data.active.length },
+        { id: 'rules', label: `Rulebook ${data.rulebook.label}` },
+        { id: 'test', label: 'How the rules did in the past' },
+      ]} />
+
+      {tab === 'list' && <>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Verdicts">
+            <Button label={`All (${data.active.length})`} size="sm" variant={verdict === ALL ? 'primary' : 'secondary'} onClick={() => setVerdict(ALL)} />
+            {VERDICTS.map((v) => (
+              <Button key={v} label={`${v} (${count(v)})`} size="sm" variant={verdict === v ? 'primary' : 'secondary'} onClick={() => setVerdict(v)} />
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <AddStock onAdded={(s) => { setNotice(`${s} added by hand. It is tracked like the others and never archived automatically.`); load() }} />
+            <Button label={busy ? 'Scoring…' : 'Score today'} size="sm" variant="secondary" isDisabled={busy} onClick={update} />
+          </div>
         </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <AddStock onAdded={(s) => { setNotice(`${s} added by hand. It is tracked like the others and never archived automatically.`); load() }} />
-          <Button label={busy ? 'Scoring…' : 'Score today'} size="sm" variant="secondary" isDisabled={busy} onClick={update} />
-        </div>
-      </div>
 
-      <Panel title="On the list"
-             note={`Highest score first. Change since added is compared with ${data.benchmark ?? 'the Nifty 50'} over the same days.`}
-             bodyClassName="p-2">
-        {data.active.length === 0
-          ? <EmptyState title="Nothing on the watchlist yet"
-                        description="Stocks that pass your filters join each evening when you run tradeos daily. You can also score today now, or add a stock by hand." />
-          : rows.length === 0
-            ? <p className="px-2 py-3 text-sm is-muted">No stocks with this verdict.</p>
-            : <WatchTable rows={rows} selected={selected} onSelect={setSelected} onOpenStock={onOpenStock} />}
-      </Panel>
+        <Panel title="On the list"
+               note={`Highest score first. Change since added is compared with ${data.benchmark ?? 'the Nifty 50'} over the same days.`}
+               bodyClassName="p-2">
+          {data.active.length === 0
+            ? <EmptyState title="Nothing on the watchlist yet"
+                          description="Stocks that pass your filters join each evening when you run tradeos daily. You can also score today now, or add a stock by hand." />
+            : rows.length === 0
+              ? <p className="px-2 py-3 text-sm is-muted">No stocks with this verdict.</p>
+              : <WatchTable rows={rows} selected={selected} onSelect={setSelected} onOpenStock={onOpenStock} />}
+        </Panel>
 
-      {selected && <Breakdown symbol={selected} onClose={() => setSelected('')} onDropped={() => { setSelected(''); load() }} onOpenStock={onOpenStock} />}
+        {selected && <Breakdown symbol={selected} onClose={() => setSelected('')} onDropped={() => { setSelected(''); load() }} onOpenStock={onOpenStock} />}
 
-      <Archived rows={data.archived} onOpenStock={onOpenStock} />
-      <Rules onSaved={load} onTestDraft={setDraft} />
-      <RulebookTest draft={draft} onDraftHandled={() => setDraft(null)} />
+        {selected && <Breakdown symbol={selected} onClose={() => setSelected('')} onDropped={() => { setSelected(''); load() }} onOpenStock={onOpenStock} />}
+        <Archived rows={data.archived} onOpenStock={onOpenStock} />
+      </>}
+      {tab === 'rules' && <Rules onSaved={load} onTestDraft={(t) => { setDraft(t); setTab('test') }} />}
+      {tab === 'test' && <RulebookTest draft={draft} onDraftHandled={() => setDraft(null)} />}
 
-      <p className="text-sm is-muted max-w-[80ch]">
+      <p className="footnote">
         The score and verdict are plain arithmetic on your rulebook, so the same data always gives the same answer. A Buy candidate is a stock
         your rules like, not an order: Trade OS places no trades. Stocks with missing data are marked incomplete and cannot be Buy candidates.
       </p>
@@ -121,25 +146,28 @@ function WatchTable({ rows, selected, onSelect, onOpenStock }: { rows: WatchRow[
   const { sortedData, sortConfig } = useTableSortableState<WatchRow>({ data: rows, defaultSort: [{ sortKey: 'score', direction: 'descending' }] })
   const sortable = useTableSortable<WatchRow>(sortConfig)
   const cols = useMemo<TableColumn<WatchRow>[]>(() => [
-    { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 180 }), sortable: true, renderCell: (r) => (
+    { key: 'symbol', header: 'Stock', width: proportional(1.3, { minWidth: 170 }), sortable: true, renderCell: (r) => (
       <div className="min-w-0">
-        <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
-        {r.source === 'manual' && <span className="ml-2"><Token label="Manual" size="sm" color="blue" /></span>}
-        {r.incomplete && <span className="ml-2"><Token label="Incomplete" size="sm" color="gray" description="Some rules had no data for this stock" /></span>}
+        <div className="flex items-center gap-2">
+          <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>
+          {r.source === 'manual' && <Token label="Manual" size="sm" color="blue" />}
+          {r.incomplete && <Token label="Incomplete" size="sm" color="gray" description="Some rules had no data for this stock" />}
+        </div>
         <div className="text-xs is-muted truncate">{r.company || r.sector || ''}</div>
       </div>) },
-    { key: 'verdict', header: 'Verdict', width: pixel(130), sortable: true, renderCell: (r) => <Token label={r.verdict ?? '–'} size="sm" color={VERDICT_TOKEN[r.verdict ?? ''] ?? 'gray'} /> },
-    { key: 'score', header: 'Score', width: pixel(80), align: 'end', sortable: true, renderCell: (r) => (
-      <span className="measured font-semibold" title={r.incomplete ? `${show(r.score_if_complete)} if the missing data passed` : undefined}>{show(r.score)}</span>) },
-    { key: 'score_change_5d', header: '5-day', width: pixel(76), align: 'end', sortable: true, renderCell: (r) => (
+    { key: 'verdict', header: 'Verdict', width: pixel(118), sortable: true, renderCell: (r) => <Token label={r.verdict ?? '–'} size="sm" color={VERDICT_TOKEN[r.verdict ?? ''] ?? 'gray'} /> },
+    { key: 'score', header: 'Score', width: pixel(120), sortable: true, renderCell: (r) => (
+      <span title={r.incomplete ? `${show(r.score_if_complete)} if the missing data passed` : undefined}>
+        <BarCell value={r.score} tone={r.verdict === 'Buy candidate' ? 'ok' : r.verdict === 'Watch' ? 'warn' : 'bad'} />
+      </span>) },
+    { key: 'score_change_5d', header: '5-day', width: pixel(72), align: 'end', sortable: true, renderCell: (r) => (
       <span className={`measured ${signClass(r.score_change_5d)}`}>{r.score_change_5d == null ? '–' : `${r.score_change_5d > 0 ? '+' : ''}${r.score_change_5d.toFixed(0)}`}</span>) },
-    { key: 'added_date', header: 'Added', width: pixel(124), sortable: true, renderCell: (r) => <span className="measured">{r.added_date}</span> },
-    { key: 'since_added_pct', header: 'Since added', width: pixel(112), align: 'end', sortable: true, renderCell: (r) => signed(r.since_added_pct) },
-    { key: 'vs_bench_pct', header: 'vs Nifty', width: pixel(96), align: 'end', sortable: true, renderCell: (r) => signed(r.vs_bench_pct) },
-    { key: 'days_on_list', header: 'Days', width: pixel(76), align: 'end', sortable: true, renderCell: (r) => <span className="measured">{r.days_on_list}</span> },
-    { key: 'reason', header: 'Why', width: proportional(2, { minWidth: 220 }), renderCell: (r) => <span className="text-sm">{r.reason ?? ''}</span> },
-    { key: 'entry_id', header: '', width: pixel(118), renderCell: (r) => (
-      <Button label={selected === r.symbol ? 'Showing' : 'Breakdown'} size="sm" variant={selected === r.symbol ? 'primary' : 'secondary'} onClick={() => onSelect(r.symbol)} />) },
+    { key: 'added_date', header: 'Added', width: pixel(100), sortable: true, renderCell: (r) => <span className="measured" title={`${r.days_on_list} sessions on the list`}>{fmtDate(r.added_date)}</span> },
+    { key: 'since_added_pct', header: 'Since added', width: pixel(100), align: 'end', sortable: true, renderCell: (r) => signed(r.since_added_pct) },
+    { key: 'vs_bench_pct', header: 'vs Nifty', width: pixel(84), align: 'end', sortable: true, renderCell: (r) => signed(r.vs_bench_pct) },
+    { key: 'reason', header: 'Why', width: proportional(2, { minWidth: 180 }), renderCell: (r) => <span className="cell-clip" title={r.reason ?? ''}>{r.reason ?? ''}</span> },
+    { key: 'entry_id', header: '', width: pixel(92), renderCell: (r) => (
+      <Button label={selected === r.symbol ? 'Open' : 'Details'} size="sm" variant={selected === r.symbol ? 'primary' : 'secondary'} onClick={() => onSelect(r.symbol)} />) },
   ], [onOpenStock, onSelect, selected])
   return <Table data={sortedData} columns={cols} idKey="entry_id" density="compact" verticalAlign="middle" hasHover plugins={{ sortable }} />
 }
@@ -158,7 +186,7 @@ function Breakdown({ symbol, onClose, onDropped, onOpenStock }: { symbol: string
   const groups = Array.from(new Set(d.breakdown.scores.map((s) => s.group || 'Score')))
   return (
     <Panel title={<>{d.symbol} <span className="is-muted font-normal">· {d.company}</span></>}
-           note={`Rulebook ${d.rulebook} · close ${d.close.toFixed(2)} on ${d.date}`}>
+           note={`Rulebook ${d.rulebook} · close ${d.close.toFixed(2)} on ${fmtDate(d.date)}`}>
       <div className="flex flex-wrap items-center gap-3 pb-3">
         <span className="measured text-[length:var(--text-xl)] font-semibold">{d.score}</span>
         <span className="is-muted">of 100</span>
@@ -215,11 +243,11 @@ function Archived({ rows, onOpenStock }: { rows: WatchRow[]; onOpenStock: (s: st
   const [open, setOpen] = useState(false)
   const cols = useMemo<TableColumn<WatchRow>[]>(() => [
     { key: 'symbol', header: 'Stock', width: proportional(1, { minWidth: 120 }), renderCell: (r) => (
-      <button type="button" className="font-medium hover:underline" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
-    { key: 'added_date', header: 'Added', width: pixel(104), renderCell: (r) => <span className="measured">{r.added_date}</span> },
-    { key: 'archived_date', header: 'Archived', width: pixel(104), renderCell: (r) => <span className="measured">{r.archived_date ?? '–'}</span> },
+      <button type="button" className="link-sym" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button>) },
+    { key: 'added_date', header: 'Added', width: pixel(104), renderCell: (r) => <span className="measured">{fmtDate(r.added_date)}</span> },
+    { key: 'archived_date', header: 'Archived', width: pixel(104), renderCell: (r) => <span className="measured">{fmtDate(r.archived_date)}</span> },
     { key: 'since_added_pct', header: 'Since added', width: pixel(100), align: 'end', renderCell: (r) => signed(r.since_added_pct) },
-    { key: 'archived_reason', header: 'Why', width: proportional(2, { minWidth: 220 }), renderCell: (r) => <span className="text-sm">{r.archived_reason ?? ''}</span> },
+    { key: 'archived_reason', header: 'Why', width: proportional(2, { minWidth: 220 }), renderCell: (r) => <span className="cell-clip" title={r.archived_reason ?? ''}>{r.archived_reason ?? ''}</span> },
   ], [onOpenStock])
   if (rows.length === 0) return null
   return (

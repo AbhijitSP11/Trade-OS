@@ -1,3 +1,5 @@
+import { PageHeader } from '../components/ui'
+import { fmtDate } from '../format'
 import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Table, pixel, proportional } from '@astryxdesign/core/Table'
@@ -39,7 +41,7 @@ const providerColumns: TableColumn<Provider & Record<string, unknown>>[] = [
 ]
 
 const rowColumns: TableColumn<QualityRow>[] = [
-  { key: 'date', header: 'Date', width: pixel(116), renderCell: (r) => <span className="measured">{r.date}</span> },
+  { key: 'date', header: 'Date', width: pixel(116), renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
   { key: 'symbol', header: 'Symbol', width: pixel(130), renderCell: (r) => <span className="font-medium">{r.symbol}</span> },
   { key: 'status', header: 'Status', width: pixel(120), renderCell: (r) => <Token label={LABEL[r.status]} color={TOKEN[r.status]} size="sm" /> },
   { key: 'close', header: 'NSE close', width: pixel(104), align: 'end', renderCell: (r) => <span className="measured">{num(r.close)}</span> },
@@ -122,12 +124,9 @@ export function Quality() {
   )
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Data quality</h1>
-        <span className="measured is-muted">
-          {q.rows ? `${q.symbols} stocks, ${q.first_date} to ${q.last_date}` : 'no end-of-day data yet'}
-        </span>
-      </div>
+      <PageHeader eyebrow="Sources" title="Data quality"
+                  description="Every daily price is cross-checked against a second source. Only verified rows feed backtests, screens and the paper desk."
+                  meta={[q.rows ? `${q.symbols} stocks` : 'no end-of-day data yet', q.rows ? `${fmtDate(q.first_date)} to ${fmtDate(q.last_date)}` : null]} />
 
       {prov.config_error && <Banner status="error" title="Data settings conflict" description={prov.config_error} collapsible={false} />}
 

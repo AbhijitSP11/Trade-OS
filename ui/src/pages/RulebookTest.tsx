@@ -1,3 +1,4 @@
+import { fmtDate } from '../format'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Button } from '@astryxdesign/core/Button'
@@ -101,7 +102,7 @@ function Result({ r }: { r: RulebookRun }) {
     <div className="space-y-4">
       <p className="text-sm">
         Rulebook <span className="measured">{r.rulebook}</span> replayed at <span className="measured">{r.month_ends}</span> month-ends,
-        {' '}{r.start} to {r.end}, <span className="measured">{r.stocks}</span> stocks, <span className="measured">{r.observations?.toLocaleString('en-IN')}</span> scores.
+        {' '}{r.start} to {fmtDate(r.end)}, <span className="measured">{r.stocks}</span> stocks, <span className="measured">{r.observations?.toLocaleString('en-IN')}</span> scores.
       </p>
       {r.notes?.map((n) => <p key={n} className="text-sm is-muted">Note: {n}</p>)}
 

@@ -1,3 +1,6 @@
+import { fmtDate } from '../format'
+import { PageHeader } from '../components/ui'
+import { PageTabs } from '../components/PageTabs'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
@@ -37,18 +40,13 @@ export function Patterns({ onOpenStock }: { onOpenStock: (s: string) => void }) 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-[length:var(--text-xl)]">Patterns and links</h1>
-        <div className="flex items-center gap-3">
-          {demo && <Token label="Synthetic data" size="sm" color="yellow" description="Made-up prices: the numbers mean nothing" />}
-          <SegmentedControl label="Section" size="sm" value={section} onChange={setSection}>
-            <SegmentedControlItem value="candles" label="Candle patterns" />
-            <SegmentedControlItem value="lookalike" label="Look-alike charts" />
-            <SegmentedControlItem value="mine" label="My chart patterns" />
-            <SegmentedControlItem value="links" label="Sector links" />
-          </SegmentedControl>
-        </div>
-      </div>
+      <PageHeader eyebrow="Research" title="Patterns and links"
+                  description="Candle patterns with their real track record, charts that looked like today's, your own saved chart shapes, and sectors that tend to move one after another."
+                  actions={demo ? <Token label="Synthetic data" size="sm" color="yellow" description="Made-up prices: the numbers mean nothing" /> : undefined} />
+      <PageTabs label="Pattern sections" value={section as 'candles' | 'lookalike' | 'mine' | 'links'} onChange={setSection} tabs={[
+        { id: 'candles', label: 'Candle patterns' }, { id: 'lookalike', label: 'Look-alike charts' },
+        { id: 'mine', label: 'My chart patterns' }, { id: 'links', label: 'Sector links' },
+      ]} />
       {section === 'candles' && <Candles demo={demo} onDemo={() => setDemoParam('1')} onLookalike={(s) => { setSymbol(s); setSection('lookalike') }} onOpenStock={onOpenStock} />}
       {section === 'lookalike' && <LookalikeSearch demo={demo} symbol={symbol} onSymbol={setSymbol} onOpenStock={onOpenStock} />}
       {section === 'links' && <SectorLinks demo={demo} onDemo={() => setDemoParam('1')} />}
@@ -106,7 +104,7 @@ function HitsTable({ rows, onLookalike, onOpenStock }: { rows: PatternHit[]; onL
   const { sortedData, sortConfig } = useTableSortableState<HitRow>({ data, defaultSort: [{ sortKey: 'date', direction: 'descending' }] })
   const sortable = useTableSortable<HitRow>(sortConfig)
   const cols = useMemo<TableColumn<HitRow>[]>(() => [
-    { key: 'date', header: 'Day', width: pixel(110), sortable: true, renderCell: (r) => <span className="measured">{r.date}</span> },
+    { key: 'date', header: 'Day', width: pixel(110), sortable: true, renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
     { key: 'symbol', header: 'Stock', width: pixel(130), sortable: true,
       renderCell: (r) => <button type="button" className="link font-medium" onClick={() => onOpenStock(r.symbol)}>{r.symbol}</button> },
     { key: 'label', header: 'Pattern', width: proportional(1), sortable: true },
@@ -246,7 +244,7 @@ function LookalikeResult({ r, onOpenStock }: { r: Lookalike; onOpenStock: (s: st
             {r.matches.slice(0, 15).map((m) => (
               <tr key={`${m.symbol}-${m.end_date}`} className="border-t border-[var(--color-rule)]">
                 <td className="py-1 px-2"><button type="button" className="link font-medium" onClick={() => onOpenStock(m.symbol)}>{m.symbol}</button></td>
-                <td>{m.end_date}</td><td className="text-right">{m.distance.toFixed(2)}</td>
+                <td>{fmtDate(m.end_date)}</td><td className="text-right">{m.distance.toFixed(2)}</td>
                 <td className={`text-right ${signClass(m.ret_5)}`}>{pct(m.ret_5, 1, true)}</td>
                 <td className={`text-right ${signClass(m.ret_10)}`}>{pct(m.ret_10, 1, true)}</td>
                 <td className={`text-right px-2 ${signClass(m.ret_20)}`}>{pct(m.ret_20, 1, true)}</td>
@@ -479,7 +477,7 @@ function MatchResult({ r, onOpenStock }: { r: ChartMatch; onOpenStock: (s: strin
           {r.recent.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No stock shows it right now.</p> : (
             <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2"><tbody>{r.recent.map((m) => (
               <tr key={`${m.symbol}-${m.date}`} className="border-t border-[var(--color-rule)]">
-                <td className="py-1 measured">{m.date}</td>
+                <td className="py-1 measured">{fmtDate(m.date)}</td>
                 <td><button type="button" className="link font-medium" onClick={() => onOpenStock(m.symbol)}>{m.symbol}</button></td>
                 <td className="is-muted">{m.sector}</td></tr>))}
             </tbody></table>)}
@@ -489,7 +487,7 @@ function MatchResult({ r, onOpenStock }: { r: ChartMatch; onOpenStock: (s: strin
             <thead><tr className="is-muted text-left"><th className="font-normal py-1">Day</th><th className="font-normal">Stock</th><th className="font-normal text-right">5d</th><th className="font-normal text-right">10d</th><th className="font-normal text-right">20d</th></tr></thead>
             <tbody className="measured">{r.history.slice(0, 15).map((m) => (
               <tr key={`${m.symbol}-${m.date}`} className="border-t border-[var(--color-rule)]">
-                <td className="py-1">{m.date}</td><td className="font-sans">{m.symbol}</td>
+                <td className="py-1">{fmtDate(m.date)}</td><td className="font-sans">{m.symbol}</td>
                 <td className={`text-right ${signClass(m.ret_5)}`}>{pct(m.ret_5, 1, true)}</td>
                 <td className={`text-right ${signClass(m.ret_10)}`}>{pct(m.ret_10, 1, true)}</td>
                 <td className={`text-right ${signClass(m.ret_20)}`}>{pct(m.ret_20, 1, true)}</td></tr>))}
