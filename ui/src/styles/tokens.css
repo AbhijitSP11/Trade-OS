@@ -1,7 +1,9 @@
 :root {
     --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
-  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  /* Type scale for a dense data app: 14px body, 13px tables, 12px captions, 11px column labels. */
+  --text-2xs: 0.6875rem; --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-md: 0.875rem; --text-lg: 1rem; --text-xl: 1.375rem; --text-2xl: 1.75rem; --text-3xl: 2.125rem;
+  --text-display-s: 1.375rem; --text-display: 1.625rem; --text-section: 1rem; --text-title: 0.9375rem; --text-lead: 0.9375rem;
+  --row-h: 36px; --control-h: 32px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
   --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
@@ -11,7 +13,7 @@
   /* Figures use the same face as the text, with tabular digits: no terminal-style monospace. */
   --font-outlier: var(--font-body);
   --font-code: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
-  --radius-card: 12px; --radius-pill: 8px; --rule-hair: 1px;
+  --radius-card: 10px; --radius-pill: 7px; --rule-hair: 1px;
   --tracking-display: -0.02em; --display-weight: 600;
   --sidebar-w: 240px;
 }

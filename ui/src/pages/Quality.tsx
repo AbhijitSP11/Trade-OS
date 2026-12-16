@@ -12,6 +12,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { api, type Provider, type Providers, type Quality as QualityData, type QualityRow, type QualityStatus } from '../api'
 import { Panel } from '../components/Panel'
 import { num, pct } from '../format'
+import { axis } from '../components/Bits'
 
 const FILL: Record<QualityStatus, string> = {
   VERIFIED: 'var(--color-ok)',
@@ -27,12 +28,6 @@ const MEANING: Record<QualityStatus, string> = {
 }
 const STATUSES: QualityStatus[] = ['VERIFIED', 'UNVERIFIED', 'INVALID']
 
-const axis = {
-  stroke: 'var(--color-muted)',
-  tick: { fill: 'var(--color-muted)', fontSize: 12, fontFamily: 'var(--font-outlier)' },
-  tickLine: false,
-  axisLine: false,
-}
 
 const providerColumns: TableColumn<Provider & Record<string, unknown>>[] = [
   { key: 'label', header: 'Source', width: proportional(1.2, { minWidth: 170 }), renderCell: (p) => <span className="font-medium">{p.label}</span> },

@@ -132,39 +132,45 @@ function HeatmapPanel({ onOpenStock }: { onOpenStock: (s: string) => void }) {
   const scale = period === '1d' ? 3 : period === '1w' ? 6 : period === '1m' ? 12 : 25
   const Cell = (props: { x: number; y: number; width: number; height: number; name: string; depth: number; ret?: number | null }) => {
     const { x, y, width, height, name, depth, ret } = props
-    if (depth === 1) {
-      return (
-        <g>
-          <rect x={x} y={y} width={width} height={height} fill="none" stroke="var(--color-paper)" strokeWidth={3} />
-          {width > 90 && height > 24 && <text x={x + 4} y={y + 14} fontSize={11} fill="var(--color-ink)" style={{ pointerEvents: 'none' }}>{name}</text>}
-        </g>
-      )
-    }
+    if (depth === 1) return <rect x={x} y={y} width={width} height={height} fill="none" stroke="var(--color-paper-2)" strokeWidth={4} style={{ pointerEvents: 'none' }} />
     if (depth !== 2) return <g />
-    const v = ret ?? 0
-    const op = Math.min(1, 0.15 + Math.abs(v) / scale)
+    const fill = heatColor(ret, scale)
+    const big = width > 70 && height > 40
     return (
       <g style={{ cursor: 'pointer' }} onClick={() => onOpenStock(name)}>
-        <rect x={x} y={y} width={width} height={height} fill={ret == null ? 'var(--color-paper-3)' : v >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'}
-              fillOpacity={op} stroke="var(--color-paper-2)" />
-        {width > 44 && height > 26 && (
+        <rect x={x} y={y} width={width} height={height} fill={fill} stroke="var(--color-paper-2)" strokeWidth={1} />
+        {width > 40 && height > 24 && (
           <>
-            <text x={x + width / 2} y={y + height / 2 - 2} textAnchor="middle" fontSize={11} fill="var(--color-ink)" style={{ pointerEvents: 'none' }}>{name}</text>
-            <text x={x + width / 2} y={y + height / 2 + 11} textAnchor="middle" fontSize={10} fill="var(--color-ink-2)" style={{ pointerEvents: 'none' }}>{pct(ret ?? null, 1, true)}</text>
+            <text x={x + width / 2} y={y + height / 2 + (big ? -1 : 4)} textAnchor="middle" fontSize={big ? 12.5 : 10.5} fontWeight={650} fill="#fff" style={{ pointerEvents: 'none' }}>{name}</text>
+            {big && <text x={x + width / 2} y={y + height / 2 + 14} textAnchor="middle" fontSize={11} fill="rgb(255 255 255 / 0.85)" style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}>{pct(ret ?? null, 1, true)}</text>}
           </>
         )}
       </g>
     )
   }
+  const SectorLabel = ({ x, y, width, height, name, depth }: { x: number; y: number; width: number; height: number; name: string; depth: number }) => {
+    if (depth !== 1 || width < 70 || height < 40) return <g />
+    return (
+        <g>
+          {<>
+            <rect x={x + 2} y={y + 2} width={width - 4} height={17} fill="var(--color-paper-2)" fillOpacity={0.82} />
+            <text x={x + 7} y={y + 14} fontSize={10.5} fontWeight={600} fill="var(--color-ink-2)" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              {name.length * 6.5 > width - 14 ? `${name.slice(0, Math.max(3, Math.floor((width - 20) / 6.5)))}…` : name}
+            </text>
+          </>}
+        </g>
+    )
+  }
   return (
     <Panel title="Heatmap" note="Box size = average daily traded value; colour = return. Click a stock to open it.">
-      <div className="pb-3">
+      <div className="pb-3 flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl label="Period" size="sm" value={period} onChange={setPeriod}>
           {PERIODS.map((p) => <SegmentedControlItem key={p.id} value={p.id} label={p.label} />)}
         </SegmentedControl>
+        <HeatLegend scale={scale} />
       </div>
       {!h || h.sectors.length === 0 ? <p className="text-sm is-muted">No sector data (add the Nifty 500 list on the Setup tab).</p> : (
-        <div className="h-[560px]" role="img" aria-label={`Nifty 500 heatmap by sector, ${h.label}`}>
+        <div className="h-[560px] relative" role="img" aria-label={`Nifty 500 heatmap by sector, ${h.label}`}>
           <ResponsiveContainer width="100%" height="100%">
             <Treemap data={data} dataKey="size" isAnimationActive={false} content={<Cell x={0} y={0} width={0} height={0} name="" depth={0} />}>
               <Tooltip {...tooltip} formatter={(_v, _n, item) => {
@@ -173,8 +179,33 @@ function HeatmapPanel({ onOpenStock }: { onOpenStock: (s: string) => void }) {
               }} />
             </Treemap>
           </ResponsiveContainer>
+          {/* Sector names on top: the same layout drawn again with labels only, so the stock boxes never cover them. */}
+          <div className="absolute inset-0 pointer-events-none" aria-hidden>
+            <ResponsiveContainer width="100%" height="100%">
+              <Treemap data={data} dataKey="size" isAnimationActive={false} content={<SectorLabel x={0} y={0} width={0} height={0} name="" depth={0} />} />
+            </ResponsiveContainer>
+          </div>
         </div>
       )}
     </Panel>
+  )
+}
+
+/* Diverging heatmap scale with solid colours (no transparency), so white labels stay readable in both themes. */
+const HEAT_STEPS = ['#e5484d', '#b8363c', '#7d2c31', '#4b4e57', '#276b47', '#2c8f57', '#2fb36a']
+function heatColor(ret: number | null | undefined, scale: number) {
+  if (ret == null) return '#4a4d55'
+  const t = Math.max(-1, Math.min(1, ret / scale))
+  if (Math.abs(t) < 0.08) return HEAT_STEPS[3]
+  const i = Math.min(2, Math.floor(Math.abs(t) * 3))
+  return t > 0 ? HEAT_STEPS[4 + i] : HEAT_STEPS[2 - i]
+}
+function HeatLegend({ scale }: { scale: number }) {
+  return (
+    <span className="heat-legend" aria-label={`Colour scale from -${scale}% to +${scale}%`}>
+      -{scale}%
+      <span className="heat-legend-scale">{HEAT_STEPS.map((c) => <span key={c} style={{ background: c }} />)}</span>
+      +{scale}%
+    </span>
   )
 }

@@ -13,9 +13,9 @@ import { api, type ChartMatch, type ChartSpec, type Links, type Lookalike, type 
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
+import { axis, tooltip } from '../components/Bits'
 
-const axis = { stroke: 'var(--color-muted)', tick: { fill: 'var(--color-muted)', fontSize: 12 }, tickLine: false, axisLine: false }
-const tip = { contentStyle: { background: 'var(--color-paper-3)', border: '1px solid var(--color-rule)', borderRadius: 6, fontSize: 13 } }
+const tip = tooltip
 const DIR_TOKEN: Record<string, 'green' | 'red' | 'gray'> = { bullish: 'green', bearish: 'red', neutral: 'gray' }
 
 function errText(e: unknown) {

@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 // index.css first: it declares the cascade layer order before the theme's CSS does.
 import './index.css'
+// The shared design system (page headers, key numbers, tables, help tips, print). After index.css so it wins.
+import './styles/system.css'
 import { Theme } from '@astryxdesign/core/theme'
 import { themes, defaultThemeSlug } from './astryx-themes'
 import { useColorMode } from './useColorMode'

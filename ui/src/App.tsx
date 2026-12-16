@@ -32,6 +32,7 @@ import { Practice } from './pages/Practice'
 import { DeepResearch } from './pages/DeepResearch'
 import { CommandBar, type Command } from './components/CommandBar'
 import { api2 } from './api2'
+import { fmtDate, sessionsBehind } from './format'
 
 type NavTab = { id: string; label: string; icon: LucideIcon }
 const NAV: { title: string; tabs: NavTab[] }[] = [
@@ -152,6 +153,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
                     title={mode === 'dark' ? 'Light theme' : 'Dark theme'}>
               {mode === 'dark' ? <Sun className="nav-icon" aria-hidden /> : <Moon className="nav-icon" aria-hidden />}
             </button>
+            <DataFreshness status={status} error={serverError} onOpen={() => setTab('quality')} />
             <span className="paper-badge" title="Trade OS never places a real order">Paper only</span>
           </div>
         </div>
@@ -197,5 +199,22 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
       </footer>
       </div>
     </div>
+  )
+}
+
+/** Top bar pill: how current the stored prices are, so every screen's numbers can be trusted at a glance. */
+function DataFreshness({ status, error, onOpen }: { status: DataStatus | null; error: string | null; onOpen: () => void }) {
+  if (error) return <span className="fresh-pill"><span className="status-dot is-bad" />API offline</span>
+  if (!status) return null
+  const last = status.eod_last_date ?? status.price_last_date
+  const behind = sessionsBehind(last)
+  const tone = behind == null ? 'is-bad' : behind <= 1 ? 'is-ok' : behind <= 3 ? 'is-warn' : 'is-bad'
+  const title = last
+    ? `Prices to ${fmtDate(last)} for ${status.price_symbols.toLocaleString('en-IN')} stocks${behind && behind > 1 ? `, ${behind} sessions behind: run tradeos daily` : ''}. Click for Data quality.`
+    : 'No prices stored yet. Click for Data quality.'
+  return (
+    <button type="button" className="fresh-pill" onClick={onOpen} title={title}>
+      <span className={`status-dot ${tone}`} />{last ? <>Data <b>{fmtDate(last, true)}</b></> : 'No data'}
+    </button>
   )
 }
