@@ -9,7 +9,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { api, type Links, type Lookalike, type PatternHit, type PatternStat, type Patterns as PatternsData, type Peers } from '../api'
+import { api, type ChartMatch, type ChartSpec, type Links, type Lookalike, type PatternHit, type PatternStat, type Patterns as PatternsData, type Peers } from '../api'
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
@@ -44,6 +44,7 @@ export function Patterns({ onOpenStock }: { onOpenStock: (s: string) => void }) 
           <SegmentedControl label="Section" size="sm" value={section} onChange={setSection}>
             <SegmentedControlItem value="candles" label="Candle patterns" />
             <SegmentedControlItem value="lookalike" label="Look-alike charts" />
+            <SegmentedControlItem value="mine" label="My chart patterns" />
             <SegmentedControlItem value="links" label="Sector links" />
           </SegmentedControl>
         </div>
@@ -51,6 +52,7 @@ export function Patterns({ onOpenStock }: { onOpenStock: (s: string) => void }) 
       {section === 'candles' && <Candles demo={demo} onDemo={() => setDemoParam('1')} onLookalike={(s) => { setSymbol(s); setSection('lookalike') }} onOpenStock={onOpenStock} />}
       {section === 'lookalike' && <LookalikeSearch demo={demo} symbol={symbol} onSymbol={setSymbol} onOpenStock={onOpenStock} />}
       {section === 'links' && <SectorLinks demo={demo} onDemo={() => setDemoParam('1')} />}
+      {section === 'mine' && <MyPatterns demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} />}
       {demo && <Button label="Back to my data" size="sm" variant="secondary" onClick={() => setDemoParam('0')} />}
     </div>
   )
@@ -377,5 +379,125 @@ function PeerSearch({ demo }: { demo: boolean }) {
         </table>
       )}
     </Panel>
+  )
+}
+
+const EXAMPLE = `{
+  "name": "Hammer after a pullback",
+  "direction": "bullish",
+  "context": {"trend_before": {"bars": 10, "return_pct": [null, -3]}},
+  "candles": [
+    {"color": "red", "body_pct": [40, null]},
+    {"color": "any", "body_pct": [5, 35], "lower_wick_pct": [55, null], "upper_wick_pct": [null, 15]}
+  ]
+}`
+
+function MyPatterns({ demo, onDemo, onOpenStock }: { demo: boolean; onDemo: () => void; onOpenStock: (s: string) => void }) {
+  const [specs, setSpecs] = useState<ChartSpec[] | null>(null)
+  const [picked, setPicked] = useUrlState('cp', '')
+  const [res, setRes] = useState<ChartMatch | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [text, setText] = useState('')
+  const [saveErr, setSaveErr] = useState<string | null>(null)
+  const load = () => api.chartPatterns().then(setSpecs).catch((e) => setError(errText(e)))
+  useEffect(() => { load() }, [])
+  useEffect(() => {
+    if (!picked) { setRes(null); return }
+    setBusy(true); setError(null)
+    api.chartPatternMatches(picked, demo).then(setRes).catch((e) => { setError(errText(e)); setRes(null) }).finally(() => setBusy(false))
+  }, [picked, demo])
+  const save = async () => {
+    try { const s = await api.saveChartPattern(text); setText(''); setSaveErr(null); await load(); setPicked(s.slug) } catch (e) { setSaveErr(errText(e)) }
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Panel title="Your patterns" note="Saved in data/manual/chart_patterns">
+          {!specs ? <Skeleton height={80} /> : specs.length === 0
+            ? <p className="text-sm is-muted">None yet. In Claude Code, attach a chart screenshot and type /chart: Claude measures the candles, writes the pattern and saves it here. Or paste one on the right.</p>
+            : <ul className="space-y-1 text-sm">{specs.map((s) => (
+                <li key={s.slug} className="flex items-center justify-between gap-2">
+                  <button type="button" className={`link text-left ${picked === s.slug ? 'font-medium' : ''}`} onClick={() => setPicked(s.slug)}>{s.name}</button>
+                  <span className="flex items-center gap-2">
+                    {s.direction && <Token label={s.direction} size="sm" color={DIR_TOKEN[s.direction] ?? 'gray'} />}
+                    <span className="is-muted measured">{s.candles?.length ?? 0} candles</span>
+                    <Button label="Delete" size="sm" variant="secondary" onClick={async () => { await api.deleteChartPattern(s.slug); if (picked === s.slug) setPicked(''); load() }} />
+                  </span>
+                </li>))}
+              </ul>}
+        </Panel>
+        <Panel title="Add a pattern" note="JSON: candles oldest first, each limit a [min, max] range">
+          <TextArea label="Pattern" isLabelHidden value={text} onChange={setText} rows={9} hasSpellCheck={false} placeholder={EXAMPLE} />
+          <div className="mt-2 flex items-center gap-2">
+            <Button label="Save and search" size="sm" variant="primary" isDisabled={!text.trim()} onClick={save} />
+            <Button label="Use the example" size="sm" variant="secondary" onClick={() => setText(EXAMPLE)} />
+          </div>
+          {saveErr && <p className="mt-2 text-sm is-bad">{saveErr}</p>}
+          <p className="mt-2 text-xs is-muted">Fields per candle: color, body_pct, upper_wick_pct, lower_wick_pct, size_vs_avg, change_pct, gap_pct, volume_vs_avg,
+            close_vs_prev_body, engulfs_prev, inside_prev. Context: trend_before, close_vs_sma, from_52w_high_pct.</p>
+        </Panel>
+      </div>
+      {error && <NoData error={error} onDemo={onDemo} />}
+      {busy && <Skeleton height={200} />}
+      {res && !busy && <MatchResult r={res} onOpenStock={onOpenStock} />}
+    </div>
+  )
+}
+
+function MatchResult({ r, onOpenStock }: { r: ChartMatch; onOpenStock: (s: string) => void }) {
+  const s = r.stats
+  const hv = s.halves
+  return (
+    <div className="space-y-4">
+      <Panel title={`${r.pattern.name}: ${r.matches_total.toLocaleString('en-IN')} times in ${r.stocks_with_matches} of ${r.stocks_searched} stocks`}
+             note={`Outcomes before ${r.cutoff}`}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]">
+          <table className="w-full text-sm self-start">
+            <thead><tr className="is-muted text-left"><th className="font-normal py-1">After</th><th className="font-normal text-right">Times</th><th className="font-normal text-right">Average</th>
+              <th className="font-normal text-right">Edge vs any day</th><th className="font-normal text-right">Up</th><th className="font-normal text-right">Range (10-90%)</th></tr></thead>
+            <tbody className="measured">{(['5', '10', '20'] as const).map((k) => { const x = s[k]; return x ? (
+              <tr key={k} className="border-t border-[var(--color-rule)]">
+                <td className="py-1">{k} days</td><td className="text-right">{x.n.toLocaleString('en-IN')}</td>
+                <td className={`text-right ${signClass(x.avg)}`}>{pct(x.avg, 1, true)}</td>
+                <td className={`text-right ${signClass(x.edge)}`}>{pct(x.edge, 2, true)}</td>
+                <td className="text-right">{pct(x.up_pct, 0)} <span className="is-muted">vs {pct(x.base_up_pct, 0)}</span></td>
+                <td className="text-right is-muted">{pct(x.p10, 1, true)} to {pct(x.p90, 1, true)}</td>
+              </tr>) : null })}
+            </tbody>
+          </table>
+          <div className="space-y-2 text-sm">
+            <div>Track record: <TrackRecord v={s.holds_up ?? null} /></div>
+            {hv?.find && <p className="is-muted">Found before {hv.split}: edge {pct(hv.find.edge, 2, true)} over 10 days (t {num(hv.find.t, 1)}, {hv.find.n} times).
+              After: edge {pct(hv.verify?.edge, 2, true)} ({hv.verify?.n} times).</p>}
+            <p className="is-muted">Holds up means it pointed the way its direction says, clearly (t of 2 or more) before the split, and the same way after.</p>
+          </div>
+        </div>
+      </Panel>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title={`Showing it in the last 5 sessions to ${r.latest}`} bodyClassName="p-2">
+          {r.recent.length === 0 ? <p className="px-2 py-3 text-sm is-muted">No stock shows it right now.</p> : (
+            <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2"><tbody>{r.recent.map((m) => (
+              <tr key={`${m.symbol}-${m.date}`} className="border-t border-[var(--color-rule)]">
+                <td className="py-1 measured">{m.date}</td>
+                <td><button type="button" className="link font-medium" onClick={() => onOpenStock(m.symbol)}>{m.symbol}</button></td>
+                <td className="is-muted">{m.sector}</td></tr>))}
+            </tbody></table>)}
+        </Panel>
+        <Panel title="Latest past matches and what followed" bodyClassName="p-2">
+          <table className="w-full text-sm [&_td]:px-2 [&_th]:px-2">
+            <thead><tr className="is-muted text-left"><th className="font-normal py-1">Day</th><th className="font-normal">Stock</th><th className="font-normal text-right">5d</th><th className="font-normal text-right">10d</th><th className="font-normal text-right">20d</th></tr></thead>
+            <tbody className="measured">{r.history.slice(0, 15).map((m) => (
+              <tr key={`${m.symbol}-${m.date}`} className="border-t border-[var(--color-rule)]">
+                <td className="py-1">{m.date}</td><td className="font-sans">{m.symbol}</td>
+                <td className={`text-right ${signClass(m.ret_5)}`}>{pct(m.ret_5, 1, true)}</td>
+                <td className={`text-right ${signClass(m.ret_10)}`}>{pct(m.ret_10, 1, true)}</td>
+                <td className={`text-right ${signClass(m.ret_20)}`}>{pct(m.ret_20, 1, true)}</td></tr>))}
+            </tbody>
+          </table>
+        </Panel>
+      </div>
+      {r.notes.map((n) => <p key={n} className="text-sm is-muted">Note: {n}</p>)}
+    </div>
   )
 }

@@ -84,6 +84,10 @@ class AliasRequest(BaseModel):
     symbol: str = Field(..., pattern=r"^[A-Za-z0-9&_-]{1,20}$")
 
 
+class PatternSpecRequest(BaseModel):
+    text: str = Field(..., max_length=50_000)
+
+
 class CandlesRequest(BaseModel):
     text: str = Field(..., max_length=500_000)
     bars: int = Field(20, ge=10, le=120)
@@ -491,6 +495,37 @@ def create_app(st: Settings) -> FastAPI:
     def lookalike_csv(req: CandlesRequest):
         from .patterns.service import lookalike_candles
         return _research(lookalike_candles, st, req.text, req.bars, req.demo)
+
+    @app.get("/api/chart-patterns")
+    def chart_patterns():
+        from .patterns.library import all_specs
+        return all_specs(st)
+
+    @app.post("/api/chart-patterns")
+    def chart_pattern_save(req: PatternSpecRequest):
+        from .patterns.library import save
+        from .patterns.spec import SpecError
+        try:
+            return save(st, req.text)
+        except SpecError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/chart-patterns/{slug}")
+    def chart_pattern_delete(slug: str):
+        from .patterns.library import delete
+        if not delete(st, slug):
+            raise HTTPException(404, "no such pattern")
+        return {"ok": True}
+
+    @app.get("/api/chart-patterns/{slug}/matches")
+    def chart_pattern_matches(slug: str, demo: bool = False):
+        from .patterns.library import load, match
+        from .patterns.spec import SpecError
+        try:
+            spec = load(st, slug)
+        except SpecError as e:
+            raise HTTPException(404, str(e))
+        return _research(match, st, spec, demo)
 
     @app.get("/api/links")
     def links(demo: bool = False):
