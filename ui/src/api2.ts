@@ -1,6 +1,9 @@
 // Typed client for the paper desk, alerts, market breadth, explorer, practice and Monte Carlo
 // endpoints (src/tradeos/api_extra.py). The paper desk is a simulation: nothing reaches a broker.
 
+import type { ScreenCondition, ScreenPreset } from './api'
+export type ScreenField = { id: string; kind: 'num' | 'bool'; label: string; crossable: boolean; group?: string }
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
   const data = await r.json()
@@ -19,7 +22,37 @@ export type DeskCheck = { check: string; ok: boolean; detail: string }
 export type BuyPreview = {
   symbol: string; date: string; checks: DeskCheck[]; ok: boolean; sector?: string; last_close?: number; est_price?: number
   est_qty?: number; est_value?: number; est_stop?: number; est_target?: number; time_exit_sessions?: number; equity?: number
+  size_mode?: 'equal' | 'risk'; risk_per_trade_pct?: number; est_loss_at_stop?: number
 }
+
+export type TmVerdict = { label: string; tone: 'good' | 'bad' | 'neutral'; edge_points: number | null }
+export type TimeMachineReq = { symbol: string; entry?: number; stop_pct?: number; target_pct?: number; horizon?: number; as_of?: string }
+export type TimeMachine = {
+  symbol: string; as_of: string; last_close: number; entry: number; stop: number; target: number
+  stop_pct: number; target_pct: number; horizon: number; reward_risk: number; runs: number; seed: number
+  pool: { sessions: number; from: string; to: string; block: number }
+  odds: { target_first_pct: number; stop_first_pct: number; neither_pct: number; green_pct: number; win_of_decided_pct: number | null; gap_fills_pct: number }
+  breakeven_win_pct: number; verdict: TmVerdict
+  returns: { avg_pct: number; avg_r: number; avg_days: number; p5_pct: number; p25_pct: number; p50_pct: number; p75_pct: number; p95_pct: number }
+  r_histogram: { from_r: number; to_r: number; count: number }[]
+  recent: { date: string; open: number; high: number; low: number; close: number; volume: number | null }[]
+  fan: { day: number; date: string; p5: number; p25: number; p50: number; p75: number; p95: number }[]
+  history: { tries: number; independent_about?: number; target_pct?: number; stop_pct?: number; time_pct?: number; win_of_decided_pct?: number | null; avg_return_pct?: number; green_pct?: number; from?: string; to?: string | null }
+  history_verdict: TmVerdict | null
+  notes: string[]
+}
+export type MoodTestRow = { gate: string; blocked_evenings: number; report: string; cagr_pct: number | null; sharpe: number | null
+  max_drawdown_pct: number | null; trades: number | null; win_rate_pct: number | null; total_return_pct: number | null }
+export type Mood = {
+  date: string | null; mood: 'good' | 'caution' | 'weak' | 'unknown'; gate: 'off' | 'weak' | 'caution'; blocked: boolean
+  index_label: string | null; index_close: number | null; index_sma: number | null; index_up: boolean | null; index_sma_days: number
+  above_200d_pct: number | null; breadth_min: number; breadth_ok: boolean | null; stocks: number
+  days_by_mood: Record<string, number>; series: { date: string; mood: string; above_200d_pct: number | null }[]
+  last_test: { tested_at: string; start: string; end: string; strategy: string; synthetic: boolean; rows: MoodTestRow[] } | null
+}
+export type StockLevel = { price: number; touches: number; last_touch: string; kind: 'support' | 'resistance'; distance_pct: number; strength: number }
+export type Levels = { symbol: string; date: string | null; close: number | null; levels: StockLevel[]; support: StockLevel | null
+  resistance: StockLevel | null; stop: number | null }
 export type PaperOrder = {
   id: string; side: 'buy' | 'sell'; symbol: string; placed: string; placed_at: string; source: string; note: string
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
@@ -133,6 +166,9 @@ export type MonteCarlo = {
 
 export const api2 = {
   desk: () => get<Desk>('/api/paper'),
+  regime: () => get<Mood>('/api/regime'),
+  levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),
+  timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
   paperBuy: (symbol: string, source = 'manual', note = '') => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note }),
   paperSell: (position: string, note = '') => post<PaperOrder>('/api/paper/sell', { position, note }),
@@ -159,5 +195,8 @@ export const api2 = {
   call: (id: string, body: { action: 'buy' | 'avoid'; stop_pct?: number; target_pct?: number; note?: string }) =>
     post<Hand>(`/api/replay/${encodeURIComponent(id)}/call`, body),
   monteCarlo: (reportId: string) => get<MonteCarlo>(`/api/reports/${encodeURIComponent(reportId)}/montecarlo`),
+  screenFields: () => get<ScreenField[]>('/api/screens/fields'),
+  saveScreen: (body: { id: string; label: string; description: string; conditions: ScreenCondition[]; sort: string; descending: boolean }) =>
+    post<ScreenPreset>('/api/screens', body),
   dropScreen: (id: string) => post<{ ok: boolean }>(`/api/screens/${encodeURIComponent(id)}/drop`, {}),
 }

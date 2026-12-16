@@ -58,7 +58,7 @@ channel was right.
 | Learning | `backtest/rulebook_test.py` | Built | Replay the rulebook at past month-ends (point-in-time prices, members, dated fundamentals); score band and verdict vs 3m/6m/1y excess returns, per-rule pass/fail gap, rank correlation, top-N monthly portfolio after costs; draft-vs-saved compare. Reports in `reports/rulebook/`, logged to `reports/variants.csv` |
 | Indicators | `market/breadth.py` | Built | Breadth (advancers, % above 50/200-day, new highs/lows, A/D line) and a sector heatmap |
 | Learning | `explore/` | Built | What happened next after matching days (vs any day, by year, stop/target first; logged to `reports/variants.csv`), seasonality, compare up to 5 stocks |
-| Learning | `practice/replay.py`, `backtest/montecarlo.py` | Built | Bar replay practice hands (never in the held-back period); Monte Carlo reshuffle/bootstrap of backtest trades |
+| Learning | `practice/replay.py`, `backtest/montecarlo.py`, `explore/timemachine.py` | Built | Bar replay practice hands (never in the held-back period); Monte Carlo reshuffle/bootstrap of backtest trades; Time Machine: one trade replayed 10,000 times from the stock's own daily moves plus a history re-run |
 | Interface | `cli.py`, `api.py`, `ui/` | Built, growing | `tradeos <command>`, local API on 127.0.0.1, dashboard tabs |
 | Interface | `.claude/commands/` | Built, growing | `/backtest`, `/compare`, `/critique`, `/predict`, `/review`, `/patterns`, `/chart`, `/screen` |
 

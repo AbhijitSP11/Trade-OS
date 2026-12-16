@@ -57,6 +57,16 @@ class ExploreIn(BaseModel):
     cooldown: int = Field(10, ge=0, le=250)
 
 
+class TimeMachineIn(BaseModel):
+    symbol: str = Field(..., pattern=SYMBOL)
+    entry: float | None = Field(None, gt=0)
+    stop_pct: float | None = Field(None, gt=0, lt=0.9)
+    target_pct: float | None = Field(None, gt=0, lt=10)
+    horizon: int | None = Field(None, ge=1, le=250)
+    as_of: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lookback: int = Field(750, ge=120, le=5000)
+
+
 class DealIn(BaseModel):
     symbol: str | None = Field(None, pattern=SYMBOL)
     blind: bool = True
@@ -73,11 +83,17 @@ class CallIn(BaseModel):
     note: str = Field("", max_length=500)
 
 
+class ScreenCondition(BaseModel):
+    field: str = Field(..., max_length=40)
+    op: str = Field(..., pattern=r"^(>=|<=|==|>|<|crosses_above|crosses_below)$")
+    value: bool | float | str
+
+
 class ScreenIn(BaseModel):
     id: str = Field(..., max_length=41)
     label: str = Field(..., max_length=80)
     description: str = Field("", max_length=300)
-    conditions: list[Condition] = Field(..., min_length=1, max_length=12)
+    conditions: list[ScreenCondition] = Field(..., min_length=1, max_length=12)
     sort: str | None = Field(None, max_length=40)
     descending: bool = True
 
@@ -185,6 +201,31 @@ def register(app: FastAPI, st: Settings, records) -> None:
         except ExploreError as e:
             raise HTTPException(400, str(e)) from None
 
+    @app.get("/api/regime")
+    def regime_():
+        from .market import regime
+        try:
+            return {**regime.today(st), "last_test": regime.last_test(st)}
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/levels/{symbol}")
+    def levels_(symbol: str):
+        import re as _re
+        if not _re.match(SYMBOL, symbol):
+            raise HTTPException(400, "bad symbol")
+        from .screener.levels import levels_for
+        return levels_for(st, symbol)
+
+    @app.post("/api/time-machine")
+    def time_machine_(req: TimeMachineIn):
+        from .explore.timemachine import TimeMachineError, run
+        try:
+            return run(st, req.symbol, entry=req.entry, stop_pct=req.stop_pct, target_pct=req.target_pct,
+                       horizon=req.horizon, as_of=req.as_of, lookback=req.lookback)
+        except TimeMachineError as e:
+            raise HTTPException(400, str(e)) from None
+
     @app.get("/api/seasonality")
     def seasonality_(symbol: str | None = Query(None, pattern=SYMBOL), sector: str | None = Query(None, max_length=120)):
         from .explore.compare import CompareError, seasonality
@@ -243,8 +284,21 @@ def register(app: FastAPI, st: Settings, records) -> None:
 
     @app.get("/api/screens/fields")
     def screen_fields():
-        from .screener.custom import FIELDS
-        return [{"id": k, "kind": kind, "label": label} for k, (kind, label) in FIELDS.items()]
+        from .screener.custom import FIELDS, FUNDAMENTAL_FIELDS
+        from .screener.extra import CROSSABLE
+
+        def group(k: str) -> str:
+            if k in FUNDAMENTAL_FIELDS:
+                return "Company numbers"
+            if k.startswith("w_"):
+                return "Weekly"
+            if k.startswith("cdl_"):
+                return "Candles"
+            if k.startswith("deliv_"):
+                return "Delivery"
+            return "Price and indicators"
+        return [{"id": k, "kind": kind, "label": label.replace(" (company numbers)", ""), "crossable": k in CROSSABLE,
+                 "group": group(k)} for k, (kind, label) in FIELDS.items()]
 
     @app.post("/api/screens")
     def screen_save(req: ScreenIn):

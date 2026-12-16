@@ -6,6 +6,9 @@ import { Theme } from '@astryxdesign/core/theme'
 import { themes, defaultThemeSlug } from './astryx-themes'
 import { useColorMode } from './useColorMode'
 import App from './App'
+import { installNetworkTracking } from './net'
+
+installNetworkTracking()
 
 function Root() {
   const { mode, toggle } = useColorMode()

@@ -28,11 +28,14 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
-from ..screener.custom import FIELDS as SCREEN_FIELDS
+from ..screener.custom import FIELDS as SCREEN_FIELDS, TODAY_ONLY
 from ..screener.indicators import crossed_above, macd, rsi, sma
 
-# The screen fields that can be computed for every past day from prices alone.
-FIELDS = {k: v for k, v in SCREEN_FIELDS.items() if k not in ("in_portfolio", "in_nifty500")}
+# The screen fields that can be computed for every past day from prices alone. Support/resistance
+# fields are today-only (swing search per day would be slow), so the lab leaves them out.
+LEVEL_FIELDS = ("support", "resistance", "support_dist_pct", "resistance_dist_pct", "support_touches",
+                "near_support", "near_resistance", "level_stop_pct")
+FIELDS = {k: v for k, v in SCREEN_FIELDS.items() if k not in ("in_portfolio", "in_nifty500", *LEVEL_FIELDS, *TODAY_ONLY)}
 OPS = (">=", "<=", ">", "<", "==")
 EXIT_KEYS = {"stop_pct": (0.01, 0.5), "target_pct": (0.01, 3.0), "time_exit_trading_days": (1, 750)}
 MIN_TRADES = 20          # fewer trades than this cannot say anything

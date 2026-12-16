@@ -3,7 +3,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import {
   Inbox as InboxIcon, Wallet, Activity, LineChart, Play, Star, NotebookPen, TvMinimalPlay, Briefcase, Filter, LayoutGrid,
-  CandlestickChart, Radar as RadarIcon, Compass, FileSearch, GraduationCap, Search, ShieldCheck, Settings2, Moon, Sun, type LucideIcon,
+  CandlestickChart, Radar as RadarIcon, Compass, FileSearch, GraduationCap, Search, ShieldCheck, History, Settings2, Moon, Sun, type LucideIcon,
 } from 'lucide-react'
 import type { ColorMode } from './useColorMode'
 import { api, type DataStatus, type ReportListItem, type Settings } from './api'
@@ -25,6 +25,9 @@ import { Inbox } from './pages/Inbox'
 import { Paper } from './pages/Paper'
 import { Market } from './pages/Market'
 import { Explore } from './pages/Explore'
+import { TopProgress } from './components/TopProgress'
+import { TimeMachinePage } from './pages/TimeMachinePage'
+import type { TmLevels } from './components/TimeMachine'
 import { Practice } from './pages/Practice'
 import { DeepResearch } from './pages/DeepResearch'
 import { CommandBar, type Command } from './components/CommandBar'
@@ -40,6 +43,7 @@ const NAV: { title: string; tabs: NavTab[] }[] = [
     { id: 'watchlist', label: 'Watchlist', icon: Star }, { id: 'screener', label: 'Screener', icon: Filter },
     { id: 'radar', label: 'Radar', icon: RadarIcon }, { id: 'sectors', label: 'Sectors', icon: LayoutGrid },
     { id: 'patterns', label: 'Patterns', icon: CandlestickChart }, { id: 'explore', label: 'Explore', icon: Compass },
+    { id: 'timemachine', label: 'Time Machine', icon: History },
     { id: 'stock', label: 'Stock lookup', icon: Search }, { id: 'deep', label: 'Deep research', icon: FileSearch },
   ] },
   { title: 'Strategy', tabs: [
@@ -68,7 +72,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
   const [settings, setSettings] = useState<Settings | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [unread, setUnread] = useState(0)
-  const [ctx, setCtx] = useState({ symbol: '', nav: 0 })
+  const [ctx, setCtx] = useState<{ symbol: string; nav: number; levels?: TmLevels }>({ symbol: '', nav: 0 })
   const loadUnread = useCallback(() => { api2.inbox().then((i) => setUnread(i.unread)).catch(() => {}) }, [])
   useEffect(() => { loadUnread() }, [loadUnread, tab])
 
@@ -82,8 +86,9 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
       buy: () => setTab('paper'),
       alert: () => setTab('inbox'),
       replay: () => setTab('practice'),
+      timemachine: () => setTab('timemachine'),
     }
-    setCtx((x) => ({ symbol: sym, nav: x.nav + 1 }))
+    setCtx((x) => ({ symbol: sym, nav: x.nav + 1, levels: c.levels }))
     go[c.action]?.()
   }, [setTab, setStock])
 
@@ -134,6 +139,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
 
       <div className="app-main">
       <header className="topbar">
+        <TopProgress />
         <div className="shell topbar-row">
           <nav className="crumbs" aria-label="Breadcrumb">
             {section && <><span>{section}</span><span aria-hidden className="crumb-sep">/</span></>}
@@ -171,13 +177,15 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
         {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'youtube' && <YouTube onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'patterns' && <Patterns onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
-        {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} onPaperBuy={(s) => onCommand({ kind: 'stock', symbol: s, action: 'buy' })} />}
+        {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} onPaperBuy={(s) => onCommand({ kind: 'stock', symbol: s, action: 'buy' })}
+                                     onTimeMachine={(s, levels) => onCommand({ kind: 'stock', symbol: s, action: 'timemachine', levels })} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} onDeepResearch={(s) => { setCtx((x) => ({ symbol: s, nav: x.nav + 1 })); setTab('deep') }} />}
         {tab === 'deep' && <DeepResearch key={ctx.nav} initialSymbol={ctx.symbol || undefined} onOpenStock={open} />}
         {tab === 'inbox' && <Inbox key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} onChange={loadUnread} />}
         {tab === 'paper' && <Paper key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
         {tab === 'market' && <Market onOpenStock={open} />}
         {tab === 'explore' && <Explore key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
+        {tab === 'timemachine' && <TimeMachinePage key={ctx.nav} initialSymbol={ctx.symbol} levels={ctx.levels} onOpenStock={open} />}
         {tab === 'practice' && <Practice key={ctx.nav} initialSymbol={ctx.symbol} />}
         {tab === 'quality' && <Quality />}
         {tab === 'data' && <Data status={status} error={serverError} />}
@@ -185,6 +193,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
 
       <footer className="shell pb-8 mt-auto text-xs is-muted">
         Simulation only. Trade OS places no real orders and is not investment advice.
+        {' '}Charts by <a className="link" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> Lightweight Charts.
       </footer>
       </div>
     </div>
