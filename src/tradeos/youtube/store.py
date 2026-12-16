@@ -38,7 +38,7 @@ STATUS_TEXT = {
     "skipped": "Skipped: not sent to Gemini (reason shown)",
 }
 # Live steps of one video during a run (job state only; never stored).
-STAGES = ["waiting", "watching", "reading", "logging", "done", "failed", "skipped", "stopped", "removed"]
+STAGES = ["waiting", "watching", "reading", "logging", "done", "failed", "skipped", "stopped", "removed", "requeued"]
 # What a stop or remove does to a video, by request (RunControl.request).
 STOPPED_TEXT = "stopped by you before Gemini finished; Retry puts it back in the queue"
 
@@ -78,6 +78,10 @@ class RunControl:
 
 # Errors about the key or the account: every other video would fail the same way, so the run stops.
 _ACCOUNT_CODES = ("Gemini API 401", "Gemini API 402", "Gemini API 403", "Gemini API 429")
+# Gemini busy or unreachable: not the video's fault, so the video stays queued rather than failed.
+_TRANSIENT = ("Gemini API 500", "Gemini API 502", "Gemini API 503", "Gemini API 504", "Gemini API not reachable after")
+# After this many videos in a row hit that, the run stops: the rest would only wait out the same retries.
+TRANSIENT_STOP_AFTER = 2
 
 
 def explain_error(err: str) -> str:
@@ -86,6 +90,10 @@ def explain_error(err: str) -> str:
     if "402" in e or "prepayment" in e.lower() or "credits are depleted" in e:
         return ("Gemini key has no credits: its Google project uses prepaid billing and the credit is used up. Create a key "
                 "in a new AI Studio project without billing (free tier), put it in .env as GEMINI_API_KEY, restart, then Retry.")
+    if any(f"Gemini API {c}" in e for c in (500, 502, 503, 504)) or "high demand" in e or "overloaded" in e:
+        return "Gemini was busy (high demand), even after 3 tries. Nothing wrong on your side: it tries again on the next run."
+    if "not reachable after" in e or "connection dropped" in e:
+        return "The connection to Gemini kept dropping, even after 3 tries. It tries again on the next run."
     if "429" in e:
         return "Gemini free-tier limit reached for today; it resets daily. Retry tomorrow."
     if "401" in e or "403" in e or "API key not valid" in e or "PERMISSION_DENIED" in e:
@@ -448,7 +456,8 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
     budget = float(cfg["max_minutes_per_day"]) - _minutes_today(df)
     idx = build_index(st)
     out = {"processed": 0, "logged": 0, "unmatched": 0, "errors": [], "stopped": None,
-           "cancelled": None, "stopped_videos": 0, "removed_videos": 0}
+           "cancelled": None, "stopped_videos": 0, "removed_videos": 0, "failed": 0, "requeued": 0}
+    transient_in_row = 0
     for vid in queue["video_id"].head(n_max):
         step(vid, "waiting", "")
 
@@ -465,7 +474,7 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
             out["stopped_videos"] += 1
             step(vid, "stopped", "not read; Retry puts it back")
         else:  # the whole run: this video simply stays waiting
-            step(vid, "waiting", "run stopped; still waiting for the next run")
+            step(vid, "requeued", "run stopped; still waiting for the next run")
         return True
 
     for _, v in queue.iterrows():
@@ -493,16 +502,31 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
             log(f"Gemini is watching {v['title'] or vid}")
         step(vid, "watching", f"{mins:.0f} min video" if mins is not None and pd.notna(mins) else "")
         try:
-            got, why = _watch(control, vid, lambda: sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"], http=http))
+            def retrying(n, wait, why, vid=vid):
+                step(vid, "watching", f"{why}: trying again in {wait}s (try {n + 1} of {len(sources.RETRY_WAITS) + 1})")
+            got, why = _watch(control, vid, lambda: sources.gemini_watch(v["url"], PROMPT, gk, cfg["gemini_model"],
+                                                                         http=http, on_retry=retrying))
         except sources.SourceError as e:
             plain = explain_error(str(e))
+            if str(e).startswith(_TRANSIENT):
+                _update_video(st, vid, error=plain, error_detail=str(e))     # stays "new": read on the next run
+                out["requeued"] += 1
+                step(vid, "requeued", "Gemini busy; kept in the queue for the next run")
+                transient_in_row += 1
+                if transient_in_row >= TRANSIENT_STOP_AFTER:
+                    out["stopped"] = ("Gemini is too busy or unreachable right now, so the run stopped early. "
+                                      "Nothing is wrong on your side: the videos stay queued. Run again in a while.")
+                    break
+                continue
             _update_video(st, vid, status="failed", error=plain, error_detail=str(e), processed_at=_now())
-            out["errors"].append(f"{v['title'] or vid}: {plain} ({e})")
+            out["failed"] += 1
+            out["errors"].append(f"{v['title'] or vid}: {plain}")
             step(vid, "failed", plain)
             if str(e).startswith(_ACCOUNT_CODES):
                 out["stopped"] = plain + " The other queued videos were not sent and stay waiting."
                 break
             continue
+        transient_in_row = 0
         # Last chance to stop: once calls are logged they are locked in the journal.
         if why is None and control is not None:
             why = control.asked(vid) or ("run" if control.stopping else None)

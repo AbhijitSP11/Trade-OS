@@ -443,7 +443,7 @@ export type YtChannel = { handle: string; channel_id: string; title: string; upl
 export type YtVideo = { video_id: string; url: string; channel_title: string | null; title: string | null; published: string | null
   minutes: number | null; via: string; status: string; error: string | null; error_detail: string | null; calls_found: number | null
   calls_logged: number | null; news_found: number | null; strategies_found: number | null; summary: string | null; processed_at: string | null }
-export type YtStage = { stage: 'waiting' | 'watching' | 'reading' | 'logging' | 'done' | 'failed' | 'skipped' | 'stopped' | 'removed'; detail: string; since: string }
+export type YtStage = { stage: 'waiting' | 'watching' | 'reading' | 'logging' | 'done' | 'failed' | 'skipped' | 'stopped' | 'removed' | 'requeued'; detail: string; since: string }
 export type YtCall = { video_id: string; n: number; channel_title: string; published: string | null; company: string; nse_symbol: string
   symbol: string | null; matched_by: string; action: string; call: string | null; entry: number | null; target: number | null; stop: number | null
   timeline: string; horizon: string; timestamp: string; reason: string; status: string; signal_id: string | null; message: string }
@@ -455,7 +455,7 @@ export type YouTube = { keys: { youtube: boolean; gemini: boolean }; settings: R
   job: { running: boolean; message: string; error: string | null; started_at: string | null; current: string | null; stages: Record<string, YtStage>
     asks: Record<string, 'stop' | 'remove'>; stopping: boolean
     result: { new: number; processed: number; logged: number; unmatched: number; errors: string[]; stopped: string | null
-      cancelled?: string | null; stopped_videos?: number; removed_videos?: number } | null } }
+      cancelled?: string | null; stopped_videos?: number; removed_videos?: number; failed?: number; requeued?: number } | null } }
 
 export type ChartSpec = { slug: string; name: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; source: string
   context: Record<string, unknown>; candles: Record<string, unknown>[]; saved_at?: string; error?: string }

@@ -28,7 +28,7 @@
   --color-rule: #232327; --color-rule-2: #313136;
   --color-accent: #6e7bff; --color-accent-ink: #ffffff; --color-accent-soft: rgb(110 123 255 / 0.16); --color-focus: #8b96ff;
   --color-cool: #6e7bff; --color-cool-soft: rgb(110 123 255 / 0.16);
-  --color-amber: #f5a524;
+  --color-amber: #f5a524; --color-amber-soft: rgb(245 165 36 / 0.14);
   --color-ok: #3fcf8e; --color-ok-soft: rgb(63 207 142 / 0.14);
   --color-bad: #f2555a; --color-bad-soft: rgb(242 85 90 / 0.14);
   --color-series-1: #6e7bff; --color-series-2: #f06292; --color-series-3: #f5a524; --color-series-4: #2dd4bf;
@@ -44,11 +44,36 @@
   --color-ink: #0f1115; --color-ink-2: #3c3f47; --color-muted: #6a6e78;
   --color-rule: #e6e8ec; --color-rule-2: #d3d6dc;
   --color-accent: #3d4bf2; --color-accent-ink: #ffffff; --color-accent-soft: #eceefe; --color-focus: #3d4bf2;
-  --color-cool: #3d4bf2; --color-cool-soft: #eceefe;
-  --color-amber: #c27803;
-  --color-ok: #12a150; --color-ok-soft: #e7f6ee;
-  --color-bad: #e5383b; --color-bad-soft: #fdecec;
+  --color-cool: #3d4bf2; --color-cool-soft: #e4e8ff;
+  --color-amber: #b45309; --color-amber-soft: #fff4d6;
+  --color-ok: #0f9047; --color-ok-soft: #dcf5e6;
+  --color-bad: #dc2626; --color-bad-soft: #fde4e4;
   --color-series-1: #3d4bf2; --color-series-2: #e8407a; --color-series-3: #d98a06; --color-series-4: #0f9f8f;
   --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.03);
   --shadow-pop: 0 12px 32px rgb(16 24 40 / 0.12);
+}
+
+/* Status chips (Astryx Token/Badge colours): saturated fill with strong text, not washed-out pastels.
+ * Dark: the hue at ~30% over the card, bright text. Light: a clear tint, deep text, visible border. */
+[data-theme="dark"], :root {
+  --chip-blue-bg: rgb(110 123 255 / 0.3); --chip-blue-fg: #c3c9ff; --chip-blue-bd: rgb(110 123 255 / 0.6);
+  --chip-green-bg: rgb(63 207 142 / 0.26); --chip-green-fg: #8af0c0; --chip-green-bd: rgb(63 207 142 / 0.55);
+  --chip-yellow-bg: rgb(245 165 36 / 0.3); --chip-yellow-fg: #ffd88a; --chip-yellow-bd: rgb(245 165 36 / 0.6);
+  --chip-orange-bg: rgb(251 115 36 / 0.3); --chip-orange-fg: #ffbd8f; --chip-orange-bd: rgb(251 115 36 / 0.6);
+  --chip-red-bg: rgb(242 85 90 / 0.3); --chip-red-fg: #ffaeb0; --chip-red-bd: rgb(242 85 90 / 0.6);
+  --chip-gray-bg: #2a2a30; --chip-gray-fg: #d9d9de; --chip-gray-bd: #3a3a41;
+  --chip-purple-bg: rgb(168 110 255 / 0.3); --chip-purple-fg: #d8c2ff; --chip-purple-bd: rgb(168 110 255 / 0.6);
+  --chip-teal-bg: rgb(45 212 191 / 0.26); --chip-teal-fg: #8ef0e2; --chip-teal-bd: rgb(45 212 191 / 0.55);
+  --chip-pink-bg: rgb(240 98 146 / 0.3); --chip-pink-fg: #ffb3cd; --chip-pink-bd: rgb(240 98 146 / 0.6);
+}
+[data-theme="light"] {
+  --chip-blue-bg: #dbe0ff; --chip-blue-fg: #1e2bb8; --chip-blue-bd: #a9b3ff;
+  --chip-green-bg: #ccf2da; --chip-green-fg: #0a6631; --chip-green-bd: #7fd9a3;
+  --chip-yellow-bg: #ffe7a3; --chip-yellow-fg: #6b4400; --chip-yellow-bd: #f2c14e;
+  --chip-orange-bg: #ffdcc2; --chip-orange-fg: #8a3200; --chip-orange-bd: #ffab73;
+  --chip-red-bg: #ffd6d6; --chip-red-fg: #a3121b; --chip-red-bd: #f79a9d;
+  --chip-gray-bg: #e8eaee; --chip-gray-fg: #2b2f36; --chip-gray-bd: #ccd0d7;
+  --chip-purple-bg: #e8dcff; --chip-purple-fg: #5521b5; --chip-purple-bd: #c3a6ff;
+  --chip-teal-bg: #c8f2eb; --chip-teal-fg: #0b5e55; --chip-teal-bd: #6fd5c6;
+  --chip-pink-bg: #ffd9e8; --chip-pink-fg: #9d174d; --chip-pink-bd: #f59ac0;
 }
