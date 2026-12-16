@@ -419,6 +419,84 @@ def upstox_daily(st: Settings) -> None:
           + (f", {len(r['errors'])} with errors (tradeos upstox-fund SYMBOL to see)" if r["errors"] else ""))
 
 
+# ---- deep research -----------------------------------------------------------------------------
+
+def cmd_deep(st: Settings, args) -> None:
+    from .deep import analyze, pdftext, store
+    if not args.symbol:
+        rows = store.researched(st)
+        if not rows:
+            print("no deep research yet: tradeos deep-add SYMBOL file.pdf, then tradeos deep-run SYMBOL")
+        for r in rows:
+            print(f"{r['symbol']:<14} {r['docs']:>2} docs  {(r['verdict'] or '-').upper():<6} {(r['created'] or '')[:10]}  {r['one_line']}")
+        return
+    try:
+        sym = store.check_symbol(args.symbol)
+    except store.DeepError as e:
+        sys.exit(str(e))
+    items = store.docs(st, sym)
+    print(f"{sym}: {len(items)} document(s)")
+    for d in items:
+        secs = ", ".join(f"{s['label']} p.{s['pages'][0]}-{s['pages'][-1]}" for s in d.get("sections", []))
+        print(f"  {d['id']}  {pdftext.KINDS[d['kind']]:<26} {d.get('period') or '?':<9} {len(d['kept_pages']):>3}/{d['pages']} pages kept"
+              f"{'  SCANNED' if d.get('scanned') else ''}  {d['name']}")
+        if secs:
+            print(f"      {secs}")
+        if d.get("pick_note"):
+            print(f"      note: {d['pick_note']}")
+    r = store.latest(st, sym)
+    if not r:
+        print("no report yet: tradeos deep-run " + sym)
+        return
+    ps = r.get("promise_score") or {}
+    print(f"\nLatest report {r['created'][:16]} ({r['model']}): {r['verdict'].upper()} ({r['confidence']} confidence)")
+    print(f"  {r['one_line']}")
+    if ps.get("judged"):
+        print(f"  promises kept: {ps['kept_pct']}% of {ps['judged']} judged ({ps['kept']} kept, {ps['partly']} partly, {ps['missed']} missed)")
+    for f in r.get("red_flags", []):
+        print(f"  flag [{f['severity']}] {f['area']}: {f['detail']}  ({f['cite']})")
+    if args.full:
+        import json
+        print(json.dumps(r, indent=1, ensure_ascii=False))
+
+
+def cmd_deep_add(st: Settings, args) -> None:
+    from pathlib import Path
+    from .deep import pdftext, store
+    for f in args.files:
+        p = Path(f)
+        try:
+            d = store.add(st, args.symbol, p.read_bytes(), p.name, args.kind, args.period)
+        except (OSError, store.DeepError, pdftext.PdfError) as e:
+            print(f"{p.name}: {e}")
+            continue
+        print(f"{p.name}: {pdftext.KINDS[d['kind']]} {d.get('period') or '(period unknown: set with --period)'}, "
+              f"{len(d['kept_pages'])} of {d['pages']} pages kept{', SCANNED (sent whole if small)' if d['scanned'] else ''}  id {d['id']}")
+
+
+def cmd_deep_drop(st: Settings, args) -> None:
+    from .deep import store
+    try:
+        ok = store.remove(st, args.symbol, args.doc)
+    except store.DeepError as e:
+        sys.exit(str(e))
+    print("removed" if ok else "no such document")
+
+
+def cmd_deep_run(st: Settings, args) -> None:
+    from .deep import analyze, store
+    try:
+        pl = analyze.plan(st, store.check_symbol(args.symbol))
+        print(f"sending {len(pl['docs'])} document(s), {pl['chars']:,} characters of text to {analyze.settings(st)['gemini_model']}...")
+        r = analyze.run(st, args.symbol)
+    except store.DeepError as e:
+        sys.exit(str(e))
+    print(f"{r['symbol']}: {r['verdict'].upper()} ({r['confidence']} confidence)  {r['one_line']}")
+    if r["unchecked_cites"]:
+        print(f"  {r['unchecked_cites']} citation(s) point at pages Gemini was not given: check those by hand")
+    print(f"  saved as report {r['id']}; full note: tradeos deep {r['symbol']} --full, or the Deep research page")
+
+
 def register(sub) -> dict:
     s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
@@ -477,7 +555,18 @@ def register(sub) -> dict:
     s.add_argument("--rebuild", action="store_true", help="re-read every saved Upstox file (no network)")
     s = sub.add_parser("fund", help="a stock's Upstox fundamentals: periods stored and rule fields by public date")
     s.add_argument("symbol"); s.add_argument("--history", type=int, default=6)
+    s = sub.add_parser("deep", help="deep research: documents added and the latest Gemini verdict (all stocks without a symbol)")
+    s.add_argument("symbol", nargs="?"); s.add_argument("--full", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("deep-add", help="add company PDFs you downloaded (annual report, transcript, presentation, rating)")
+    s.add_argument("symbol"); s.add_argument("files", nargs="+")
+    s.add_argument("--kind", choices=["annual_report", "transcript", "presentation", "rating", "other"], help="default: guessed")
+    s.add_argument("--period", help="e.g. FY26 or Q2 FY27 (default: guessed from the file)")
+    s = sub.add_parser("deep-drop", help="remove a deep research document by id")
+    s.add_argument("symbol"); s.add_argument("doc")
+    s = sub.add_parser("deep-run", help="Gemini reads the kept pages with Trade OS's numbers and writes a verdict")
+    s.add_argument("symbol")
     return {
+        "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
         "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,

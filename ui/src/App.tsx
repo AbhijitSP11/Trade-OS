@@ -3,7 +3,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import {
   Inbox as InboxIcon, Wallet, Activity, LineChart, Play, Star, NotebookPen, TvMinimalPlay, Briefcase, Filter, LayoutGrid,
-  CandlestickChart, Radar as RadarIcon, Compass, GraduationCap, Search, ShieldCheck, History, Settings2, Moon, Sun, type LucideIcon,
+  CandlestickChart, Radar as RadarIcon, Compass, FileSearch, GraduationCap, Search, ShieldCheck, History, Settings2, Moon, Sun, type LucideIcon,
 } from 'lucide-react'
 import type { ColorMode } from './useColorMode'
 import { api, type DataStatus, type ReportListItem, type Settings } from './api'
@@ -29,6 +29,7 @@ import { TopProgress } from './components/TopProgress'
 import { TimeMachinePage } from './pages/TimeMachinePage'
 import type { TmLevels } from './components/TimeMachine'
 import { Practice } from './pages/Practice'
+import { DeepResearch } from './pages/DeepResearch'
 import { CommandBar, type Command } from './components/CommandBar'
 import { api2 } from './api2'
 
@@ -43,7 +44,7 @@ const NAV: { title: string; tabs: NavTab[] }[] = [
     { id: 'radar', label: 'Radar', icon: RadarIcon }, { id: 'sectors', label: 'Sectors', icon: LayoutGrid },
     { id: 'patterns', label: 'Patterns', icon: CandlestickChart }, { id: 'explore', label: 'Explore', icon: Compass },
     { id: 'timemachine', label: 'Time Machine', icon: History },
-    { id: 'stock', label: 'Stock lookup', icon: Search },
+    { id: 'stock', label: 'Stock lookup', icon: Search }, { id: 'deep', label: 'Deep research', icon: FileSearch },
   ] },
   { title: 'Strategy', tabs: [
     { id: 'results', label: 'Backtest results', icon: LineChart }, { id: 'run', label: 'Run a backtest', icon: Play },
@@ -178,7 +179,8 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
         {tab === 'patterns' && <Patterns onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} onPaperBuy={(s) => onCommand({ kind: 'stock', symbol: s, action: 'buy' })}
                                      onTimeMachine={(s, levels) => onCommand({ kind: 'stock', symbol: s, action: 'timemachine', levels })} />}
-        {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} />}
+        {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} onDeepResearch={(s) => { setCtx((x) => ({ symbol: s, nav: x.nav + 1 })); setTab('deep') }} />}
+        {tab === 'deep' && <DeepResearch key={ctx.nav} initialSymbol={ctx.symbol || undefined} onOpenStock={open} />}
         {tab === 'inbox' && <Inbox key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} onChange={loadUnread} />}
         {tab === 'paper' && <Paper key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
         {tab === 'market' && <Market onOpenStock={open} />}

@@ -815,6 +815,8 @@ def create_app(st: Settings) -> FastAPI:
 
     from .api_extra import register
     register(app, st, _records)
+    from .api_deep import register as register_deep
+    register_deep(app, st)
 
     if UI_DIST.exists():
         app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")
