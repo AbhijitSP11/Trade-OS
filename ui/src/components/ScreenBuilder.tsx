@@ -15,6 +15,20 @@ const NUM_OPS: { value: ScreenOp; label: string }[] = [
   { value: 'crosses_above', label: 'crosses above' }, { value: 'crosses_below', label: 'crosses below' },
 ]
 const NUMBER = '__number__'
+const GROUPS = ['Price and indicators', 'Weekly', 'Candles', 'Delivery', 'Company numbers']
+
+/** Field options grouped into sections (price, weekly, candles, delivery, company numbers). */
+function grouped(fields: ScreenField[]) {
+  const by = new Map<string, ScreenField[]>()
+  for (const f of fields) {
+    const g = f.group ?? 'Price and indicators'
+    by.set(g, [...(by.get(g) ?? []), f])
+  }
+  const order = [...GROUPS, ...[...by.keys()].filter((g) => !GROUPS.includes(g))]
+  return order.filter((g) => by.has(g)).map((g) => ({
+    type: 'section' as const, title: g, options: by.get(g)!.map((f) => ({ value: f.id, label: f.label })),
+  }))
+}
 
 /** Does one row pass one condition? Mirrors screener/engine.condition_mask. */
 export function passes(r: ScreenRow, c: ScreenCondition): boolean {
@@ -77,7 +91,7 @@ export function FilterRow({ cond, fields, onChange, onRemove }: {
   return (
     <div className="screen-filter">
       <Selector label="Field" isLabelHidden size="sm" width={250} hasSearch value={cond.field} onChange={(v) => v && setField(v)}
-                options={fields.map((f) => ({ value: f.id, label: f.label }))} />
+                options={grouped(fields)} />
       {isBool ? (
         <Selector label="Test" isLabelHidden size="sm" width={110} value={cond.value ? 'yes' : 'no'}
                   onChange={(v) => onChange({ ...cond, op: '==', value: v === 'yes' })}
@@ -88,7 +102,7 @@ export function FilterRow({ cond, fields, onChange, onRemove }: {
                     options={NUM_OPS.map((o) => ({ ...o, disabled: o.value.startsWith('crosses') && !field?.crossable }))} />
           <Selector label="Compare with" isLabelHidden size="sm" width={210} hasSearch value={against}
                     onChange={(v) => onChange({ ...cond, value: !v || v === NUMBER ? NaN : v })}
-                    options={[{ value: NUMBER, label: 'a number' }, ...numFields.map((f) => ({ value: f.id, label: f.label }))]} />
+                    options={[{ value: NUMBER, label: 'a number' }, ...grouped(numFields)]} />
           {against === NUMBER && (
             <TextInput label="Number" isLabelHidden size="sm" width={100} placeholder="number"
                        value={typeof cond.value === 'number' && Number.isFinite(cond.value) ? String(cond.value) : ''}

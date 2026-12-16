@@ -37,7 +37,8 @@ function extraColumn(f: ScreenField): TableColumn<ScreenRow> {
       const v = r[f.id] as number | boolean | null | undefined
       if (f.kind === 'bool') return v == null ? <span className="is-muted">–</span> : v ? <Token label="Yes" size="sm" color="green" /> : <span className="is-muted">No</span>
       if (pctField && /return|change|minus|vs|distance|gap/.test(f.label)) return signed(v as number | null)
-      return num(v as number | null, Math.abs((v as number) ?? 0) >= 100 ? 0 : 1)
+      const whole = /0-99|0-100|sessions|in a row|swing lows/.test(f.label) || Math.abs((v as number) ?? 0) >= 100
+      return num(v as number | null, whole ? 0 : 1)
     },
   }
 }
@@ -47,10 +48,14 @@ const SHORT: Record<string, string> = {
   cci20: 'CCI', williams_r: 'Williams %R', mfi14: 'MFI', bb_pctb: 'Bollinger %B', bb_width_pct: 'BB width %', bb_squeeze: 'BB squeeze',
   ret_6m: '6M', ret_ytd: 'YTD', ret_3y: '3Y', ret_5y: '5Y', from_ath_pct: 'From ATH', rs_3m: 'RS 3M', rs_6m: 'RS 6M', rs_1y: 'RS 1Y',
   gap_pct: 'Gap', nr7: 'NR7', nr4: 'NR4', inside_bar: 'Inside bar', up_streak: 'Up days', down_streak: 'Down days',
-  obv_rising: 'OBV rising', supertrend_flip_days: 'ST flip', plus_di: '+DI', minus_di: '−DI', ret_1w: '1W',
+  obv_rising: 'OBV rising', w_rsi14: 'Weekly RSI', w_above_sma30: 'Above 30W', w_sma30_rising: '30W rising',
+  w_macd_above_signal: 'Weekly MACD', w_breakout_52: '52W breakout (wk)', w_ret_4w: '4W', deliv_pct: 'Delivery %',
+  deliv_pct_avg20: 'Deliv 20d', deliv_ratio: 'Deliv × avg', roe: 'ROE', roce: 'ROCE', pe: 'P/E', pb: 'P/B', debt_equity: 'D/E',
+  peg: 'PEG', ev_ebitda: 'EV/EBITDA', cdl_bullish_any: 'Bullish candle', cdl_bearish_any: 'Bearish candle', supertrend_flip_days: 'ST flip', plus_di: '+DI', minus_di: '−DI', ret_1w: '1W',
 }
 function shortName(f: ScreenField): string {
   if (SHORT[f.id]) return SHORT[f.id]
+  if (f.id.startsWith('cdl_')) return f.label.replace(/^candle today: /, '').replace(/ \((bullish|bearish|neutral)\)$/, '').replace(/^./, (c) => c.toUpperCase())
   const m = /^(sma|ema)(\d+)$/.exec(f.id)
   if (m) return `${m[1].toUpperCase()} ${m[2]}`
   return f.id.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
@@ -66,6 +71,8 @@ function columns(onOpenStock: (s: string) => void, extra: ScreenField[]): TableC
       </div>) },
     { key: 'close', header: 'Close', width: pixel(96), align: 'end', sortable: true, renderCell: (r) => num(r.close, 2) },
     { key: 'day_pct', header: 'Day', width: pixel(76), align: 'end', sortable: true, renderCell: (r) => signed(r.day_pct) },
+    // Picked columns and fields your filters use come right after the price, so they are on screen.
+    ...extra.map(extraColumn),
     { key: 'ret_1m', header: '1M', width: pixel(76), align: 'end', sortable: true, renderCell: (r) => signed(r.ret_1m) },
     { key: 'ret_3m', header: '3M', width: pixel(80), align: 'end', sortable: true, renderCell: (r) => signed(r.ret_3m) },
     { key: 'ret_1y', header: '1Y', width: pixel(84), align: 'end', sortable: true, renderCell: (r) => signed(r.ret_1y) },
@@ -81,7 +88,6 @@ function columns(onOpenStock: (s: string) => void, extra: ScreenField[]): TableC
     { key: 'from_52w_high_pct', header: 'From 52w high', width: pixel(110), align: 'end', sortable: true, renderCell: (r) => signed(r.from_52w_high_pct) },
     { key: 'trend', header: 'Trend', width: pixel(116), sortable: true,
       renderCell: (r) => <Token label={r.trend} size="sm" color={TREND_TOKEN[r.trend] ?? 'gray'} /> },
-    ...extra.map(extraColumn),
   ]
 }
 
@@ -107,6 +113,7 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
   const [extraCols, setExtraCols] = useState<string[]>(loadCols)
   const [saveName, setSaveName] = useState('')
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [alertMsg, setAlertMsg] = useState<string | null>(null)
 
   const load = () => api.screener().then(setData).catch((e) => setError(String(e)))
   useEffect(() => { load(); api2.screenFields().then(setFields).catch(() => setFields([])) }, [])
@@ -185,7 +192,7 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Screens">
         {presetOptions.map((p) => (
           <Button key={p.value} label={p.label} size="sm" variant={presetId === p.value ? 'primary' : 'secondary'}
-                  onClick={() => { setPresetId(p.value); setLimit(100); setSaveMsg(null) }} />
+                  onClick={() => { setPresetId(p.value); setLimit(100); setSaveMsg(null); setAlertMsg(null) }} />
         ))}
       </div>
 
@@ -238,8 +245,18 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
                          formatValue={(items) => `${items.length} more columns`} value={extraCols} onChange={setExtraCols} options={colOptions} />
           <Button label="Download CSV" size="sm" variant="ghost" isDisabled={!rows.length}
                   onClick={() => downloadCsv(rows, csvCols, `screen-${presetId}-${data.date}`)} />
+          {preset && (
+            <Button label="Alert me on new stocks" size="sm" variant="ghost" isDisabled={!!alertMsg}
+                    onClick={async () => {
+                      try {
+                        await api2.addAlert({ kind: 'screen_enter', screen: preset.id, note: `New stock in ${preset.label}` })
+                        setAlertMsg(`Alert set. After each daily run, the Inbox lists stocks that newly join "${preset.label}".`)
+                      } catch (e) { setAlertMsg(String(e).replace(/^Error: /, '')) }
+                    }} />
+          )}
           <span className="label ml-auto measured">{rows.length} matches</span>
         </div>
+        {alertMsg && <p className="px-2 pb-3 text-sm is-muted">{alertMsg}</p>}
         {rows.length === 0 ? (
           <p className="px-2 pb-3 text-sm is-muted">No stock passes this screen today. Try another screen, remove a filter, or widen the universe or liquidity.</p>
         ) : (
@@ -251,6 +268,8 @@ export function Screener({ onOpenStock }: { onOpenStock: (s: string) => void }) 
       <p className="text-sm is-muted max-w-[80ch]">
         Indicators use NSE closing prices, adjusted for splits, with invalid rows left out. RSI is 14-day (Wilder), MACD is 12/26/9,
         Supertrend is 10/3, relative strength compares returns with the Nifty 50. "Crosses" means it happened at today's close.
+        Weekly fields group days into weeks ending Friday. Delivery % needs NSE's full bhavcopy rows, and company numbers come from
+        Upstox or your fundamentals CSV; stocks without them are left out of a filter on them.
         Size uses traded value per day, since market cap is not in the free data yet.
         A screen is a starting point for research, not a buy or sell signal. Click a symbol to open its chart.
       </p>

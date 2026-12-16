@@ -284,10 +284,21 @@ def register(app: FastAPI, st: Settings, records) -> None:
 
     @app.get("/api/screens/fields")
     def screen_fields():
-        from .screener.custom import FIELDS
+        from .screener.custom import FIELDS, FUNDAMENTAL_FIELDS
         from .screener.extra import CROSSABLE
-        return [{"id": k, "kind": kind, "label": label, "crossable": k in CROSSABLE}
-                for k, (kind, label) in FIELDS.items()]
+
+        def group(k: str) -> str:
+            if k in FUNDAMENTAL_FIELDS:
+                return "Company numbers"
+            if k.startswith("w_"):
+                return "Weekly"
+            if k.startswith("cdl_"):
+                return "Candles"
+            if k.startswith("deliv_"):
+                return "Delivery"
+            return "Price and indicators"
+        return [{"id": k, "kind": kind, "label": label.replace(" (company numbers)", ""), "crossable": k in CROSSABLE,
+                 "group": group(k)} for k, (kind, label) in FIELDS.items()]
 
     @app.post("/api/screens")
     def screen_save(req: ScreenIn):

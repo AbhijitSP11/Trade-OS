@@ -87,7 +87,26 @@ FIELDS: dict[str, tuple[str, str]] = {
     "nr4": ("bool", "narrowest range of the last 4 sessions"), "nr7": ("bool", "narrowest range of the last 7 sessions"),
     "up_streak": ("num", "closes higher in a row"), "down_streak": ("num", "closes lower in a row"),
     "in_nifty500": ("bool", "in the Nifty 500"), "in_portfolio": ("bool", "in your holdings"),
+    # weekly timeframe (weeks end Friday; this week counts even if unfinished)
+    "w_close": ("num", "weekly close, Rs"), "w_rsi14": ("num", "weekly RSI(14), 0-100"),
+    "w_sma10": ("num", "10-week average, Rs"), "w_sma30": ("num", "30-week average, Rs"),
+    "w_above_sma30": ("bool", "weekly close above the 30-week average (stage 2 test)"),
+    "w_sma30_rising": ("bool", "30-week average higher than 4 weeks ago"),
+    "w_macd_hist": ("num", "weekly MACD histogram"), "w_macd_above_signal": ("bool", "weekly MACD above its signal line"),
+    "w_breakout_52": ("bool", "weekly close above the highest weekly close of the previous 52 weeks"),
+    "w_ret_4w": ("num", "return over the last 4 weeks, %"),
+    # delivery (NSE full bhavcopy rows only)
+    "deliv_pct": ("num", "delivery % today (shares taken into demat / traded)"),
+    "deliv_pct_avg20": ("num", "average delivery % of the previous 20 sessions"),
+    "deliv_ratio": ("num", "today's delivery % / its 20-day average"),
 }
+from ..patterns.candles import PATTERNS as _CANDLES  # noqa: E402
+from .more import fundamental_labels as _fund_labels  # noqa: E402
+FIELDS.update({f"cdl_{k}": ("bool", f"candle today: {v[0].lower()} ({v[1]})") for k, v in _CANDLES.items()})
+FIELDS.update({"cdl_bullish_any": ("bool", "candle today: any bullish pattern"),
+               "cdl_bearish_any": ("bool", "candle today: any bearish pattern")})
+FUNDAMENTAL_FIELDS = frozenset(_fund_labels())
+FIELDS.update({k: ("num", f"{v} (company numbers)") for k, v in _fund_labels().items() if k not in FIELDS})
 OPS = (">=", "<=", "==", ">", "<", "crosses_above", "crosses_below")
 # Fields measured only for today (not for past days), so the YouTube strategy lab leaves them out.
 from .extra import CROSSABLE  # noqa: E402
@@ -98,6 +117,7 @@ TODAY_ONLY = frozenset({
     "donchian_low_20", "stoch_k", "stoch_d", "cci20", "williams_r", "mfi14", "atr14", "atr_pct", "bb_upper", "bb_lower",
     "bb_pctb", "bb_width_pct", "bb_squeeze", "obv_rising", "ret_6m", "ret_ytd", "ret_3y", "ret_5y", "ath", "from_ath_pct",
     "rs_3m", "rs_6m", "rs_1y", "rs_rating", "gap_pct", "inside_bar", "nr4", "nr7", "up_streak", "down_streak"})
+TODAY_ONLY = TODAY_ONLY | {k for k in FIELDS if k.startswith(("w_", "cdl_", "deliv_"))} | FUNDAMENTAL_FIELDS
 _ID = re.compile(r"^[a-z0-9][a-z0-9_]{1,40}$")
 
 

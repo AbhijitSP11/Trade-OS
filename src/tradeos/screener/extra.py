@@ -70,6 +70,15 @@ def supertrend(h: pd.Series, l: pd.Series, c: pd.Series, n: int = 10, mult: floa
     return pd.Series(line, index=c.index), pd.Series(up, index=c.index).where(~np.isnan(line))
 
 
+def _mean_dev(s: pd.Series, n: int) -> pd.Series:
+    """Rolling mean absolute deviation (for CCI), vectorised."""
+    out = np.full(len(s), np.nan)
+    if len(s) >= n:
+        w = np.lib.stride_tricks.sliding_window_view(s.to_numpy(float), n)
+        out[n - 1:] = np.abs(w - w.mean(axis=1, keepdims=True)).mean(axis=1)
+    return pd.Series(out, index=s.index)
+
+
 def extra_fields(bars: pd.DataFrame) -> dict:
     """Indicators for the last bar of one stock (date-sorted, split-adjusted OHLCV)."""
     full = bars.reset_index(drop=True)
@@ -105,7 +114,7 @@ def extra_fields(bars: pd.DataFrame) -> dict:
     series["bb_upper"], series["bb_lower"] = bu, bl
     width = (bu - bl) / mid * 100
     tp = (h + l + c) / 3
-    md = tp.rolling(20, min_periods=20).apply(lambda x: np.mean(np.abs(x - x.mean())), raw=True)
+    md = _mean_dev(tp, 20)
     cci = (tp - sma(tp, 20)) / (0.015 * md.replace(0, np.nan))
     willr = -100 * (hh14 - c) / (hh14 - ll14).replace(0, np.nan)
     flow = tp * v

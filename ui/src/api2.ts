@@ -2,7 +2,7 @@
 // endpoints (src/tradeos/api_extra.py). The paper desk is a simulation: nothing reaches a broker.
 
 import type { ScreenCondition, ScreenPreset } from './api'
-export type ScreenField = { id: string; kind: 'num' | 'bool'; label: string; crossable: boolean }
+export type ScreenField = { id: string; kind: 'num' | 'bool'; label: string; crossable: boolean; group?: string }
 
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)

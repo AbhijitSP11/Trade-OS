@@ -17,10 +17,11 @@ from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
 from .extra import add_relative_strength, extra_fields
 from .levels import level_fields
+from .more import add_fundamentals, candle_fields, delivery_fields, weekly_fields
 
 LOOKBACK_CALENDAR_DAYS = 1900     # 5 years: 3y/5y returns and the stored all-time high (indicators use the last 500 bars)
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
-SCHEMA = "4"                      # bump when the snapshot gains fields, so old caches are rebuilt
+SCHEMA = "5"                      # bump when the snapshot gains fields, so old caches are rebuilt
 
 
 def latest_snapshot(bars: pd.DataFrame) -> dict | None:
@@ -114,7 +115,10 @@ def load_bars(st: Settings) -> pd.DataFrame:
     end = probe["date"].max()
     start = end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS)
     cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
-    bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
+    try:  # delivery % is in rows from NSE's full bhavcopy; older files and Upstox rows lack it
+        bars = store.read_partitioned(EOD, start=start, end=end, columns=cols + ["deliv_pct"])
+    except Exception:  # noqa: BLE001
+        bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
     val = store.read_partitioned(VALIDATED, start=start, end=end, columns=["date", "symbol", "status", "split_factor"])
     if not val.empty:
         bars = bars.merge(val, on=["date", "symbol"], how="left")
@@ -156,11 +160,15 @@ def run_screen(st: Settings) -> pd.DataFrame:
         snap["trend"] = trend_label(snap)
         snap.update(level_fields(g))
         snap.update(extra_fields(g))
+        snap.update(weekly_fields(g))
+        snap.update(candle_fields(g))
+        snap.update(delivery_fields(g))
         rows.append(snap)
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df = add_relative_strength(df, _bench_returns(st, bars))
+    df = add_fundamentals(df, st)
     df["date"] = str(pd.Timestamp(latest).date())
     store = Store(st.data_dir)
     names, sectors, nifty = {}, {}, set()
