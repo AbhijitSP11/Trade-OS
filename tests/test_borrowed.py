@@ -248,6 +248,10 @@ def test_api_endpoints(st):
     assert c.get("/api/heatmap?period=1w").json()["sectors"]
     r = c.post("/api/explore", json={"conditions": [{"field": "day_pct", "op": "<=", "value": -2}]})
     assert r.status_code == 200 and r.json()["events"] > 0
+    tmr = c.post("/api/time-machine", json={"symbol": "BANKA", "stop_pct": 0.05, "target_pct": 0.1, "horizon": 20})
+    assert tmr.status_code == 200 and tmr.json()["runs"] == 10000 and tmr.json()["horizon"] == 20
+    assert c.post("/api/time-machine", json={"symbol": "NOPE"}).status_code == 400
+    assert "est_loss_at_stop" in c.get("/api/paper/preview/BANKB").json()
     assert c.post("/api/explore", json={"conditions": [{"field": "x", "op": "<=", "value": 1}]}).status_code == 400
     assert len(c.get("/api/seasonality?symbol=BANKA").json()["months"]) == 12
     assert c.get("/api/compare-stocks?symbols=BANKA,ITA").json()["rows"][0]["symbol"] == "BANKA"

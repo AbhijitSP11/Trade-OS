@@ -2,7 +2,8 @@
 
 Same rules as the backtester, so paper results and backtests can be compared:
   - an order placed after day T's close fills at day T+1's open, plus slippage, plus costs
-  - size: equal weight of equity (risk.rules.target_allocation), whole shares, capped by cash
+  - size: equal weight, or sized to a fixed loss at the stop ([portfolio] position_size_mode = "risk")
+    (risk.rules.target_allocation), whole shares, capped by cash
   - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok)
   - exits: stop and target from the fill price, gap fills at the open, time exit after N sessions
     (risk.rules.check_exit), or your own sell order, filled at the next open
@@ -25,7 +26,7 @@ from ..config import Settings
 from ..data.bars import adjusted_bars, company_of, sector_of
 from ..data.pipeline import EOD
 from ..data.store import Store
-from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation
+from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
 
 NO_BAR_GIVE_UP = 5          # a pending order for a stock that does not trade for this many sessions is rejected
 SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup", "youtube")
@@ -173,6 +174,8 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     est.update({"sector": sector, "last_close": float(bar["close"]), "est_price": round(price, 2), "est_qty": int(qty),
                 "est_value": round(qty * price, 2), "est_stop": round(stop, 2), "est_target": round(target, 2),
                 "time_exit_sessions": cfg.risk.time_exit_days, "equity": round(equity, 2),
+                "size_mode": cfg.risk.size_mode, "risk_per_trade_pct": cfg.risk.risk_per_trade_pct,
+                "est_loss_at_stop": round(loss_at_stop(qty, price, cfg.risk), 2),
                 "ok": all(c["ok"] for c in checks)})
     return est
 

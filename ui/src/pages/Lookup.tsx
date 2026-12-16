@@ -11,6 +11,7 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Button } from '@astryxdesign/core/Button'
 import { PaperBuyButton } from '../components/Bits'
+import { TimeMachineButton } from '../components/TimeMachine'
 import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit } from '../api'
 import { Panel } from '../components/Panel'
 import { pct } from '../format'
@@ -150,6 +151,7 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
       {data && (
         <div className="flex flex-wrap items-start gap-2">
           <PaperBuyButton key={data.symbol} symbol={data.symbol} source="lookup" />
+          <TimeMachineButton key={`tm-${data.symbol}`} symbol={data.symbol} />
         </div>
       )}
 

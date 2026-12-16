@@ -56,7 +56,9 @@ starting_capital = 1300000       # Rs 13 lakh paper swing capital
 max_positions = 5
 max_sector_weight = 0.30         # of current equity, at entry
 position_size_mode = "equal"     # equal: equity / max_positions per position
-max_position_weight = 0.20
+                                 # risk: size so hitting the stop loses risk_per_trade_pct of equity
+risk_per_trade_pct = 0.01        # risk mode only: 0.01 = 1% (Rs 13,000 on Rs 13 lakh)
+max_position_weight = 0.20       # cap per position in both modes
 
 [exits]
 target_pct = 0.20

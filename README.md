@@ -151,6 +151,8 @@ All on stored end-of-day data, paper only.
   seasonality (`tradeos seasonality`) and compare up to 5 stocks (`tradeos compare-stocks`).
 - **Practice** tab: bar replay on a random past chart, optionally blind; scored against buying every hand.
 - **Monte Carlo** on any backtest (Results tab, `tradeos montecarlo REPORT`), also in the checklist.
+- **Time Machine** (Research > Time Machine, a button on Radar, Stock lookup, the paper desk and strategy-lab picks; `tradeos time-machine SYMBOL [--entry --stop --target --days --as-of]`): replays one trade 10,000 times with the stock's own past daily moves (blocks of 5 real sessions, same exit rules as the desk), shows target-first / stop-first / neither odds, a fan chart and results in R against the break-even win rate, then tries the same rule from every past close.
+- **Risk-based sizing**: set `[portfolio] position_size_mode = "risk"` and `risk_per_trade_pct = 0.01` so a stop-out loses about 1% of equity (still capped by `max_position_weight`). Applies to the paper desk and backtests; the buy preview shows the loss at the stop.
 - **/screen** in Claude Code turns a plain-English screen into a saved screen (`screen-save`, `screen-drop`).
 - **Command bar**: press `/` or Ctrl+K, type a symbol, then DES, CMP, SEAS, BUY, ALRT or REPLAY.
 

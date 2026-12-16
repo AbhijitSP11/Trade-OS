@@ -19,6 +19,23 @@ export type DeskCheck = { check: string; ok: boolean; detail: string }
 export type BuyPreview = {
   symbol: string; date: string; checks: DeskCheck[]; ok: boolean; sector?: string; last_close?: number; est_price?: number
   est_qty?: number; est_value?: number; est_stop?: number; est_target?: number; time_exit_sessions?: number; equity?: number
+  size_mode?: 'equal' | 'risk'; risk_per_trade_pct?: number; est_loss_at_stop?: number
+}
+
+export type TmVerdict = { label: string; tone: 'good' | 'bad' | 'neutral'; edge_points: number | null }
+export type TimeMachineReq = { symbol: string; entry?: number; stop_pct?: number; target_pct?: number; horizon?: number; as_of?: string }
+export type TimeMachine = {
+  symbol: string; as_of: string; last_close: number; entry: number; stop: number; target: number
+  stop_pct: number; target_pct: number; horizon: number; reward_risk: number; runs: number; seed: number
+  pool: { sessions: number; from: string; to: string; block: number }
+  odds: { target_first_pct: number; stop_first_pct: number; neither_pct: number; green_pct: number; win_of_decided_pct: number | null; gap_fills_pct: number }
+  breakeven_win_pct: number; verdict: TmVerdict
+  returns: { avg_pct: number; avg_r: number; avg_days: number; p5_pct: number; p25_pct: number; p50_pct: number; p75_pct: number; p95_pct: number }
+  r_histogram: { from_r: number; to_r: number; count: number }[]
+  fan: { day: number; p5: number; p25: number; p50: number; p75: number; p95: number }[]
+  history: { tries: number; independent_about?: number; target_pct?: number; stop_pct?: number; time_pct?: number; win_of_decided_pct?: number | null; avg_return_pct?: number; green_pct?: number; from?: string; to?: string | null }
+  history_verdict: TmVerdict | null
+  notes: string[]
 }
 export type PaperOrder = {
   id: string; side: 'buy' | 'sell'; symbol: string; placed: string; placed_at: string; source: string; note: string
@@ -133,6 +150,7 @@ export type MonteCarlo = {
 
 export const api2 = {
   desk: () => get<Desk>('/api/paper'),
+  timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
   paperBuy: (symbol: string, source = 'manual', note = '') => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note }),
   paperSell: (position: string, note = '') => post<PaperOrder>('/api/paper/sell', { position, note }),

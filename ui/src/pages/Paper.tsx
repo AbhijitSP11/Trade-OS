@@ -9,6 +9,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { api2, type Desk, type PaperOrder, type PaperPosition } from '../api2'
 import { Panel } from '../components/Panel'
+import { TimeMachineButton } from '../components/TimeMachine'
 import { PaperBuyButton, Reading, Signed, axis, tooltip } from '../components/Bits'
 import { EXIT_LABELS, lakhs, pct, rupees, signClass } from '../format'
 
@@ -63,6 +64,7 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
         <div className="flex flex-wrap items-end gap-3">
           <TextInput label="NSE symbol" value={sym} onChange={(v) => setSym(v.toUpperCase().trim())} placeholder="e.g. TCS" width={160} size="sm" />
           {sym && <PaperBuyButton key={sym} symbol={sym} source="manual" onDone={load} />}
+          {sym && <TimeMachineButton key={`tm-${sym}`} symbol={sym} />}
         </div>
         <p className="mt-2 text-sm is-muted">You can also paper buy from Stock lookup and the Radar. Every order is kept, including ones the rules rejected.</p>
       </Panel>

@@ -17,6 +17,8 @@ class RiskConfig:
     target_pct: float = 0.20
     stop_pct: float = 0.07
     time_exit_days: int = 40
+    size_mode: str = "equal"            # equal | risk
+    risk_per_trade_pct: float = 0.01    # risk mode: equity lost if the stop is hit (before gaps and costs)
 
     @classmethod
     def from_settings(cls, portfolio: dict, exits: dict) -> "RiskConfig":
@@ -27,12 +29,38 @@ class RiskConfig:
             target_pct=float(exits["target_pct"]),
             stop_pct=float(exits["stop_pct"]),
             time_exit_days=int(exits["time_exit_trading_days"]),
+            size_mode=size_mode(portfolio),
+            risk_per_trade_pct=float(portfolio.get("risk_per_trade_pct", 0.01)),
         )
 
 
+SIZE_MODES = ("equal", "risk")
+
+
+def size_mode(portfolio: dict) -> str:
+    mode = str(portfolio.get("position_size_mode", "equal")).strip().lower()
+    if mode not in SIZE_MODES:
+        raise ValueError(f"[portfolio] position_size_mode must be one of {SIZE_MODES}, not {mode!r}")
+    return mode
+
+
 def target_allocation(equity: float, cfg: RiskConfig) -> float:
-    """Rupees to put in one new position: equal weight, capped by max_position_weight."""
-    return equity * min(1.0 / cfg.max_positions, cfg.max_position_weight)
+    """Rupees to put in one new position, capped by max_position_weight.
+
+    equal: equity / max_positions.
+    risk:  sized so a stop-out loses risk_per_trade_pct of equity: equity * risk% / stop%.
+           The stop is a fixed % below the fill, so the size does not depend on the price. A gap
+           below the stop, slippage and costs can make the real loss larger.
+    """
+    cap = equity * cfg.max_position_weight
+    if cfg.size_mode == "risk" and cfg.stop_pct > 0:
+        return min(equity * cfg.risk_per_trade_pct / cfg.stop_pct, cap)
+    return min(equity / cfg.max_positions, cap)
+
+
+def loss_at_stop(qty: int, price: float, cfg: RiskConfig) -> float:
+    """Rupees lost if the stop fills exactly at its price (gaps and costs not included)."""
+    return qty * price * cfg.stop_pct
 
 
 def share_quantity(allocation: float, price: float, cash: float, cost_rate: float) -> int:

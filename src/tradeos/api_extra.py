@@ -57,6 +57,16 @@ class ExploreIn(BaseModel):
     cooldown: int = Field(10, ge=0, le=250)
 
 
+class TimeMachineIn(BaseModel):
+    symbol: str = Field(..., pattern=SYMBOL)
+    entry: float | None = Field(None, gt=0)
+    stop_pct: float | None = Field(None, gt=0, lt=0.9)
+    target_pct: float | None = Field(None, gt=0, lt=10)
+    horizon: int | None = Field(None, ge=1, le=250)
+    as_of: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lookback: int = Field(750, ge=120, le=5000)
+
+
 class DealIn(BaseModel):
     symbol: str | None = Field(None, pattern=SYMBOL)
     blind: bool = True
@@ -183,6 +193,15 @@ def register(app: FastAPI, st: Settings, records) -> None:
                            sector=req.sector, start=req.start, end=req.end, include_holdout=req.include_holdout,
                            cooldown=req.cooldown)
         except ExploreError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/time-machine")
+    def time_machine_(req: TimeMachineIn):
+        from .explore.timemachine import TimeMachineError, run
+        try:
+            return run(st, req.symbol, entry=req.entry, stop_pct=req.stop_pct, target_pct=req.target_pct,
+                       horizon=req.horizon, as_of=req.as_of, lookback=req.lookback)
+        except TimeMachineError as e:
             raise HTTPException(400, str(e)) from None
 
     @app.get("/api/seasonality")

@@ -1,10 +1,11 @@
+import type { TmLevels } from './TimeMachine'
 import { useEffect, useMemo, useState } from 'react'
 import { CommandPalette } from '@astryxdesign/core/CommandPalette'
 import type { SearchSource, SearchableItem } from '@astryxdesign/core/Typeahead'
 import { Search } from 'lucide-react'
 import { api } from '../api'
 
-export type Command = { kind: 'tab'; tab: string } | { kind: 'stock'; symbol: string; action: string }
+export type Command = { kind: 'tab'; tab: string } | { kind: 'stock'; symbol: string; action: string; levels?: TmLevels }
 
 // Bloomberg-style short codes after a symbol: "TCS CMP" compares, "TCS BUY" opens a paper buy.
 export const CODES: { code: string; action: string; label: string }[] = [
@@ -14,6 +15,7 @@ export const CODES: { code: string; action: string; label: string }[] = [
   { code: 'BUY', action: 'buy', label: 'Paper buy' },
   { code: 'ALRT', action: 'alert', label: 'Set an alert' },
   { code: 'REPLAY', action: 'replay', label: 'Practice on its past chart' },
+  { code: 'TIME', action: 'timemachine', label: 'Time Machine: replay a trade 10,000 times' },
 ]
 
 type Item = SearchableItem<{ group: string; cmd: Command; hint?: string }>

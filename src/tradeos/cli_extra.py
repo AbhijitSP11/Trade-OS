@@ -49,7 +49,8 @@ def cmd_paper_buy(st: Settings, args) -> None:
             for c in pv["checks"]:
                 print(f"[{'ok' if c['ok'] else 'NO'}] {c['check']} {c['detail']}")
             if pv.get("est_qty"):
-                print(f"about {pv['est_qty']} shares at ~{pv['est_price']:,.2f}, stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f}")
+                print(f"about {pv['est_qty']} shares at ~{pv['est_price']:,.2f}, stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f}; "
+                      f"about Rs {pv['est_loss_at_stop']:,.0f} lost if the stop is hit ({pv['size_mode']} sizing)")
             return
         o = desk.place_buy(st, args.symbol, source=args.source, note=args.note)
     except desk.DeskError as e:
@@ -190,6 +191,35 @@ def cmd_next(st: Settings, args) -> None:
     if fh["target_first_pct"] is not None:
         print(f"\n{fh['target_pct']:.0f}% target before {fh['stop_pct']:.0f}% stop within {fh['window']} sessions: "
               f"{fh['target_first_pct']:.0f}% of decided cases ({fh['target']} target, {fh['stop']} stop, {fh['neither']} neither)")
+    for n in r["notes"]:
+        print(f"note: {n}")
+
+
+def cmd_time_machine(st: Settings, args) -> None:
+    from .explore.timemachine import TimeMachineError, run
+    try:
+        r = run(st, args.symbol, entry=args.entry, stop_pct=None if args.stop is None else args.stop / 100,
+                target_pct=None if args.target is None else args.target / 100, horizon=args.days, as_of=args.as_of,
+                lookback=args.lookback)
+    except TimeMachineError as e:
+        sys.exit(str(e))
+    o, v = r["odds"], r["verdict"]
+    print(f"Time Machine: {r['symbol']} as of {r['as_of']}, entry {r['entry']:,.2f}, stop {r['stop']:,.2f} "
+          f"(-{r['stop_pct']:.0%}), target {r['target']:,.2f} (+{r['target_pct']:.0%}), time exit {r['horizon']} sessions")
+    print(f"{r['runs']:,} replays from {r['pool']['sessions']} real sessions ({r['pool']['from']} to {r['pool']['to']})\n")
+    print(f"Target first {o['target_first_pct']:.1f}%   stop first {o['stop_first_pct']:.1f}%   "
+          f"neither (time exit) {o['neither_pct']:.1f}%   ended green {o['green_pct']:.1f}%")
+    win = "–" if o["win_of_decided_pct"] is None else f"{o['win_of_decided_pct']:.1f}%"
+    print(f"Wins among decided trades {win} vs break-even {r['breakeven_win_pct']:.1f}%: {v['label']}")
+    rt = r["returns"]
+    print(f"Average {_pct(rt['avg_pct'], 2)} ({rt['avg_r']:+.2f}R), held {rt['avg_days']:.0f} sessions on average; "
+          f"5th to 95th percentile {_pct(rt['p5_pct'])} to {_pct(rt['p95_pct'])}")
+    h = r["history"]
+    if h.get("tries"):
+        hw = "–" if h["win_of_decided_pct"] is None else f"{h['win_of_decided_pct']:.1f}%"
+        print(f"\nHistory, same rule from every close {h['from']} to {h['to']} ({h['tries']} tries, about "
+              f"{h['independent_about']} independent): target {h['target_pct']:.0f}%, stop {h['stop_pct']:.0f}%, "
+              f"time {h['time_pct']:.0f}%, wins among decided {hw}: {r['history_verdict']['label']}")
     for n in r["notes"]:
         print(f"note: {n}")
 
@@ -375,6 +405,13 @@ def register(sub) -> dict:
     s.add_argument("--symbols"); s.add_argument("--sector"); s.add_argument("--from", dest="start"); s.add_argument("--to")
     s.add_argument("--holdout", action="store_true", help="include the held-back research period (logged)")
     s.add_argument("--cooldown", type=int, default=10)
+    s = sub.add_parser("time-machine", help="replay one trade 10,000 times with the stock's own daily moves: target vs stop odds")
+    s.add_argument("symbol"); s.add_argument("--entry", type=float, help="default: last close")
+    s.add_argument("--stop", type=float, help="stop, %% below entry (default [exits] stop_pct)")
+    s.add_argument("--target", type=float, help="target, %% above entry (default [exits] target_pct)")
+    s.add_argument("--days", type=int, help="time exit in sessions (default [exits] time_exit_trading_days)")
+    s.add_argument("--as-of", dest="as_of", help="replay as if standing on this date (YYYY-MM-DD)")
+    s.add_argument("--lookback", type=int, default=750, help="sessions in the replay pool (default 750)")
     s = sub.add_parser("seasonality", help="month-by-month returns for a stock, a sector (--sector) or the Nifty 50")
     s.add_argument("symbol", nargs="?"); s.add_argument("--sector")
     s = sub.add_parser("compare-stocks", help="up to 5 stocks side by side: return, risk, delivery, score")
@@ -398,7 +435,7 @@ def register(sub) -> dict:
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
         "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,
-        "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "seasonality": cmd_seasonality,
+        "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "time-machine": cmd_time_machine, "seasonality": cmd_seasonality,
         "compare-stocks": cmd_compare_stocks, "replay-score": cmd_replay_score, "montecarlo": cmd_montecarlo,
         "screen-save": cmd_screen_save, "screen-drop": cmd_screen_drop,
     }
