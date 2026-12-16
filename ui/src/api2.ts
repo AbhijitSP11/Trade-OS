@@ -32,7 +32,8 @@ export type TimeMachine = {
   breakeven_win_pct: number; verdict: TmVerdict
   returns: { avg_pct: number; avg_r: number; avg_days: number; p5_pct: number; p25_pct: number; p50_pct: number; p75_pct: number; p95_pct: number }
   r_histogram: { from_r: number; to_r: number; count: number }[]
-  fan: { day: number; p5: number; p25: number; p50: number; p75: number; p95: number }[]
+  recent: { date: string; open: number; high: number; low: number; close: number; volume: number | null }[]
+  fan: { day: number; date: string; p5: number; p25: number; p50: number; p75: number; p95: number }[]
   history: { tries: number; independent_about?: number; target_pct?: number; stop_pct?: number; time_pct?: number; win_of_decided_pct?: number | null; avg_return_pct?: number; green_pct?: number; from?: string; to?: string | null }
   history_verdict: TmVerdict | null
   notes: string[]

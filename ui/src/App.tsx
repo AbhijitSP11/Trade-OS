@@ -25,6 +25,7 @@ import { Inbox } from './pages/Inbox'
 import { Paper } from './pages/Paper'
 import { Market } from './pages/Market'
 import { Explore } from './pages/Explore'
+import { TopProgress } from './components/TopProgress'
 import { TimeMachinePage } from './pages/TimeMachinePage'
 import type { TmLevels } from './components/TimeMachine'
 import { Practice } from './pages/Practice'
@@ -137,6 +138,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
 
       <div className="app-main">
       <header className="topbar">
+        <TopProgress />
         <div className="shell topbar-row">
           <nav className="crumbs" aria-label="Breadcrumb">
             {section && <><span>{section}</span><span aria-hidden className="crumb-sep">/</span></>}

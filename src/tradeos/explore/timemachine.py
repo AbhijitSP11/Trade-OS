@@ -39,6 +39,7 @@ DEFAULT_LOOKBACK = 750    # sessions in the pool (about 3 years)
 MIN_POOL = 120            # refuse with fewer sessions than this
 MAX_HORIZON = 250
 FAN_PCTS = (5, 25, 50, 75, 95)
+RECENT_BARS = 120        # real candles sent with the result, for the chart
 
 
 class TimeMachineError(ValueError):
@@ -202,8 +203,15 @@ def run(st: Settings, symbol: str, entry: float | None = None, stop_pct: float |
 
     # fan chart: percentiles of the close each session, ignoring exits (where price could wander)
     fan = np.percentile(sim["closes"], FAN_PCTS, axis=0)
-    fan_rows = [{"day": d + 1, **{f"p{q}": round(float(fan[i, d]), 2) for i, q in enumerate(FAN_PCTS)}}
-                for d in range(horizon)]
+    last_day = pd.Timestamp(bars["date"].iloc[-1])
+    fan_dates = pd.bdate_range(last_day + pd.Timedelta(days=1), periods=horizon)   # weekdays; NSE holidays not skipped
+    fan_rows = [{"day": d + 1, "date": str(fan_dates[d].date()),
+                 **{f"p{q}": round(float(fan[i, d]), 2) for i, q in enumerate(FAN_PCTS)}} for d in range(horizon)]
+    tail = bars.iloc[-RECENT_BARS:]
+    recent = [{"date": str(pd.Timestamp(r.date).date()), "open": round(float(r.open), 2), "high": round(float(r.high), 2),
+               "low": round(float(r.low), 2), "close": round(float(r.close), 2),
+               "volume": float(r.volume) if "volume" in tail and pd.notna(r.volume) else None}
+              for r in tail.itertuples()]
     edges = np.arange(-1.5, max(3.0, target_pct / stop_pct) + 0.75, 0.5)
     counts, _ = np.histogram(np.clip(r_mult, edges[0], edges[-1] - 1e-9), bins=edges)
     hist = history(bars.iloc[-(lookback + horizon + 1):], stop_pct, target_pct, horizon)
@@ -239,6 +247,7 @@ def run(st: Settings, symbol: str, entry: float | None = None, stop_pct: float |
         "r_histogram": [{"from_r": round(float(edges[i]), 2), "to_r": round(float(edges[i + 1]), 2),
                          "count": int(counts[i])} for i in range(len(counts))],
         "fan": fan_rows,
+        "recent": recent,
         "history": hist,
         "history_verdict": verdict(hist.get("win_of_decided_pct"), be) if hist.get("tries") else None,
         "notes": notes,

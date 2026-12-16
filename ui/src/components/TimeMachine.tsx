@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
-import { Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useEffect, useMemo, useState } from 'react'
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { PriceChart, type Level } from './PriceChart'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { api2, type TimeMachine, type TmVerdict } from '../api2'
 import { axis, tooltip } from './Bits'
 import { pct } from '../format'
@@ -46,15 +48,19 @@ export function TimeMachinePanel({ symbol, levels, autoRun = true }: { symbol: s
         <Button label={busy ? 'Replaying…' : 'Replay 10,000 times'} size="sm" variant="primary" isDisabled={busy || !symbol} onClick={run} />
       </div>
       {err && <p className="callout is-bad">{err}</p>}
-      {busy && !res && <p className="text-sm is-muted"><span className="spinner" aria-hidden /> Replaying {symbol}…</p>}
-      {res && <Result r={res} />}
+      {busy && !res && <ResultSkeleton symbol={symbol} />}
+      {res && <div className={busy ? 'is-refreshing' : ''}><Result r={res} /></div>}
     </div>
   )
 }
 
 function Result({ r }: { r: TimeMachine }) {
   const o = r.odds, rt = r.returns, h = r.history
-  const fan = r.fan.map((f) => ({ ...f, band90: [f.p5, f.p95], band50: [f.p25, f.p75] }))
+  const levels = useMemo<Level[]>(() => [
+    { price: r.target, kind: 'target', title: `Target +${(r.target_pct * 100).toFixed(0)}%` },
+    { price: r.entry, kind: 'entry', title: 'Entry' },
+    { price: r.stop, kind: 'stop', title: `Stop −${(r.stop_pct * 100).toFixed(0)}%` },
+  ], [r])
   const hist = r.r_histogram.map((b) => ({ ...b, mid: (b.from_r + b.to_r) / 2 }))
   return (
     <div className="space-y-4">
@@ -75,6 +81,18 @@ function Result({ r }: { r: TimeMachine }) {
         ({r.pool.from} to {r.pool.to}) in blocks of {r.pool.block}.
       </p>
 
+      <figure className="space-y-2">
+        <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-sm font-medium">Last {r.recent.length} sessions, then where 10,000 replays went</span>
+          <span className="chart-legend">
+            <i className="lg-line" /> median <i className="lg-line lg-thin" /> middle half <i className="lg-line lg-dash" /> 90% of replays
+            <i className="lg-line lg-ok" /> target <i className="lg-line lg-bad" /> stop
+          </span>
+        </figcaption>
+        <PriceChart candles={r.recent} levels={levels} projection={r.fan} height={380}
+                    label={`${r.symbol} candles for the last ${r.recent.length} sessions and the replay fan for the next ${r.horizon}`} />
+      </figure>
+
       <OddsBar target={o.target_first_pct} stop={o.stop_first_pct} neither={o.neither_pct} />
 
       <div className="grid gap-2 grid-cols-2 md:grid-cols-4">
@@ -88,27 +106,7 @@ function Result({ r }: { r: TimeMachine }) {
         <Metric label="Average hold" value={`${rt.avg_days.toFixed(0)} sessions`} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <figure className="space-y-1">
-          <figcaption className="text-sm font-medium">Where the price could go (closes, ignoring exits)</figcaption>
-          <div className="h-56" role="img" aria-label="Fan chart of simulated closing prices">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={fan} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke="var(--color-rule)" vertical={false} />
-                <XAxis dataKey="day" {...axis} tickFormatter={(v: number) => `${v}`} minTickGap={24} />
-                <YAxis {...axis} width={56} domain={['auto', 'auto']} tickFormatter={(v: number) => v.toFixed(0)} />
-                <Tooltip {...tooltip} labelFormatter={(v) => `Session ${v}`}
-                         formatter={(v: unknown, name: unknown) => [Array.isArray(v) ? `${Number(v[0]).toFixed(2)} to ${Number(v[1]).toFixed(2)}` : Number(v).toFixed(2), String(name)]} />
-                <Area dataKey="band90" name="90% of replays" stroke="none" fill="var(--color-series-1)" fillOpacity={0.15} isAnimationActive={false} />
-                <Area dataKey="band50" name="Middle half" stroke="none" fill="var(--color-series-1)" fillOpacity={0.3} isAnimationActive={false} />
-                <Line dataKey="p50" name="Median" stroke="var(--color-series-1)" dot={false} strokeWidth={2} isAnimationActive={false} />
-                <ReferenceLine y={r.target} stroke="var(--color-ok)" strokeDasharray="4 3" label={{ value: 'target', fill: 'var(--color-ok)', fontSize: 11, position: 'insideTopRight' }} />
-                <ReferenceLine y={r.entry} stroke="var(--color-muted)" strokeDasharray="2 3" />
-                <ReferenceLine y={r.stop} stroke="var(--color-bad)" strokeDasharray="4 3" label={{ value: 'stop', fill: 'var(--color-bad)', fontSize: 11, position: 'insideBottomRight' }} />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        </figure>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start">
         <figure className="space-y-1">
           <figcaption className="text-sm font-medium">Results in R (1R = the loss if the stop is hit)</figcaption>
           <div className="h-56" role="img" aria-label="Histogram of replay results in R">
@@ -125,10 +123,8 @@ function Result({ r }: { r: TimeMachine }) {
             </ResponsiveContainer>
           </div>
         </figure>
-      </div>
-
       {h.tries > 0 && (
-        <div className="callout">
+        <div className="callout lg:mt-6">
           <b>History check.</b> The same stop, target and time exit tried from every close of {r.symbol} from {h.from} to {h.to}:{' '}
           target first {pct(h.target_pct, 0)}, stop first {pct(h.stop_pct, 0)}, time exit {pct(h.time_pct, 0)}, average {pct(h.avg_return_pct, 1, true)}.
           Wins among decided <b className="measured">{pct(h.win_of_decided_pct ?? null, 1)}</b>:{' '}
@@ -136,8 +132,21 @@ function Result({ r }: { r: TimeMachine }) {
           {' '}{h.tries} tries overlap, so it is closer to {h.independent_about} independent trades.
         </div>
       )}
+      </div>
       <ul className="text-xs is-muted space-y-1">{r.notes.map((n) => <li key={n}>{n}</li>)}
         <li>Measured on past prices, not a forecast. Simulation only.</li></ul>
+    </div>
+  )
+}
+
+function ResultSkeleton({ symbol }: { symbol: string }) {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label={`Replaying ${symbol}`}>
+      <div className="flex items-center gap-3"><Skeleton width={140} height={28} radius="rounded" /><Skeleton width="50%" height={16} index={1} /></div>
+      <Skeleton height={380} index={2} />
+      <Skeleton height={28} index={3} />
+      <div className="grid gap-2 grid-cols-2 md:grid-cols-4">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} height={80} index={i + 4} />)}</div>
+      <p className="text-sm is-muted">Replaying {symbol} 10,000 times…</p>
     </div>
   )
 }
