@@ -243,3 +243,8 @@ a.video-title:hover { color: var(--color-accent); text-decoration: underline; }
 .mood-strip .mood-weak { background: var(--color-bad); }
 .chart-legend .lg-sup { border-top: 1px solid var(--color-cool); } .chart-legend .lg-res { border-top: 1px solid var(--color-amber); }
 .data-table .num { text-align: end; font-variant-numeric: tabular-nums; }
+
+/* Screener filter builder */
+.screen-builder { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-3); }
+.screen-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+@media (max-width: 640px) { .screen-filter + .screen-filter { border-top: var(--rule-hair) solid var(--color-rule); padding-top: var(--space-sm); } }

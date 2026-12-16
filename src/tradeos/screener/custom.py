@@ -51,9 +51,53 @@ FIELDS: dict[str, tuple[str, str]] = {
     "near_support": ("bool", "close within 3% above a support level"),
     "near_resistance": ("bool", "close within 3% below a resistance level"),
     "level_stop_pct": ("num", "stop just under the nearest support, % below the close"),
+    # averages beyond 20/50/200 and EMAs
+    "sma5": ("num", "5-day simple average, Rs"), "sma10": ("num", "10-day simple average, Rs"),
+    "sma100": ("num", "100-day simple average, Rs"),
+    "ema5": ("num", "5-day exponential average, Rs"), "ema10": ("num", "10-day exponential average, Rs"),
+    "ema20": ("num", "20-day exponential average, Rs"), "ema50": ("num", "50-day exponential average, Rs"),
+    "ema100": ("num", "100-day exponential average, Rs"), "ema200": ("num", "200-day exponential average, Rs"),
+    # trend
+    "supertrend": ("num", "Supertrend (10, 3) line, Rs"), "supertrend_up": ("bool", "Supertrend (10, 3) in an up trend"),
+    "supertrend_flip_days": ("num", "sessions since Supertrend last changed direction"),
+    "adx14": ("num", "ADX(14) trend strength, 0-100 (above 25 = trending)"),
+    "plus_di": ("num", "+DI(14), buying pressure"), "minus_di": ("num", "-DI(14), selling pressure"),
+    "donchian_high_20": ("num", "highest high of the previous 20 sessions, Rs"),
+    "donchian_low_20": ("num", "lowest low of the previous 20 sessions, Rs"),
+    # oscillators
+    "stoch_k": ("num", "Stochastic %K (14, 3), 0-100"), "stoch_d": ("num", "Stochastic %D (14, 3, 3), 0-100"),
+    "cci20": ("num", "CCI(20) (above 100 strong, below -100 weak)"), "williams_r": ("num", "Williams %R(14), -100 to 0"),
+    "mfi14": ("num", "Money Flow Index(14), 0-100 (volume-weighted RSI)"),
+    # volatility and volume
+    "atr14": ("num", "Average True Range(14), Rs"), "atr_pct": ("num", "ATR(14) as % of price"),
+    "bb_upper": ("num", "Bollinger upper band (20, 2), Rs"), "bb_lower": ("num", "Bollinger lower band (20, 2), Rs"),
+    "bb_pctb": ("num", "Bollinger %B (0 = lower band, 1 = upper band)"), "bb_width_pct": ("num", "Bollinger band width, % of the middle"),
+    "bb_squeeze": ("bool", "Bollinger bands at their narrowest in 120 sessions (squeeze)"),
+    "obv_rising": ("bool", "On-Balance Volume above its 20-day average"),
+    # returns and relative strength
+    "ret_6m": ("num", "return over 126 sessions, %"), "ret_ytd": ("num", "return this calendar year, %"),
+    "ret_3y": ("num", "return over 3 years, %"), "ret_5y": ("num", "return over 5 years, %"),
+    "ath": ("num", "highest price in the stored history, Rs"),
+    "from_ath_pct": ("num", "distance from the highest stored price, % (0 or negative)"),
+    "rs_3m": ("num", "3-month return minus the Nifty 50's, % points"), "rs_6m": ("num", "6-month return minus the Nifty 50's, % points"),
+    "rs_1y": ("num", "1-year return minus the Nifty 50's, % points"),
+    "rs_rating": ("num", "relative strength rating 0-99 among all screened stocks (99 = strongest year)"),
+    # candles
+    "gap_pct": ("num", "today's open vs yesterday's close, %"), "inside_bar": ("bool", "today's range inside yesterday's"),
+    "nr4": ("bool", "narrowest range of the last 4 sessions"), "nr7": ("bool", "narrowest range of the last 7 sessions"),
+    "up_streak": ("num", "closes higher in a row"), "down_streak": ("num", "closes lower in a row"),
     "in_nifty500": ("bool", "in the Nifty 500"), "in_portfolio": ("bool", "in your holdings"),
 }
-OPS = (">=", "<=", "==")
+OPS = (">=", "<=", "==", ">", "<", "crosses_above", "crosses_below")
+# Fields measured only for today (not for past days), so the YouTube strategy lab leaves them out.
+from .extra import CROSSABLE  # noqa: E402
+TODAY_ONLY = frozenset({
+    "support", "resistance", "support_dist_pct", "resistance_dist_pct", "support_touches", "near_support",
+    "near_resistance", "level_stop_pct", "sma5", "sma10", "sma100", "ema5", "ema10", "ema20", "ema50", "ema100", "ema200",
+    "supertrend", "supertrend_up", "supertrend_flip_days", "adx14", "plus_di", "minus_di", "donchian_high_20",
+    "donchian_low_20", "stoch_k", "stoch_d", "cci20", "williams_r", "mfi14", "atr14", "atr_pct", "bb_upper", "bb_lower",
+    "bb_pctb", "bb_width_pct", "bb_squeeze", "obv_rising", "ret_6m", "ret_ytd", "ret_3y", "ret_5y", "ath", "from_ath_pct",
+    "rs_3m", "rs_6m", "rs_1y", "rs_rating", "gap_pct", "inside_bar", "nr4", "nr7", "up_streak", "down_streak"})
 _ID = re.compile(r"^[a-z0-9][a-z0-9_]{1,40}$")
 
 
@@ -96,10 +140,22 @@ def check(raw: dict) -> Preset:
             if op != "==" or not isinstance(v, bool):
                 errs.append(f"condition {i + 1}: {f} is yes/no, use \"op\": \"==\" with true or false")
                 continue
-        elif isinstance(v, bool) or not isinstance(v, (int, float)):
-            errs.append(f"condition {i + 1}: {f} needs a number")
+            out.append((f, op, v))
             continue
-        out.append((f, op, v if kind == "bool" else float(v)))
+        if op == "==":
+            errs.append(f"condition {i + 1}: use >=, <=, > or < with a number field")
+            continue
+        if isinstance(v, str):                                   # compare with another field
+            if v not in FIELDS or FIELDS[v][0] != "num":
+                errs.append(f"condition {i + 1}: {v!r} is not a number field")
+                continue
+        elif isinstance(v, bool) or not isinstance(v, (int, float)):
+            errs.append(f"condition {i + 1}: {f} needs a number or another number field")
+            continue
+        if op.startswith("crosses") and (f not in CROSSABLE or (isinstance(v, str) and v not in CROSSABLE)):
+            errs.append(f"condition {i + 1}: crossing works with price, averages, Supertrend, Bollinger, Stochastic, DI, RSI, MACD")
+            continue
+        out.append((f, op, v if isinstance(v, str) else float(v)))
     sort = raw.get("sort") or (out[0][0] if out else "traded_value_cr")
     if sort not in FIELDS:
         errs.append(f"sort: unknown field {sort!r}")

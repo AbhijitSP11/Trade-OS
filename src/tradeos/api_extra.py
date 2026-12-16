@@ -83,11 +83,17 @@ class CallIn(BaseModel):
     note: str = Field("", max_length=500)
 
 
+class ScreenCondition(BaseModel):
+    field: str = Field(..., max_length=40)
+    op: str = Field(..., pattern=r"^(>=|<=|==|>|<|crosses_above|crosses_below)$")
+    value: bool | float | str
+
+
 class ScreenIn(BaseModel):
     id: str = Field(..., max_length=41)
     label: str = Field(..., max_length=80)
     description: str = Field("", max_length=300)
-    conditions: list[Condition] = Field(..., min_length=1, max_length=12)
+    conditions: list[ScreenCondition] = Field(..., min_length=1, max_length=12)
     sort: str | None = Field(None, max_length=40)
     descending: bool = True
 
@@ -279,7 +285,9 @@ def register(app: FastAPI, st: Settings, records) -> None:
     @app.get("/api/screens/fields")
     def screen_fields():
         from .screener.custom import FIELDS
-        return [{"id": k, "kind": kind, "label": label} for k, (kind, label) in FIELDS.items()]
+        from .screener.extra import CROSSABLE
+        return [{"id": k, "kind": kind, "label": label, "crossable": k in CROSSABLE}
+                for k, (kind, label) in FIELDS.items()]
 
     @app.post("/api/screens")
     def screen_save(req: ScreenIn):

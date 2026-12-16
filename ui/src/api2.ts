@@ -1,6 +1,9 @@
 // Typed client for the paper desk, alerts, market breadth, explorer, practice and Monte Carlo
 // endpoints (src/tradeos/api_extra.py). The paper desk is a simulation: nothing reaches a broker.
 
+import type { ScreenCondition, ScreenPreset } from './api'
+export type ScreenField = { id: string; kind: 'num' | 'bool'; label: string; crossable: boolean }
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
   const data = await r.json()
@@ -192,5 +195,8 @@ export const api2 = {
   call: (id: string, body: { action: 'buy' | 'avoid'; stop_pct?: number; target_pct?: number; note?: string }) =>
     post<Hand>(`/api/replay/${encodeURIComponent(id)}/call`, body),
   monteCarlo: (reportId: string) => get<MonteCarlo>(`/api/reports/${encodeURIComponent(reportId)}/montecarlo`),
+  screenFields: () => get<ScreenField[]>('/api/screens/fields'),
+  saveScreen: (body: { id: string; label: string; description: string; conditions: ScreenCondition[]; sort: string; descending: boolean }) =>
+    post<ScreenPreset>('/api/screens', body),
   dropScreen: (id: string) => post<{ ok: boolean }>(`/api/screens/${encodeURIComponent(id)}/drop`, {}),
 }

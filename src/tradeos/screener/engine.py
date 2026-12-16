@@ -15,11 +15,12 @@ from ..config import Settings
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
+from .extra import add_relative_strength, extra_fields
 from .levels import level_fields
 
-LOOKBACK_CALENDAR_DAYS = 420      # enough for a 200-day average plus a 52-week window
+LOOKBACK_CALENDAR_DAYS = 1900     # 5 years: 3y/5y returns and the stored all-time high (indicators use the last 500 bars)
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
-SCHEMA = "3"                      # bump when the snapshot gains fields, so old caches are rebuilt
+SCHEMA = "4"                      # bump when the snapshot gains fields, so old caches are rebuilt
 
 
 def latest_snapshot(bars: pd.DataFrame) -> dict | None:
@@ -125,6 +126,19 @@ def load_bars(st: Settings) -> pd.DataFrame:
     return bars.dropna(subset=["close"]).sort_values(["symbol", "date"])
 
 
+def _bench_returns(st: Settings, bars: pd.DataFrame) -> dict[str, float | None]:
+    """Nifty 50 returns over 3, 6 and 12 months (imported TRI, else NIFTYBEES), for relative strength."""
+    from .sectors import benchmark_series
+    s, label, _ = benchmark_series(st, bars)
+    if s is None or label.startswith("Nifty 500 median") or len(s) < 2:
+        return {}
+    s = s.dropna()
+
+    def r(n):
+        return None if len(s) <= n else float((s.iloc[-1] / s.iloc[-1 - n] - 1) * 100)
+    return {"ret_3m": r(63), "ret_6m": r(126), "ret_1y": r(252)}
+
+
 def run_screen(st: Settings) -> pd.DataFrame:
     """Indicator table for every stored symbol that traded on the latest trading day."""
     bars = load_bars(st)
@@ -141,10 +155,12 @@ def run_screen(st: Settings) -> pd.DataFrame:
         snap["symbol"] = sym
         snap["trend"] = trend_label(snap)
         snap.update(level_fields(g))
+        snap.update(extra_fields(g))
         rows.append(snap)
     df = pd.DataFrame(rows)
     if df.empty:
         return df
+    df = add_relative_strength(df, _bench_returns(st, bars))
     df["date"] = str(pd.Timestamp(latest).date())
     store = Store(st.data_dir)
     names, sectors, nifty = {}, {}, set()
@@ -215,7 +231,33 @@ PRESETS = [
 ]
 PRESET_BY_ID = {p.id: p for p in PRESETS}
 
-_OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b}
+_OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b,
+        ">": lambda a, b: a > b, "<": lambda a, b: a < b}
+
+
+def _num(df: pd.DataFrame, col: str) -> pd.Series:
+    return pd.to_numeric(df[col], errors="coerce") if col in df else pd.Series(np.nan, index=df.index)
+
+
+def condition_mask(df: pd.DataFrame, field: str, op: str, value) -> pd.Series:
+    """One screen condition. value: a number/bool, or another field's name (field vs field).
+    crosses_above / crosses_below: today above (below) and yesterday at or below (above), using
+    the p_ (previous session) columns."""
+    if field not in df:
+        return pd.Series(False, index=df.index)
+    if op in ("crosses_above", "crosses_below"):
+        a, pa = _num(df, field), _num(df, f"p_{field}")
+        if isinstance(value, str):
+            b, pb = _num(df, value), _num(df, f"p_{value}")
+        else:
+            b = pb = pd.Series(float(value), index=df.index)
+        m = (a > b) & (pa <= pb) if op == "crosses_above" else (a < b) & (pa >= pb)
+        return m.fillna(False)
+    if isinstance(value, str) and not isinstance(value, bool):
+        a, b = _num(df, field), _num(df, value)
+        return _OPS[op](a, b).fillna(False) & a.notna() & b.notna()
+    col = df[field]
+    return col.notna() & col.map(lambda x, op=op, value=value: x is not None and bool(_OPS[op](x, value)))
 
 
 def apply(df: pd.DataFrame, conditions) -> pd.DataFrame:
@@ -223,9 +265,7 @@ def apply(df: pd.DataFrame, conditions) -> pd.DataFrame:
         return df
     mask = pd.Series(True, index=df.index)
     for field, op, value in conditions:
-        col = df[field]
-        ok = col.notna() & col.map(lambda x, op=op, value=value: x is not None and bool(_OPS[op](x, value)))
-        mask &= ok
+        mask &= condition_mask(df, field, op, value)
     return df[mask]
 
 
