@@ -53,7 +53,7 @@ export function PriceChart({ candles, levels = [], projection, height = 360, sty
       chart = createChart(el, {
         height, autoSize: true,
         layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: c.text, fontFamily: 'Inter Variable, Inter, system-ui, sans-serif', fontSize: 12,
-                  attributionLogo: true },
+                  attributionLogo: false },   // credit is in the footer (App.tsx), as the licence allows
         grid: { vertLines: { color: withAlpha(c.grid, 0.6) }, horzLines: { color: withAlpha(c.grid, 0.6) } },
         rightPriceScale: { borderColor: c.border, scaleMargins: { top: 0.08, bottom: 0.24 } },
         timeScale: { borderColor: c.border, rightOffset: 4, barSpacing: 7, fixLeftEdge: true },

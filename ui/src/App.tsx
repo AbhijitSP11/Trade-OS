@@ -191,6 +191,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
 
       <footer className="shell pb-8 mt-auto text-xs is-muted">
         Simulation only. Trade OS places no real orders and is not investment advice.
+        {' '}Charts by <a className="link" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> Lightweight Charts.
       </footer>
       </div>
     </div>
