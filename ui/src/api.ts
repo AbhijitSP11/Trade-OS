@@ -467,6 +467,22 @@ export type ChartMatch = { pattern: ChartSpec; matches_total: number; stocks_wit
   recent: { symbol: string; sector: string; date: string; close: number }[]
   history: { symbol: string; sector: string; date: string; close: number; ret_5: number | null; ret_10: number | null; ret_20: number | null }[] }
 
+export type LabCond = { field: string; op: '>=' | '<=' | '>' | '<' | '=='; value?: number | boolean; value_field?: string }
+export type LabExits = { stop_pct?: number; target_pct?: number; time_exit_trading_days?: number }
+export type LabRules = { conditions: LabCond[]; sort: string; descending: boolean; exits: LabExits | null; assumptions: string[]
+  cannot_test: string; checked: boolean; drafted_by?: string; updated?: string }
+export type LabResult = { tested_at: string; rules_hash: string; rules_checked: boolean; synthetic: boolean; report: string
+  start: string; end: string; holdout_start: string; exits: LabExits & { from_video: boolean }
+  summary: { cagr_pct: number | null; total_return_pct: number | null; benchmark_cagr_pct: number | null; max_drawdown_pct: number | null
+    sharpe: number | null; trades: number | null; win_rate_pct: number | null; expectancy_pct: number | null; avg_exposure_pct: number | null }
+  walk_forward: { windows: { test: string; return_pct: number | null; trades: number }[]; oos: { cagr_pct: number | null; max_drawdown_pct: number | null; sharpe: number | null } | null }
+  verdict: 'passed' | 'mixed' | 'failed' | 'too_few'; why: string[]; today: { date: string | null; symbols: string[]; count?: number } }
+export type LabItem = { id: string; name: string; rules_text: string; timeframe: string; video_id: string; title: string | null
+  channel_title: string | null; published: string | null; rules: LabRules | null; rules_words: string[]; result: LabResult | null; stale: boolean }
+export type Lab = { items: LabItem[]; fields: { id: string; kind: 'num' | 'bool'; label: string }[]; ops: string[]
+  verdict_text: Record<string, string>; exits: LabExits; min_trades: number; has_prices: boolean
+  job: { running: boolean; id: string | null; message: string; error: string | null } }
+
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
 async function get<T>(path: string): Promise<T> {
@@ -477,6 +493,13 @@ async function get<T>(path: string): Promise<T> {
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const data = await r.json()
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+  return data as T
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await r.json()
   if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
   return data as T
@@ -549,6 +572,10 @@ export const api = {
   ytRun: () => post<YouTube['job']>('/api/youtube/run', {}),
   ytStopRun: () => post<YouTube['job']>('/api/youtube/stop', {}),
   ytStopVideo: (id: string) => post<{ ok: boolean; stopping: boolean }>(`/api/youtube/videos/${encodeURIComponent(id)}/stop`, {}),
+  ytLab: () => get<Lab>('/api/youtube/lab'),
+  ytLabDraft: (id: string) => post<LabRules>(`/api/youtube/lab/${encodeURIComponent(id)}/draft`, {}),
+  ytLabSave: (id: string, rules: Partial<LabRules>) => put<LabRules>(`/api/youtube/lab/${encodeURIComponent(id)}`, rules),
+  ytLabTest: (id: string, demo: boolean) => post<Lab['job']>(`/api/youtube/lab/${encodeURIComponent(id)}/test`, { demo }),
   ytRetryFailed: () => post<{ requeued: number }>('/api/youtube/videos/retry-failed', {}),
   rulebookTests: () => get<RulebookRunItem[]>('/api/rulebook-tests'),
   rulebookTest: (id: string) => get<RulebookRun>(`/api/rulebook-tests/${encodeURIComponent(id)}`),

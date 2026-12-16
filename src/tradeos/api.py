@@ -81,6 +81,21 @@ class VideoRequest(BaseModel):
     channel: str | None = Field(None, max_length=120)
 
 
+class LabRulesRequest(BaseModel):
+    conditions: list[dict] = Field(..., max_length=20)
+    sort: str = Field("volume_ratio", max_length=40)
+    descending: bool = True
+    exits: dict | None = None
+    assumptions: list[str] = Field(default_factory=list, max_length=10)
+    cannot_test: str = Field("", max_length=500)
+    checked: bool = False
+
+
+class LabTestRequest(BaseModel):
+    demo: bool = False
+    start: str = Field("2017-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class AliasRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     symbol: str = Field(..., pattern=r"^[A-Za-z0-9&_-]{1,20}$")
@@ -706,6 +721,56 @@ def create_app(st: Settings) -> FastAPI:
 
         threading.Thread(target=work, daemon=True).start()
         return _job()
+
+    # ---- testing strategies heard in videos ----------------------------------------------
+    ljob: dict = {"running": False, "id": None, "message": "", "error": None}
+
+    @app.get("/api/youtube/lab")
+    def youtube_lab():
+        from .youtube.lab import overview
+        return {**overview(st), "job": dict(ljob), "has_prices": bool(runs.data_status(st).get("price_symbols"))}
+
+    def _lab(fn, *a):
+        from .youtube.lab import LabError
+        try:
+            return fn(*a)
+        except LabError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/youtube/lab/{sid}/draft")
+    def youtube_lab_draft(sid: str):
+        from .youtube.lab import draft_rules
+        return _lab(draft_rules, st, sid)
+
+    @app.put("/api/youtube/lab/{sid}")
+    def youtube_lab_save(sid: str, req: LabRulesRequest):
+        from .youtube.lab import save_rules
+        return _lab(save_rules, st, sid, req.model_dump())
+
+    @app.post("/api/youtube/lab/{sid}/test")
+    def youtube_lab_test(sid: str, req: LabTestRequest):
+        """Backtest + walk-forward of the strategy's rules, in the background; poll GET /api/youtube/lab."""
+        from .youtube.lab import LabError, check_id, get_rules, run_test
+        _lab(check_id, sid)
+        if ljob["running"]:
+            raise HTTPException(409, "a strategy test is already running")
+        if not get_rules(st, sid):
+            raise HTTPException(400, "write or draft the rules first")
+        ljob.update(running=True, id=sid, message="starting", error=None)
+
+        def work():
+            try:
+                run_test(st, sid, start=req.start, demo=req.demo, progress=lambda m: ljob.update(message=m))
+                ljob.update(message="done")
+            except (LabError, runs.SetupError) as e:
+                ljob.update(error=str(e))
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                ljob.update(error=f"the test broke off: {e}")
+            finally:
+                ljob.update(running=False)
+
+        threading.Thread(target=work, daemon=True).start()
+        return dict(ljob)
 
     rjob: dict = {"running": False, "message": "", "id": None, "error": None}
 
