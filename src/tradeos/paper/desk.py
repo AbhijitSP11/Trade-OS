@@ -4,7 +4,8 @@ Same rules as the backtester, so paper results and backtests can be compared:
   - an order placed after day T's close fills at day T+1's open, plus slippage, plus costs
   - size: equal weight, or sized to a fixed loss at the stop ([portfolio] position_size_mode = "risk")
     (risk.rules.target_allocation), whole shares, capped by cash
-  - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok)
+  - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok), and the
+    market mood gate when [regime] gate is on (market.regime, same rule as backtests)
   - exits: stop and target from the fill price, gap fills at the open, time exit after N sessions
     (risk.rules.check_exit), or your own sell order, filled at the next open
 Every order is kept, including rejected ones with the reason, so the desk is an audit trail.
@@ -135,6 +136,20 @@ def _last_bar(st: Settings, symbol: str, day: str) -> dict | None:
     return b.iloc[-1].to_dict()
 
 
+def _mood_check(st: Settings) -> dict | None:
+    """The market mood gate as a buy check, only when [regime] gate is on (same rule as backtests)."""
+    from ..market import regime
+    cfg = regime.config(st)
+    if cfg["gate"] == "off":
+        return None
+    try:
+        m = regime.today(st, sessions=5)
+    except Exception as e:  # noqa: BLE001 - never let the mood read break the desk
+        return {"check": "Market mood allows new buys", "ok": True, "detail": f"could not read the mood ({e}); not blocking"}
+    return {"check": "Market mood allows new buys", "ok": not m["blocked"],
+            "detail": f"mood {m['mood']} on {m['date']}, gate '{cfg['gate']}'"}
+
+
 def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     """What a buy would look like if placed now: estimated size, stop, target and every gate."""
     led = led or update(st)["ledger"]
@@ -151,6 +166,9 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     checks.append({"check": "Not already held or ordered", "ok": symbol not in held, "detail": ""})
     checks.append({"check": f"At most {cfg.risk.max_positions} positions", "ok": slots < cfg.risk.max_positions,
                    "detail": f"{slots} open or pending"})
+    mood = _mood_check(st)
+    if mood:
+        checks.append(mood)
     est = {"symbol": symbol, "date": day, "checks": checks, "ok": False}
     if bar is None:
         return est

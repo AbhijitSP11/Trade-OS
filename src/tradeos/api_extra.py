@@ -195,6 +195,22 @@ def register(app: FastAPI, st: Settings, records) -> None:
         except ExploreError as e:
             raise HTTPException(400, str(e)) from None
 
+    @app.get("/api/regime")
+    def regime_():
+        from .market import regime
+        try:
+            return {**regime.today(st), "last_test": regime.last_test(st)}
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/levels/{symbol}")
+    def levels_(symbol: str):
+        import re as _re
+        if not _re.match(SYMBOL, symbol):
+            raise HTTPException(400, "bad symbol")
+        from .screener.levels import levels_for
+        return levels_for(st, symbol)
+
     @app.post("/api/time-machine")
     def time_machine_(req: TimeMachineIn):
         from .explore.timemachine import TimeMachineError, run

@@ -4,7 +4,7 @@ import { PriceChart, type Level } from './PriceChart'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
-import { api2, type TimeMachine, type TmVerdict } from '../api2'
+import { api2, type Levels, type TimeMachine, type TmVerdict } from '../api2'
 import { axis, tooltip } from './Bits'
 import { pct } from '../format'
 
@@ -23,6 +23,9 @@ export function TimeMachinePanel({ symbol, levels, autoRun = true }: { symbol: s
   const [res, setRes] = useState<TimeMachine | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [lv, setLv] = useState<Levels | null>(null)
+  useEffect(() => { if (symbol) api2.levels(symbol).then(setLv).catch(() => setLv(null)) }, [symbol])
+  const supportStop = lv?.stop && lv.close ? (1 - lv.stop / Number(entry || lv.close)) * 100 : null
 
   const run = async () => {
     setBusy(true); setErr(null)
@@ -45,22 +48,28 @@ export function TimeMachinePanel({ symbol, levels, autoRun = true }: { symbol: s
         <TextInput label="Target % above" value={target} onChange={setTarget} placeholder={res ? (res.target_pct * 100).toFixed(0) : 'rules'} width={120} size="sm" />
         <TextInput label="Time exit (sessions)" value={days} onChange={setDays} placeholder={res ? String(res.horizon) : 'rules'} width={140} size="sm" />
         <TextInput label="As if on (optional)" value={asOf} onChange={setAsOf} placeholder="YYYY-MM-DD" width={140} size="sm" />
+        {supportStop != null && supportStop > 0 && supportStop < 50 && (
+          <Button label={`Stop under support (${supportStop.toFixed(1)}%)`} size="sm" variant="secondary"
+                  onClick={() => setStop(supportStop.toFixed(1))} />
+        )}
         <Button label={busy ? 'Replaying…' : 'Replay 10,000 times'} size="sm" variant="primary" isDisabled={busy || !symbol} onClick={run} />
       </div>
       {err && <p className="callout is-bad">{err}</p>}
       {busy && !res && <ResultSkeleton symbol={symbol} />}
-      {res && <div className={busy ? 'is-refreshing' : ''}><Result r={res} /></div>}
+      {res && <div className={busy ? 'is-refreshing' : ''}><Result r={res} levels={lv} /></div>}
     </div>
   )
 }
 
-function Result({ r }: { r: TimeMachine }) {
+function Result({ r, levels: lv }: { r: TimeMachine; levels: Levels | null }) {
   const o = r.odds, rt = r.returns, h = r.history
   const levels = useMemo<Level[]>(() => [
     { price: r.target, kind: 'target', title: `Target +${(r.target_pct * 100).toFixed(0)}%` },
     { price: r.entry, kind: 'entry', title: 'Entry' },
     { price: r.stop, kind: 'stop', title: `Stop −${(r.stop_pct * 100).toFixed(0)}%` },
-  ], [r])
+    ...(lv && !r.as_of.localeCompare(lv.date ?? '') ? [lv.support, lv.resistance].filter((x): x is NonNullable<typeof x> => !!x)
+      .map((x) => ({ price: x.price, kind: x.kind, title: `${x.kind === 'support' ? 'S' : 'R'} ×${x.touches}` })) : []),
+  ], [r, lv])
   const hist = r.r_histogram.map((b) => ({ ...b, mid: (b.from_r + b.to_r) / 2 }))
   return (
     <div className="space-y-4">
@@ -87,6 +96,7 @@ function Result({ r }: { r: TimeMachine }) {
           <span className="chart-legend">
             <i className="lg-line" /> median <i className="lg-line lg-thin" /> middle half <i className="lg-line lg-dash" /> 90% of replays
             <i className="lg-line lg-ok" /> target <i className="lg-line lg-bad" /> stop
+            <i className="lg-line lg-sup" /> support <i className="lg-line lg-res" /> resistance
           </span>
         </figcaption>
         <PriceChart candles={r.recent} levels={levels} projection={r.fan} height={380}

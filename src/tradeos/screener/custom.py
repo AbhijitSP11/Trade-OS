@@ -43,6 +43,14 @@ FIELDS: dict[str, tuple[str, str]] = {
     "breakout_55": ("bool", "close above the highest close of the previous 55 sessions"),
     "breakout_20": ("bool", "close above the highest close of the previous 20 sessions"),
     "range_10_pct": ("num", "10-session high-to-low range, %"),
+    "support": ("num", "nearest support level below the close, Rs"),
+    "resistance": ("num", "nearest resistance level above the close, Rs"),
+    "support_dist_pct": ("num", "how far the close sits above the nearest support, %"),
+    "resistance_dist_pct": ("num", "how far the close sits below the nearest resistance, %"),
+    "support_touches": ("num", "swing lows that make up the nearest support"),
+    "near_support": ("bool", "close within 3% above a support level"),
+    "near_resistance": ("bool", "close within 3% below a resistance level"),
+    "level_stop_pct": ("num", "stop just under the nearest support, % below the close"),
     "in_nifty500": ("bool", "in the Nifty 500"), "in_portfolio": ("bool", "in your holdings"),
 }
 OPS = (">=", "<=", "==")

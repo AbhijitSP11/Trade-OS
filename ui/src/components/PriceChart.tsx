@@ -5,7 +5,7 @@ import {
 } from 'lightweight-charts'
 
 export type Candle = { date: string; open: number | null; high: number | null; low: number | null; close: number | null; volume?: number | null; flagged?: boolean }
-export type Level = { price: number; kind: 'entry' | 'stop' | 'target'; title: string }
+export type Level = { price: number; kind: 'entry' | 'stop' | 'target' | 'support' | 'resistance'; title: string }
 export type Projection = { date: string; p5: number; p25: number; p50: number; p75: number; p95: number }
 
 /** Resolve a CSS colour (tokens can be var()/color-mix()) to rgb() so the chart library can read it. */
@@ -24,6 +24,7 @@ function palette(el: HTMLElement) {
   return {
     bg: v('--color-paper-2'), text: v('--color-muted'), grid: v('--color-rule'), border: v('--color-rule-2'),
     up: v('--color-ok'), down: v('--color-bad'), accent: v('--color-series-1'), ink: v('--color-ink'), amber: v('--color-amber'),
+    cool: v('--color-cool'),
   }
 }
 
@@ -81,9 +82,10 @@ export function PriceChart({ candles, levels = [], projection, height = 360, sty
           time: b.date as Time, value: b.volume!, color: withAlpha((b.close ?? 0) >= (b.open ?? 0) ? c.up : c.down, 0.35),
         })))
       }
-      const lineColor = { entry: c.text, stop: c.down, target: c.up }
+      const lineColor = { entry: c.text, stop: c.down, target: c.up, support: withAlpha(c.cool, 0.85), resistance: withAlpha(c.amber, 0.9) }
+      const lineStyle = { entry: LineStyle.Dotted, stop: LineStyle.Dashed, target: LineStyle.Dashed, support: LineStyle.Solid, resistance: LineStyle.Solid }
       for (const l of levels) {
-        main.createPriceLine({ price: l.price, color: lineColor[l.kind], lineWidth: 1, lineStyle: l.kind === 'entry' ? LineStyle.Dotted : LineStyle.Dashed,
+        main.createPriceLine({ price: l.price, color: lineColor[l.kind], lineWidth: 1, lineStyle: lineStyle[l.kind],
                                axisLabelVisible: true, title: l.title })
       }
       if (projection?.length && rows.length) {

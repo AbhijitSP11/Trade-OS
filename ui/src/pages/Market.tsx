@@ -6,6 +6,7 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { api2, type Breadth, type Heatmap, type Mover } from '../api2'
 import { Panel } from '../components/Panel'
+import { MoodPanel } from '../components/MoodPanel'
 import { Reading, Signed, axis, tooltip } from '../components/Bits'
 import { pct } from '../format'
 import { useUrlState } from '../useUrlState'
@@ -32,6 +33,7 @@ export function Market({ onOpenStock }: { onOpenStock: (s: string) => void }) {
         <span className="measured is-muted">{b.universe} Nifty 500 stocks · close of {b.date}</span>
       </div>
       <p className="text-[length:var(--text-lead)] max-w-[80ch]">{t.reading}</p>
+      <MoodPanel />
 
       <section className="panels sm:grid-cols-2 lg:grid-cols-4" aria-label="Breadth today">
         <Reading label="Rose / fell today" value={`${t.advancers} / ${t.decliners}`} sub={`${t.unchanged} unchanged`} />

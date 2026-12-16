@@ -235,3 +235,11 @@ a.video-title:hover { color: var(--color-accent); text-decoration: underline; }
 .chart-legend .lg-dash { border-top: 1px dashed var(--color-series-1); }
 .chart-legend .lg-ok { border-top: 1px dashed var(--color-ok); }
 .chart-legend .lg-bad { border-top: 1px dashed var(--color-bad); }
+
+/* Market mood strip */
+.mood-strip { display: flex; gap: 1px; height: 14px; border-radius: 3px; overflow: hidden; }
+.mood-strip span { flex: 1; min-width: 1px; background: var(--color-rule); }
+.mood-strip .mood-good { background: var(--color-ok); } .mood-strip .mood-caution { background: var(--color-amber); }
+.mood-strip .mood-weak { background: var(--color-bad); }
+.chart-legend .lg-sup { border-top: 1px solid var(--color-cool); } .chart-legend .lg-res { border-top: 1px solid var(--color-amber); }
+.data-table .num { text-align: end; font-variant-numeric: tabular-nums; }

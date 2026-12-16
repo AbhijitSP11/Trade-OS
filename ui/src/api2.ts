@@ -38,6 +38,18 @@ export type TimeMachine = {
   history_verdict: TmVerdict | null
   notes: string[]
 }
+export type MoodTestRow = { gate: string; blocked_evenings: number; report: string; cagr_pct: number | null; sharpe: number | null
+  max_drawdown_pct: number | null; trades: number | null; win_rate_pct: number | null; total_return_pct: number | null }
+export type Mood = {
+  date: string | null; mood: 'good' | 'caution' | 'weak' | 'unknown'; gate: 'off' | 'weak' | 'caution'; blocked: boolean
+  index_label: string | null; index_close: number | null; index_sma: number | null; index_up: boolean | null; index_sma_days: number
+  above_200d_pct: number | null; breadth_min: number; breadth_ok: boolean | null; stocks: number
+  days_by_mood: Record<string, number>; series: { date: string; mood: string; above_200d_pct: number | null }[]
+  last_test: { tested_at: string; start: string; end: string; strategy: string; synthetic: boolean; rows: MoodTestRow[] } | null
+}
+export type StockLevel = { price: number; touches: number; last_touch: string; kind: 'support' | 'resistance'; distance_pct: number; strength: number }
+export type Levels = { symbol: string; date: string | null; close: number | null; levels: StockLevel[]; support: StockLevel | null
+  resistance: StockLevel | null; stop: number | null }
 export type PaperOrder = {
   id: string; side: 'buy' | 'sell'; symbol: string; placed: string; placed_at: string; source: string; note: string
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
@@ -151,6 +163,8 @@ export type MonteCarlo = {
 
 export const api2 = {
   desk: () => get<Desk>('/api/paper'),
+  regime: () => get<Mood>('/api/regime'),
+  levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),
   timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
   paperBuy: (symbol: string, source = 'manual', note = '') => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note }),

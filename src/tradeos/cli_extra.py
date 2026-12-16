@@ -224,6 +224,47 @@ def cmd_time_machine(st: Settings, args) -> None:
         print(f"note: {n}")
 
 
+def cmd_regime(st: Settings, args) -> None:
+    from .market import regime
+    if args.test:
+        r = regime.test_gates(st, start=args.start, demo=args.demo)
+        print(f"Market mood gate, {r['strategy']} strategy, {r['start']} to {r['end']} (before the held-back period)"
+              + (" - SYNTHETIC DATA" if r["synthetic"] else ""))
+        print(f"{'Gate':<9} {'Blocked':>8} {'CAGR':>8} {'Sharpe':>7} {'Max DD':>8} {'Trades':>7} {'Won':>6}  Report")
+        for x in r["rows"]:
+            f = lambda v, d=1: "–" if v is None else f"{v:.{d}f}"  # noqa: E731
+            print(f"{x['gate']:<9} {x['blocked_evenings']:>8} {f(x['cagr_pct']):>7}% {f(x['sharpe'], 2):>7} "
+                  f"{f(x['max_drawdown_pct']):>7}% {x['trades'] or 0:>7} {f(x['win_rate_pct'], 0):>5}%  {x['report']}")
+        print("Keep a gate only if it lowers the drawdown without giving up most of the return, and check it on "
+              "the held-back period once before trusting it. Set it in settings.toml [regime] gate.")
+        return
+    m = regime.today(st)
+    if m["date"] is None:
+        sys.exit("No stored prices yet.")
+    yn = lambda v: "–" if v is None else ("yes" if v else "no")  # noqa: E731
+    print(f"Market mood on {m['date']}: {m['mood'].upper()} (gate '{m['gate']}': "
+          f"{'new buys BLOCKED' if m['blocked'] else 'new buys allowed'})")
+    if m["index_label"]:
+        print(f"  {m['index_label']} {m['index_close']:,.2f} vs {m['index_sma_days']}-day average {m['index_sma'] or 0:,.2f}: above? {yn(m['index_up'])}")
+    print(f"  {m['above_200d_pct'] if m['above_200d_pct'] is not None else '–'}% of {m['stocks']} stocks above their 200-day average "
+          f"(need {m['breadth_min']:.0f}%): {yn(m['breadth_ok'])}")
+    print(f"  last {len(m['series'])} sessions: " + ", ".join(f"{k} {v}" for k, v in m["days_by_mood"].items()))
+
+
+def cmd_levels(st: Settings, args) -> None:
+    from .screener.levels import levels_for
+    r = levels_for(st, args.symbol)
+    if not r["levels"]:
+        sys.exit(f"No levels for {args.symbol.upper()} (needs stored prices).")
+    print(f"{r['symbol']} on {r['date']}, close {r['close']:,.2f}. Swing highs/lows over {r['lookback']} sessions, "
+          f"{r['pivot']} each side, merged within {r['tolerance_pct']}%")
+    for lv in r["levels"]:
+        mark = " <- nearest" if lv in (r["support"], r["resistance"]) else ""
+        print(f"  {lv['kind']:<10} {lv['price']:>10,.2f} {lv['distance_pct']:>+7.1f}%  {lv['touches']} touch(es), last {lv['last_touch']}{mark}")
+    if r["stop"]:
+        print(f"Stop just under support: {r['stop']:,.2f} ({(r['stop'] / r['close'] - 1) * 100:+.1f}%)")
+
+
 def cmd_seasonality(st: Settings, args) -> None:
     from .explore.compare import MONTHS, CompareError, seasonality
     try:
@@ -405,6 +446,11 @@ def register(sub) -> dict:
     s.add_argument("--symbols"); s.add_argument("--sector"); s.add_argument("--from", dest="start"); s.add_argument("--to")
     s.add_argument("--holdout", action="store_true", help="include the held-back research period (logged)")
     s.add_argument("--cooldown", type=int, default=10)
+    s = sub.add_parser("regime", help="market mood today (Nifty trend + breadth); --test backtests the buy gate off/weak/caution")
+    s.add_argument("--test", action="store_true"); s.add_argument("--demo", action="store_true")
+    s.add_argument("--from", dest="start", default="2017-01-01")
+    s = sub.add_parser("levels", help="support and resistance levels for a stock, from swing highs and lows")
+    s.add_argument("symbol")
     s = sub.add_parser("time-machine", help="replay one trade 10,000 times with the stock's own daily moves: target vs stop odds")
     s.add_argument("symbol"); s.add_argument("--entry", type=float, help="default: last close")
     s.add_argument("--stop", type=float, help="stop, %% below entry (default [exits] stop_pct)")
@@ -435,7 +481,7 @@ def register(sub) -> dict:
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
         "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,
-        "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "time-machine": cmd_time_machine, "seasonality": cmd_seasonality,
+        "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "time-machine": cmd_time_machine, "regime": cmd_regime, "levels": cmd_levels, "seasonality": cmd_seasonality,
         "compare-stocks": cmd_compare_stocks, "replay-score": cmd_replay_score, "montecarlo": cmd_montecarlo,
         "screen-save": cmd_screen_save, "screen-drop": cmd_screen_drop,
     }

@@ -7,7 +7,8 @@ Timeline for each trading day T:
   3. Check exits for every open position on T's bar: gap through stop/target at the open,
      then intraday stop/target, then the 40-trading-day time exit at the close.
   4. Mark to market at T's close.
-  5. Screen point-in-time index members on T's close; queue the best candidates for T+1.
+  5. Screen point-in-time index members on T's close; queue the best candidates for T+1
+     (skipped on evenings the market mood gate blocks, if one is set).
 
 All rule decisions go through tradeos.risk.rules so paper trading can reuse them.
 No orders are sent anywhere: this is simulation only.
@@ -75,8 +76,10 @@ class Backtester:
         starting_capital: float,
         dividends: pd.DataFrame | None = None,
         signals: dict[str, pd.DataFrame] | None = None,
+        entry_block: set[pd.Timestamp] | None = None,
     ) -> None:
         self.risk = risk
+        self.entry_block = entry_block or set()   # evenings when no new entries are queued (market mood gate)
         self.screen = screen
         self.costs = costs
         self.exe = execution
@@ -224,7 +227,10 @@ class Backtester:
 
             # 5. screen for tomorrow
             slots = self.risk.max_positions - len(positions)
-            if slots > 0:
+            if slots > 0 and day in self.entry_block:
+                if self.by_day.get(day):
+                    skipped.append({"date": day.date(), "symbol": "*", "reason": "market_mood"})
+            elif slots > 0:
                 members = self.universe.members(day)
                 cands = [(sym, day, score) for sym, score in self.by_day.get(day, ())
                          if sym in members and sym not in positions]

@@ -157,3 +157,12 @@ watchlist = true   # rulebook verdict changes
 radar = true       # radar setups triggered, stopped or hit target
 journal = true     # forecasts graded at 3m / 6m / 1y
 telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
+
+[regime]
+# Market mood ("context"): Nifty 50 above its 200-day average, and breadth (share of index
+# members above their own 200-day average) at or above breadth_min. good = both, caution = one,
+# weak = neither. The gate stops NEW buys in backtests and on the paper desk; exits are never blocked.
+# Test it first: tradeos regime --test (backtests off / weak / caution side by side).
+gate = "off"          # off | weak (block weak days) | caution (buy only on good days)
+breadth_min = 50.0
+index_sma = 200

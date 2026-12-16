@@ -15,10 +15,11 @@ from ..config import Settings
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
+from .levels import level_fields
 
 LOOKBACK_CALENDAR_DAYS = 420      # enough for a 200-day average plus a 52-week window
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
-SCHEMA = "2"                      # bump when the snapshot gains fields, so old caches are rebuilt
+SCHEMA = "3"                      # bump when the snapshot gains fields, so old caches are rebuilt
 
 
 def latest_snapshot(bars: pd.DataFrame) -> dict | None:
@@ -139,6 +140,7 @@ def run_screen(st: Settings) -> pd.DataFrame:
             continue
         snap["symbol"] = sym
         snap["trend"] = trend_label(snap)
+        snap.update(level_fields(g))
         rows.append(snap)
     df = pd.DataFrame(rows)
     if df.empty:
@@ -199,6 +201,9 @@ PRESETS = [
            (("macd_cross_days", "<=", RECENT_CROSS_DAYS - 1), ("above_sma200", "==", True), LIQUID), "macd_hist"),
     Preset("pullback", "Pullback in uptrend", "RSI(14) below 40 while the stock stays above a rising 200-day average.",
            (("rsi14", "<=", 40.0), ("above_sma200", "==", True), ("sma200_rising", "==", True), LIQUID), "rsi14", False),
+    Preset("at_support", "Pullback to support", "Within 3% above a support level touched at least twice, above a rising 200-day average.",
+           (("near_support", "==", True), ("support_touches", ">=", 2), ("above_sma200", "==", True), ("sma200_rising", "==", True), LIQUID),
+           "support_dist_pct", False),
     Preset("oversold", "Oversold", "RSI(14) below 30.", (("rsi14", "<=", 30.0), LIQUID), "rsi14", False),
     Preset("volume_surge", "Volume surge", "Volume at least 3x the 20-day average.",
            (("volume_ratio", ">=", 3.0), LIQUID), "volume_ratio"),

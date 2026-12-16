@@ -13,7 +13,8 @@ import { PaperBuyButton } from '../components/Bits'
 import { TimeMachineButton } from '../components/TimeMachine'
 import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit } from '../api'
 import { Panel } from '../components/Panel'
-import { PriceChart, type Candle } from '../components/PriceChart'
+import { PriceChart, type Candle, type Level } from '../components/PriceChart'
+import { api2, type Levels } from '../api2'
 import { pct } from '../format'
 
 type Item = SearchableItem<StockHit>
@@ -75,6 +76,15 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
   const [range, setRange] = useState('1y')
   const [mode, setMode] = useState('actual')
   const [chartStyle, setChartStyle] = useState('candles')
+  const [showLevels, setShowLevels] = useState(true)
+  const [lv, setLv] = useState<Levels | null>(null)
+  useEffect(() => { setLv(null); if (symbol) api2.levels(symbol).then(setLv).catch(() => setLv(null)) }, [symbol])
+  // Levels are on split-adjusted prices; draw them only on that basis (or when there were no splits).
+  const levelLines = useMemo<Level[]>(() => (!lv || (mode !== 'adjusted' && data?.has_splits)) ? [] : lv.levels.filter((l) =>
+    l.price === lv.support?.price || l.price === lv.resistance?.price || (l.touches >= 3 && Math.abs(l.distance_pct) <= 15)
+  ).map((l) => ({
+    price: l.price, kind: l.kind, title: `${l.kind === 'support' ? 'S' : 'R'} ×${l.touches}`,
+  })), [lv, mode, data])
   const [shown, setShown] = useState(30)
 
   useEffect(() => {
@@ -194,6 +204,10 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
                     <SegmentedControlItem value="adjusted" label="Split-adjusted" />
                   </SegmentedControl>
                 )}
+                <SegmentedControl label="Levels" size="sm" value={showLevels ? 'on' : 'off'} onChange={(v) => setShowLevels(v === 'on')}>
+                  <SegmentedControlItem value="on" label="S/R on" />
+                  <SegmentedControlItem value="off" label="Off" />
+                </SegmentedControl>
                 <SegmentedControl label="Chart" size="sm" value={chartStyle} onChange={setChartStyle}>
                   <SegmentedControlItem value="candles" label="Candles" />
                   <SegmentedControlItem value="line" label="Line" />
@@ -204,10 +218,11 @@ export function Lookup({ symbol, onSymbol }: { symbol: string; onSymbol: (s: str
               </span>
             }
           >
-            <PriceChart candles={candles} style={chartStyle === 'line' ? 'line' : 'candles'} height={420}
+            <PriceChart candles={candles} style={chartStyle === 'line' ? 'line' : 'candles'} height={420} levels={showLevels ? levelLines : undefined}
                         label={`${data.symbol} daily ${chartStyle === 'line' ? 'close' : 'candles'} and volume`} />
             <p className="mt-2 text-sm is-muted">
               Actual NSE prices. Amber dots mark days that are not verified; backtests skip them.
+              {lv?.support && <> Blue lines are support, amber resistance: the nearest of each, plus levels touched 3+ times within 15% (swing lows/highs of the last year). Nearest support {lv.support.price.toLocaleString('en-IN')} ({lv.support.distance_pct.toFixed(1)}%){lv.resistance && <>, resistance {lv.resistance.price.toLocaleString('en-IN')} (+{lv.resistance.distance_pct.toFixed(1)}%)</>}.</>}
               {data.has_splits ? ' This stock had a split or bonus, so actual prices jump on that day.' : ''}
             </p>
           </Panel>

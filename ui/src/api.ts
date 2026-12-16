@@ -302,6 +302,12 @@ export interface ScreenRow extends Record<string, unknown> {
   from_52w_high_pct: number
   breakout_55: boolean | null
   trend: string
+  support?: number | null
+  resistance?: number | null
+  support_dist_pct?: number | null
+  resistance_dist_pct?: number | null
+  support_touches?: number | null
+  near_support?: boolean
 }
 
 export type ScreenCondition = { field: string; op: '>=' | '<=' | '=='; value: number | boolean }
