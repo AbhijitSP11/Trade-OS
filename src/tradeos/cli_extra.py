@@ -273,6 +273,81 @@ def cmd_screen_drop(st: Settings, args) -> None:
     print("removed" if drop(st, args.id) else f"no saved screen {args.id}")
 
 
+# ---- Upstox fundamentals ---------------------------------------------------------------------
+
+def _fmt(v) -> str:
+    return "–" if v is None or v != v else f"{v:,.2f}"
+
+
+def print_fund(st: Settings, symbol: str, history: int = 6) -> None:
+    from .rules.upstox_fundamentals import UPSTOX_FIELDS, describe
+    d = describe(st, symbol)
+    if not d["coverage"]:
+        print(f"{d['symbol']}: nothing stored from Upstox yet (tradeos upstox-fund {d['symbol']})")
+        return
+    print(f"{d['symbol']}: what Upstox has given so far")
+    for c in d["coverage"]:
+        print(f"  {c['endpoint']:<18} {c['periods']:>3} periods  {c['first']} .. {c['last']}  ({len(c['items'])} items)")
+    rows = d["rows"].tail(history)
+    if rows.empty:
+        return
+    print(f"\nRule fields by the day they became public (last {len(rows)}):")
+    print(f"  {'field':<22}" + "".join(f"{r.fund_as_of:%Y-%m-%d}".rjust(12) for r in rows.itertuples()))
+    for k in UPSTOX_FIELDS:
+        vals = rows[k].tolist()
+        if all(v != v for v in vals):
+            continue
+        print(f"  {k:<22}" + "".join(_fmt(v).rjust(12) for v in vals))
+
+
+def cmd_upstox_fund(st: Settings, args) -> None:
+    from .data import upstox
+    from .rules import upstox_fundamentals as uf
+    if args.rebuild:
+        rows = uf.update_facts(st)
+        print(f"rebuilt from saved files: {rows['symbol'].nunique() if not rows.empty else 0} stocks, {len(rows)} dated rows")
+        return
+    if not upstox.token():
+        sys.exit(f"Set {upstox.TOKEN_ENV} in .env first (Upstox > Developer Apps > Analytics token).")
+    symbols = args.symbols or (["RELIANCE"] if args.check else None)
+    try:
+        r = uf.sync(st, symbols=symbols, limit=args.limit, max_age_days=args.max_age)
+    except upstox.UpstoxAuthError as e:
+        sys.exit(str(e))
+    print(f"upstox: fetched {len(r['fetched'])} stock(s)")
+    if r["no_isin"]:
+        print(f"no ISIN for {', '.join(r['no_isin'][:20])} (run tradeos nse-masters)")
+    for sym, err in list(r["errors"].items())[:20]:
+        print(f"  {sym}: {err}")
+    if args.check or (symbols and len(symbols) <= 3):
+        for s in r["fetched"]:
+            print()
+            print_fund(st, s)
+
+
+def cmd_fund(st: Settings, args) -> None:
+    print_fund(st, args.symbol, history=args.history)
+
+
+def upstox_daily(st: Settings) -> None:
+    """Part of tradeos daily: refresh the stalest stocks when a token is set."""
+    from .data import upstox
+    from .rules import upstox_fundamentals as uf
+    cfg = {"daily": True, "daily_limit": 80, **st.section("upstox")}
+    if not cfg["daily"]:
+        return
+    if not upstox.token():
+        print("upstox fundamentals: skipped (no UPSTOX_ACCESS_TOKEN in .env)")
+        return
+    try:
+        r = uf.sync(st, limit=int(cfg["daily_limit"]), progress=None)
+    except upstox.UpstoxError as e:
+        print(f"upstox fundamentals: stopped ({e})")
+        return
+    print(f"upstox fundamentals: refreshed {len(r['fetched'])} stock(s)"
+          + (f", {len(r['errors'])} with errors (tradeos upstox-fund SYMBOL to see)" if r["errors"] else ""))
+
+
 def register(sub) -> dict:
     s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
@@ -311,7 +386,16 @@ def register(sub) -> dict:
     s.add_argument("file")
     s = sub.add_parser("screen-drop", help="remove one of your saved screens")
     s.add_argument("id")
+    s = sub.add_parser("upstox-fund", help="fetch company fundamentals from Upstox (watchlist, portfolio, Nifty 500; stalest first)")
+    s.add_argument("symbols", nargs="*", help="only these stocks (fetched even if recent)")
+    s.add_argument("--limit", type=int, help="at most this many stocks this run")
+    s.add_argument("--max-age", type=int, help="skip stocks fetched within this many days (default [upstox] max_age_days)")
+    s.add_argument("--check", action="store_true", help="fetch one stock (default RELIANCE) and show what was read")
+    s.add_argument("--rebuild", action="store_true", help="re-read every saved Upstox file (no network)")
+    s = sub.add_parser("fund", help="a stock's Upstox fundamentals: periods stored and rule fields by public date")
+    s.add_argument("symbol"); s.add_argument("--history", type=int, default=6)
     return {
+        "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
         "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,
         "inbox": cmd_inbox, "breadth": cmd_breadth, "next": cmd_next, "seasonality": cmd_seasonality,

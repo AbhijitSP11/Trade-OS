@@ -38,7 +38,8 @@ channel was right.
 | Layer | Module | Status | What it does |
 |---|---|---|---|
 | Data | `data/` (pipeline, providers, store, universe, nse_masters) | Built | Free EOD prices: NSE bhavcopy, Yahoo cross-check, validation statuses, point-in-time Nifty 500 |
-| Data | `rules/fundamentals.py` | Built | Company numbers from `data/manual/fundamentals.csv` (your export); Upstox API later, same columns |
+| Data | `rules/fundamentals.py` | Built | Company numbers from Upstox and `data/manual/fundamentals.csv` (your export), merged field by field |
+| Data | `data/upstox.py`, `rules/upstox_fundamentals.py` | Built | Upstox Fundamentals API client; dated raw snapshots, facts with LODR public dates, point-in-time rule rows |
 | Data | `news/` | Built | GDELT + Business Standard RSS headlines per watched stock (headline, source, time, link only), sentiment, story threads, sector mood |
 | Data | `youtube/` | Built | YouTube Data API lists new uploads of followed channels (skips live, private, shorts); Gemini API watches each public video from its link and returns calls, news and strategies as JSON; calls matched to NSE symbols (alias, ticker, then company name) are logged to the journal as source `youtube`, author = channel |
 | Indicators | `screener/` | Built | RSI, MACD, averages, breakouts, 52-week position, returns; cached per data change |
@@ -80,6 +81,7 @@ Everything lives under `data/` on your PC. Tables are Parquet; year-partitioned 
 | `store/research_cache/` | patterns, links | Pattern track records, today's hits and sector links, rebuilt when stored prices change |
 | `manual/chart_patterns/*.json` | you or `/chart` | Your chart patterns as numbers |
 | `manual/fundamentals.csv` | you | Company numbers (template in `config/fundamentals.template.csv`) |
+| `raw/upstox/SYMBOL/DATE/*.json` | `tradeos upstox-fund` | Every Upstox answer as fetched; `store/upstox_facts`, `store/fundamentals_upstox` are rebuilt from them |
 
 Snapshots start accumulating from the first `tradeos daily` with this version, so the what-changed
 analysis has history by the time the first forecasts come due.
@@ -148,7 +150,8 @@ API keys live in `.env` on your PC (`GEMINI_API_KEY`, `YOUTUBE_API_KEY`) and are
    pattern matches; news with sentiment and story threads.
 3. **Rulebook backtest** (built): `tradeos rulebook-test [--rules FILE] [--compare FILE] [--demo]`, panel
    "How these rules did in the past" on the Watchlist tab, with "Test draft against saved rules" in the editor.
-   Fundamental rules can only be tested as far back as your dated rows in `data/manual/fundamentals.csv`.
+   Fundamental rules can only be tested as far back as dated fundamentals go: Upstox gives about 3 years of
+   annual growth at the first fetch and builds from there; dated rows in `data/manual/fundamentals.csv` go further.
 4. **Patterns and links** (built): `tradeos candles`, `tradeos lookalike`, `tradeos links`, Patterns tab.
    Chart images are not matched as pictures: `/chart` turns a screenshot into a pattern written as numbers
    (`tradeos chart-pattern`, "My chart patterns" section), or give candles as a CSV to `lookalike`. Sector links
