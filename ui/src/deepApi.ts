@@ -16,8 +16,20 @@ export type DeepDoc = {
 }
 export type Cite = { label: string; doc_id?: string | null; page?: number | null; ok: boolean }
 type Cited = { cite: string; cites: Cite[] }
+export type DTable = { title: string; columns: string[]; rows: (string | number | null)[][]; note: string; peers?: { columns: string[]; rows: (string | number | null)[][] } }
+export type Quote = { quote: string; cite: string; cites: Cite[]; status: 'page' | 'nearby' | 'not_found' | 'unchecked'; page: number | null }
+export type DeepSection = {
+  key: string; title: string; analysis: string; words: number; min_words: number
+  key_points: ({ point: string } & Cited)[]; quotes: Quote[]
+  [extra: string]: unknown
+}
+export type Scenario = { case: string; must_happen: string; signposts: string }
+export type DeepJob = { running: boolean; step: number; total: number; text: string; started: string; finished?: string; error: string | null; report_id: string | null }
 export type DeepReport = {
   id: string; symbol: string; created: string; model: string
+  version?: number; executive_summary?: string; thesis?: Record<'bull' | 'base' | 'bear', Scenario>
+  horizon?: Record<'3m' | '6m' | '12m', string>; sections?: DeepSection[]; tables?: Record<string, DTable>
+  quotes_checked?: { total: number; verified: number; not_found: number }; models_used?: string[]; model_notes?: string[]; calls?: number
   verdict: 'buy' | 'hold' | 'avoid'; confidence: 'low' | 'medium' | 'high'; one_line: string; summary: string
   for: ({ point: string } & Cited)[]; against: ({ point: string } & Cited)[]
   guidance: ({ metric: string; target: string; period: string; said_in: string } & Cited)[]
@@ -42,10 +54,10 @@ export type DeepHome = {
   stocks: { symbol: string; docs: number; reports: number; verdict: DeepReport['verdict'] | null; created: string | null; one_line: string }[]
   kinds: { id: DeepKind; label: string }[]
   guide: { kind: DeepKind; label: string; need: 'must' | 'should' | 'nice'; why: string; where: string }[]
-  gemini_key: boolean; model: string; running: string[]
+  gemini_key: boolean; model: string; running: string[]; prefer_pro: boolean; fallback_model: string
 }
 export type DeepStock = {
-  symbol: string; docs: DeepDoc[]; reports: DeepReportRow[]; latest: DeepReport | null; running: boolean
+  symbol: string; docs: DeepDoc[]; reports: DeepReportRow[]; latest: DeepReport | null; running: boolean; job: DeepJob | null
   plan: { docs: { label: string; id: string; pages: number[]; chars: number; inline: boolean; trimmed: boolean }[]; skipped: { id: string; name: string; why: string }[]; chars: number }
 }
 
@@ -61,7 +73,8 @@ export const deepApi = {
   },
   update: (s: string, id: string, patch: { kind?: string; period?: string }) => call<DeepDoc>(`/api/deep/${encodeURIComponent(s)}/docs/${id}`, json(patch)),
   remove: (s: string, id: string) => call<{ removed: string }>(`/api/deep/${encodeURIComponent(s)}/docs/${id}`, { method: 'DELETE' }),
-  run: (s: string) => call<DeepReport>(`/api/deep/${encodeURIComponent(s)}/run`, { method: 'POST' }),
+  run: (s: string) => call<DeepJob>(`/api/deep/${encodeURIComponent(s)}/run`, { method: 'POST' }),
+  packUrl: (s: string) => `/api/deep/${encodeURIComponent(s)}/pack`,
   report: (s: string, id: string) => call<DeepReport>(`/api/deep/${encodeURIComponent(s)}/reports/${id}`),
   fileUrl: (s: string, id: string, page?: number | null) => `/api/deep/${encodeURIComponent(s)}/docs/${id}/file${page ? `#page=${page}` : ''}`,
 }

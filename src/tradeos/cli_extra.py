@@ -487,14 +487,30 @@ def cmd_deep_run(st: Settings, args) -> None:
     from .deep import analyze, store
     try:
         pl = analyze.plan(st, store.check_symbol(args.symbol))
-        print(f"sending {len(pl['docs'])} document(s), {pl['chars']:,} characters of text to {analyze.settings(st)['gemini_model']}...")
-        r = analyze.run(st, args.symbol)
+        print(f"reading {len(pl['docs'])} document(s) section by section (several Gemini calls, a few minutes)")
+        r = analyze.run(st, args.symbol, progress=lambda i, n, t: print(f"  [{i}/{n}] {t}", flush=True))
     except store.DeepError as e:
         sys.exit(str(e))
+    for n in r.get("model_notes", []):
+        print(f"  note: {n}")
+    q = r["quotes_checked"]
     print(f"{r['symbol']}: {r['verdict'].upper()} ({r['confidence']} confidence)  {r['one_line']}")
+    print(f"  models: {', '.join(r['models_used'])}; {r['calls']} calls; quotes found in the PDFs: {q['verified']} of {q['total']}")
     if r["unchecked_cites"]:
         print(f"  {r['unchecked_cites']} citation(s) point at pages Gemini was not given: check those by hand")
-    print(f"  saved as report {r['id']}; full note: tradeos deep {r['symbol']} --full, or the Deep research page")
+    print(f"  saved as report {r['id']}; read it on the Deep research page, or tradeos deep {r['symbol']} --full")
+
+
+def cmd_deep_pack(st: Settings, args) -> None:
+    from pathlib import Path
+    from .deep import pack, store
+    try:
+        name, text = pack.build(st, args.symbol)
+    except store.DeepError as e:
+        sys.exit(str(e))
+    out = Path(args.out or name)
+    out.write_text(text, encoding="utf-8")
+    print(f"wrote {out} ({len(text):,} characters, about {len(text) // 4000}k tokens): attach it in Claude and send its request")
 
 
 def register(sub) -> dict:
@@ -563,10 +579,12 @@ def register(sub) -> dict:
     s.add_argument("--period", help="e.g. FY26 or Q2 FY27 (default: guessed from the file)")
     s = sub.add_parser("deep-drop", help="remove a deep research document by id")
     s.add_argument("symbol"); s.add_argument("doc")
-    s = sub.add_parser("deep-run", help="Gemini reads the kept pages with Trade OS's numbers and writes a verdict")
+    s = sub.add_parser("deep-run", help="Gemini writes an analyst report section by section from the kept pages and Trade OS's numbers")
     s.add_argument("symbol")
+    s = sub.add_parser("deep-pack", help="one Markdown file (brief, tables, pages) to attach in Claude for the deepest write-up")
+    s.add_argument("symbol"); s.add_argument("--out", help="file name (default SYMBOL-research-pack-DATE.md)")
     return {
-        "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run,
+        "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
         "paper-reset": cmd_paper_reset, "alerts": cmd_alerts, "alert-add": cmd_alert_add, "alert-drop": cmd_alert_drop,

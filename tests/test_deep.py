@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from tradeos.config import load_settings
@@ -86,8 +88,8 @@ def st(tmp_path, monkeypatch):
 
 def add_docs(st):
     ar = store.add(st, "ACME", make_pdf(annual_pages()), "acme-annual-report.pdf")
-    tr = store.add(st, "acme", make_pdf(["Q1 FY27 earnings conference call\nModerator: welcome",
-                                         "CFO: revenue grew 9% and margin was 16%. Plant delayed to Q1 FY28."]), "acme_q1fy27_transcript.pdf")
+    tr = store.add(st, "acme", make_pdf(["Q1 FY27 earnings conference call\nModerator: welcome\n" + FILLER,
+                                         "CFO: revenue grew 9% and margin was 16%. Plant delayed to Q1 FY28.\n" + FILLER]), "acme_q1fy27_transcript.pdf")
     return ar, tr
 
 
@@ -106,48 +108,135 @@ def test_store_add_update_remove(st):
 
 
 class FakeGemini:
-    def __init__(self, answer):
-        self.answer, self.prompts = answer, []
+    """Answers section prompts and the synthesis prompt; can refuse a model to test the fallback."""
+
+    def __init__(self, refuse: str | None = None):
+        self.prompts, self.models, self.refuse = [], [], refuse
 
     def __call__(self, parts, key, model, http=None, on_retry=None):
-        self.prompts.append(parts[0]["text"])
-        return self.answer, {"promptTokenCount": 1000, "candidatesTokenCount": 200}
+        from tradeos.youtube.sources import SourceError
+        self.models.append(model)
+        if self.refuse and model == self.refuse:
+            raise SourceError("Gemini API 429: Quota exceeded for metric generate_content_free_tier_requests, limit: 0")
+        text = parts[0]["text"]
+        self.prompts.append(text)
+        if "Write the front page" in text:
+            return dict(FRONT), {"promptTokenCount": 500, "candidatesTokenCount": 300}
+        title = re.search(r'Write the "(.+?)" section', text).group(1)
+        return dict(SECTION_ANSWERS.get(title, BASE_SECTION)), {"promptTokenCount": 1000, "candidatesTokenCount": 800}
 
 
-ANSWER = {
-    "verdict": "Hold", "confidence": "medium", "one_line": "Growth slower than promised; wait for the plant.",
-    "summary": "Revenue grew 9% against 15% guided.",
-    "for": [{"point": "Margins steady", "cite": "D2 p.2"}],
-    "against": [{"point": "Plant delayed", "cite": "D2 p.2; D1 p.7"}],
-    "guidance": [{"metric": "Revenue growth", "target": "15%", "period": "FY27", "said_in": "D1", "cite": "D1 p.6"}],
-    "promises": [{"promise": "Plant by Q3 FY27", "made_in": "D1", "due": "Q3 FY27", "status": "missed",
-                  "evidence": "Delayed to Q1 FY28", "cite": "D2 p.2"},
-                 {"promise": "15% growth", "made_in": "D1", "due": "FY27", "status": "too early", "evidence": "", "cite": "D2 p.2"}],
-    "red_flags": [{"area": "related party", "severity": "medium", "detail": "Rs 120 crore purchases from promoter firms", "cite": "D1 p.95"},
-                  {"area": "auditor", "severity": "low", "detail": "Emphasis of matter", "cite": "D1 p.300"}],
-    "numbers_vs_words": [], "segments": [], "outlook": {"demand": "steady"},
-    "tone": {"label": "cautious", "evidence": "hedged answers", "cite": "D2 p.2"},
-    "catalysts": [], "risks": [{"risk": "Tax demand", "cite": "D1 p.102"}], "watch_next": ["Plant date"], "missing": [],
+BASE_SECTION = {"analysis": "Revenue grew **9%** [D2 p.2] while margins held. " * 40,
+                "key_points": [{"point": "Margins steady", "cite": "D2 p.2"}],
+                "quotes": [{"quote": "we expect revenue growth of 15% in FY27 and margins of 18%", "cite": "D1 p.6"},
+                           {"quote": "revenue grew 9% and margin was 16%", "cite": "D2 p.1"},
+                           {"quote": "this sentence is not in any document at all anywhere", "cite": "D1 p.6"}]}
+SECTION_ANSWERS = {
+    "Guidance and management track record": {**BASE_SECTION,
+        "guidance": [{"metric": "Revenue growth", "target": "15%", "period": "FY27", "said_in": "D1", "cite": "D1 p.6"}],
+        "promises": [{"promise": "Plant by Q3 FY27", "made_in": "D1", "due": "Q3 FY27", "status": "missed",
+                      "evidence": "Delayed to Q1 FY28", "cite": "D2 p.2"},
+                     {"promise": "15% growth", "made_in": "D1", "due": "FY27", "status": "too early", "evidence": "", "cite": "D2 p.2"}]},
+    "Governance, related parties and audit": {**BASE_SECTION,
+        "red_flags": [{"area": "related party", "severity": "medium", "detail": "Rs 120 crore purchases from promoter firms", "cite": "D1 p.95"},
+                      {"area": "auditor", "severity": "bad", "detail": "Emphasis of matter", "cite": "D1 p.300"}]},
+    "Industry, outlook, catalysts and risks": {**BASE_SECTION, "outlook": {"demand": "steady"},
+        "tone": {"label": "cautious", "evidence": "hedged answers", "cite": "D2 p.2"},
+        "risks": [{"risk": "Tax demand", "trigger": "order", "cite": "D1 p.102"}]},
 }
+FRONT = {"verdict": "Hold", "confidence": "medium", "one_line": "Growth slower than promised; wait for the plant.",
+         "executive_summary": "Revenue grew 9% against 15% guided. " * 20,
+         "thesis": {"bull": {"case": "Plant ramps", "must_happen": "Q1 FY28 start", "signposts": "capex updates"}},
+         "for": [{"point": "Margins steady", "cite": "D2 p.2"}], "against": [{"point": "Plant delayed", "cite": "D2 p.2; D1 p.7"}],
+         "horizon": {"3m": "Range bound"}, "watch_next": ["Plant date"], "missing": []}
 
 
-def test_run_checks_cites_and_records_promises(st, monkeypatch):
+class Models:
+    """Stands in for the models list call."""
+    def get(self, url, headers=None, params=None, timeout=None):
+        class R:
+            status_code = 200
+            def json(self):
+                return {"models": [{"name": "models/gemini-9.1-pro", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.2-pro-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.0-pro", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.1-flash", "supportedGenerationMethods": ["generateContent"]}]}
+        return R()
+
+
+def test_run_writes_sections_checks_quotes_and_cites(st, monkeypatch):
     add_docs(st)
-    fake = FakeGemini(ANSWER)
+    fake = FakeGemini()
     monkeypatch.setattr(analyze.sources, "gemini_json", fake)
-    r = analyze.run(st, "ACME")
-    assert r["verdict"] == "hold" and r["confidence"] == "medium"
-    assert [d["kind"] for d in r["docs"]] == ["annual_report", "transcript"]     # oldest first: D1 annual, D2 call
-    assert "[p.6]" in fake.prompts[0] and "D1 p.6" not in fake.prompts[0].split("=== NUM")[1]
-    assert r["red_flags"][0]["area"] == "related_party"
-    assert r["unchecked_cites"] == 1                                               # p.300 was never sent
+    r = analyze.run(st, "ACME", http=Models(), sleep=lambda s: None)
+    assert r["version"] == 2 and r["verdict"] == "hold" and r["confidence"] == "medium"
+    assert fake.models[0] == "gemini-9.1-pro" and r["models_used"] == ["gemini-9.1-pro"]
+    assert len(r["sections"]) == len(analyze.SECTIONS) and r["calls"] == len(analyze.SECTIONS) + 1
+    assert [d["kind"] for d in r["docs"]] == ["annual_report", "transcript"]       # oldest first: D1 annual, D2 call
+    gov = next(p for p in fake.prompts if 'Write the "Governance' in p)
+    assert "[p.95]" in gov and "[p.20]" not in gov                                 # governance gets RPT pages, not the MD&A
+    biz = next(p for p in fake.prompts if 'Write the "Business' in p)
+    assert "[p.20]" in biz and "[p.95]" not in biz
+    q = next(s for s in r["sections"] if s["key"] == "business")["quotes"]
+    assert [x["status"] for x in q] == ["page", "nearby", "not_found"]           # p.1 quote is really on p.2
+    assert r["quotes_checked"]["verified"] >= 2 and r["quotes_checked"]["not_found"] >= 1
+    assert r["red_flags"][0]["area"] == "related_party" and r["red_flags"][1]["severity"] == "medium"
+    assert r["unchecked_cites"] >= 1                                               # p.300 was never sent
     assert r["promises"][1]["status"] == "too_early"
     assert r["promise_score"]["judged"] == 1 and r["promise_score"]["kept_pct"] == 0
+    assert r["tone"]["label"] == "cautious" and r["thesis"]["bull"]["case"] == "Plant ramps"
     assert store.latest(st, "ACME")["id"] == r["id"]
     # A second run passes the recorded guidance on as EARLIER, so promises survive deleted PDFs.
-    analyze.run(st, "ACME")
-    assert "Revenue growth" in fake.prompts[1].split("=== EARLIER ===")[1].split("===")[0]
+    analyze.run(st, "ACME", http=Models(), sleep=lambda s: None)
+    g = [p for p in fake.prompts if 'Write the "Guidance' in p][-1]
+    assert "Revenue growth" in g.split("=== EARLIER ===")[1].split("===")[0]
     assert analyze.brief(st, "ACME")["verdict"] == "hold"
+
+
+def test_pro_not_on_plan_falls_back_to_flash(st, monkeypatch):
+    add_docs(st)
+    fake = FakeGemini(refuse="gemini-9.1-pro")
+    monkeypatch.setattr(analyze.sources, "gemini_json", fake)
+    r = analyze.run(st, "ACME", http=Models(), sleep=lambda s: None)
+    assert fake.models[:3] == ["gemini-9.1-pro", "gemini-9.0-pro", "gemini-9.0-pro"]
+    assert r["models_used"] == ["gemini-9.0-pro"] and r["model_notes"]
+
+
+def test_candidates_order_and_override(st):
+    cfg = analyze.settings(st)
+    assert analyze.candidates(cfg, "k", http=Models()) == ["gemini-9.1-pro", "gemini-9.0-pro", cfg["fallback_model"]]
+    assert analyze.candidates({**cfg, "gemini_model": "my-model"}, "k", http=Models()) == ["my-model"]
+    assert analyze.candidates({**cfg, "prefer_pro": False}, "k", http=Models()) == [cfg["fallback_model"]]
+
+
+def test_research_pack(st):
+    from tradeos.deep import pack
+    add_docs(st)
+    name, text = pack.build(st, "ACME")
+    assert name.startswith("ACME-research-pack-") and name.endswith(".md")
+    assert "## Request" in text and "### D1" in text and "[p.20]" in text and "Guidance and management track record" in text
+    assert "pages 6-10" in text or "pages 6-" in text
+
+
+def test_numbers_tables(st):
+    import pandas as pd
+    from tradeos.data.store import Store
+    from tradeos.deep import numbers
+    rows = []
+    for y, rev, op, pat in ((2023, 1000, 180, 100), (2024, 1100, 200, 120), (2025, 1250, 210, 115), (2026, 1300, 200, 125)):
+        for item, v in (("revenue", rev), ("operating_profit", op), ("net_profit", pat)):
+            rows.append({"symbol": "ACME", "isin": "X", "endpoint": "income_yearly", "basis": "consolidated", "item": item,
+                         "period": pd.Timestamp(f"{y}-03-31"), "value": float(v)})
+    rows.append({"symbol": "ACME", "isin": "X", "endpoint": "income_yearly", "basis": "standalone", "item": "revenue",
+                 "period": pd.Timestamp("2026-03-31"), "value": 999.0})
+    Store(st.data_dir).write_table("upstox_facts", pd.DataFrame(rows))
+    t = numbers.tables(st, "ACME")["annual"]
+    assert t["columns"] == ["", "FY23", "FY24", "FY25", "FY26"]
+    body = {r[0]: r[1:] for r in t["rows"]}
+    assert body["Revenue"][-1] == 1300.0                         # consolidated preferred over standalone
+    assert body["Revenue growth YoY %"] == [None, 10.0, 13.6, 4.0]
+    assert body["Operating margin %"][0] == 18.0
+    assert "| Revenue | 1,000.0 |" in numbers.as_text(t)
 
 
 def test_run_needs_key_and_docs(st, monkeypatch):
@@ -161,7 +250,7 @@ def test_run_needs_key_and_docs(st, monkeypatch):
 def test_api_flow(st, monkeypatch):
     from fastapi.testclient import TestClient
     from tradeos.api import create_app
-    monkeypatch.setattr(analyze.sources, "gemini_json", FakeGemini(ANSWER))
+    monkeypatch.setattr(analyze.sources, "gemini_json", FakeGemini())
     c = TestClient(create_app(st))
     r = c.post("/api/deep/ACME/docs", files={"file": ("ar.pdf", make_pdf(annual_pages()), "application/pdf")}, data={"period": "FY26"})
     assert r.status_code == 200, r.text
@@ -171,8 +260,19 @@ def test_api_flow(st, monkeypatch):
     assert home["gemini_key"] and home["stocks"][0]["symbol"] == "ACME"
     s = c.get("/api/deep/ACME").json()
     assert s["plan"]["docs"][0]["label"] == "D1" and s["latest"] is None
-    rep = c.post("/api/deep/ACME/run").json()
-    assert c.get(f"/api/deep/ACME/reports/{rep['id']}").json()["verdict"] == "hold"
+    monkeypatch.setattr(analyze, "candidates", lambda cfg, key, http=None: ["gemini-test"])
+    job = c.post("/api/deep/ACME/run").json()
+    assert job["running"] or job["report_id"]
+    import time
+    for _ in range(50):
+        j = c.get("/api/deep/ACME").json()["job"]
+        if not j["running"]:
+            break
+        time.sleep(0.1)
+    assert j["error"] is None, j["error"]
+    assert c.get(f"/api/deep/ACME/reports/{j['report_id']}").json()["verdict"] == "hold"
+    pk = c.get("/api/deep/ACME/pack")
+    assert pk.status_code == 200 and "attachment" in pk.headers["content-disposition"] and "## Request" in pk.text
     assert c.post(f"/api/deep/ACME/docs/{doc['id']}", json={"period": "FY25"}).json()["period"] == "FY25"
     assert c.delete(f"/api/deep/ACME/docs/{doc['id']}").status_code == 200
     assert c.get("/api/deep/bad sym!").status_code == 400

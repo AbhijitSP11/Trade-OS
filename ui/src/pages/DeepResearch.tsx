@@ -5,7 +5,7 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { Selector } from '@astryxdesign/core/Selector'
-import { deepApi, type Cite, type DeepDoc, type DeepHome, type DeepKind, type DeepReport, type DeepStock } from '../deepApi'
+import { deepApi, type Cite, type DeepDoc, type DeepHome, type DeepKind, type DeepReport, type DeepSection, type DeepStock, type DTable, type Quote } from '../deepApi'
 import { Panel } from '../components/Panel'
 import { PageTabs } from '../components/PageTabs'
 import { useUrlState } from '../useUrlState'
@@ -105,30 +105,48 @@ function StockResearch({ symbol, home, onChange, onOpenStock }: { symbol: string
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>('report')
   const [shown, setShown] = useState<DeepReport | null>(null)
-  const [running, setRunning] = useState(false)
   const [runErr, setRunErr] = useState<string | null>(null)
-  const load = useCallback(async () => {
+  const timer = useRef<number | null>(null)
+  const lastJob = useRef<string | null>(null)
+  const load = useCallback(async function poll() {
     try {
       const d = await deepApi.stock(symbol)
-      setData(d); setError(null); setShown(d.latest)
+      setData(d); setError(null)
+      const j = d.job
+      if (timer.current) window.clearTimeout(timer.current)
+      if (j?.running) { timer.current = window.setTimeout(poll, 2000); return }
+      // A run just finished: show its report (or its error) once.
+      if (j && j.finished && lastJob.current !== j.finished) {
+        lastJob.current = j.finished
+        if (j.error) setRunErr(j.error)
+      }
+      setShown(d.latest)
       if (!d.latest && d.docs.length === 0) setView('docs')
     } catch (e) { setError(msg(e)) }
   }, [symbol])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load(); return () => { if (timer.current) window.clearTimeout(timer.current) } }, [load])
 
   if (error) return <Banner status="error" title={`Could not load ${symbol}`} description={error} collapsible={false} />
   if (!data) return <Skeleton height={300} />
 
+  const job = data.job
+  const busy = !!job?.running
   const run = async () => {
-    setRunning(true); setRunErr(null)
-    try { const r = await deepApi.run(symbol); await load(); setShown(r); setView('report'); onChange() }
-    catch (e) { setRunErr(msg(e)) } finally { setRunning(false) }
+    setRunErr(null)
+    try { await deepApi.run(symbol); setView('report'); await load(); onChange() } catch (e) { setRunErr(msg(e)) }
   }
-  const canRun = home.gemini_key && data.plan.docs.length > 0 && !running && !data.running
+  const canRun = home.gemini_key && data.plan.docs.length > 0 && !busy
   const runButton = (
-    <Button label={running || data.running ? 'Gemini is reading… (1-3 min)' : data.latest ? 'Write a new report' : 'Write the report'}
-            variant="primary" size="sm" isDisabled={!canRun} onClick={run}
-            tooltip={!home.gemini_key ? 'Needs GEMINI_API_KEY in .env' : data.plan.docs.length === 0 ? 'Add at least one PDF first' : `Sends about ${Math.round(data.plan.chars / 4000)}k tokens to ${home.model}`} />
+    <div className="flex flex-wrap items-center gap-2">
+      {data.docs.length > 0 && (
+        <a className="link text-sm font-medium" href={deepApi.packUrl(symbol)} download
+           title="One Markdown file with the brief, tables and pages: attach it in Claude on your own plan for the deepest write-up">Export research pack</a>
+      )}
+      <Button label={busy ? `Writing… ${job!.step}/${job!.total}` : data.latest ? 'Write a new report' : 'Write the report'}
+              variant="primary" size="sm" isDisabled={!canRun} onClick={run}
+              tooltip={!home.gemini_key ? 'Needs GEMINI_API_KEY in .env' : data.plan.docs.length === 0 ? 'Add at least one PDF first'
+                : `${home.prefer_pro ? 'Best Pro model your key allows, else ' : ''}${home.fallback_model}; one call per section, a few minutes`} />
+    </div>
   )
 
   return (
@@ -138,7 +156,19 @@ function StockResearch({ symbol, home, onChange, onOpenStock }: { symbol: string
                        { id: 'history', label: 'Past reports', count: data.reports.length }]}
                 end={runButton} />
       {runErr && <p className="callout is-bad">{runErr}</p>}
-      {view === 'report' && (shown ? <ReportView r={shown} symbol={symbol} onOpenStock={onOpenStock} />
+      {busy && view === 'report' && (
+        <Panel title="Writing the report">
+          <div className="space-y-2">
+            <div className="bar-track" role="progressbar" aria-valuemin={0} aria-valuemax={job!.total} aria-valuenow={job!.step}>
+              <div className="bar-fill" style={{ width: `${Math.round(100 * job!.step / Math.max(1, job!.total))}%`, background: "var(--color-accent)" }} />
+            </div>
+            <p className="text-sm">Step {job!.step} of {job!.total}: {job!.text}</p>
+            <p className="text-xs is-muted">One Gemini call per section, then the verdict. Usually 2-6 minutes; you can leave this page.</p>
+          </div>
+        </Panel>
+      )}
+      {view === 'report' && (shown ? (shown.version === 2 ? <ReportV2 r={shown} symbol={symbol} onOpenStock={onOpenStock} />
+        : <ReportView r={shown} symbol={symbol} onOpenStock={onOpenStock} />)
         : <Panel title={symbol}><p className="text-sm is-muted">{data.docs.length === 0
             ? 'No documents yet. Add the PDFs under Documents, then write the report.'
             : `${data.docs.length} document(s) ready. Press "Write the report" to have Gemini read them.`}</p></Panel>)}
@@ -417,5 +447,279 @@ function ReportView({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string;
         </div>
       </Panel>
     </div>
+  )
+}
+
+// ---- the analyst report (version 2) --------------------------------------------------------
+
+const SECTION_TABLES: Record<string, string[]> = { financials: ['annual', 'quarterly', 'valuation', 'peers'], governance: ['shareholding'] }
+const QUOTE: Record<Quote['status'], { label: string; tone: Tone; title: string }> = {
+  page: { label: 'Found on page', tone: 'green', title: 'The quote is in the PDF text of the cited page' },
+  nearby: { label: 'Found, other page', tone: 'yellow', title: 'The quote is in the document, but on a different page than cited' },
+  not_found: { label: 'Not found', tone: 'red', title: 'These words are not in the PDF text: treat the quote as unreliable' },
+  unchecked: { label: 'Not checked', tone: 'gray', title: 'Scanned PDF or no document cited, so it could not be checked' },
+}
+const SCENARIO: Record<'bull' | 'base' | 'bear', { label: string; tone: Tone }> = {
+  bull: { label: 'Bull case', tone: 'green' }, base: { label: 'Base case', tone: 'blue' }, bear: { label: 'Bear case', tone: 'red' },
+}
+const cell = (v: string | number | null) => v == null ? '–' : typeof v === 'number' ? v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : v
+
+function TableView({ t }: { t: DTable }) {
+  const neg = (v: unknown) => typeof v === 'number' && v < 0
+  return (
+    <div className="space-y-2">
+      <h4 className="text-sm font-semibold">{t.title}</h4>
+      <div className="table-scroll">
+        <table className="data-table min-w-[520px]">
+          <thead><tr>{t.columns.map((c, i) => <th key={i} className={i ? 'text-right' : ''}>{c}</th>)}</tr></thead>
+          <tbody>{t.rows.map((r, i) => (
+            <tr key={i}>{r.map((v, j) => <td key={j} className={j ? `text-right measured ${neg(v) ? 'is-bad' : ''}` : 'text-sm'}>{cell(v)}</td>)}</tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {t.peers && t.peers.rows.length > 0 && (
+        <div className="table-scroll">
+          <table className="data-table min-w-[520px]">
+            <thead><tr>{t.peers.columns.map((c, i) => <th key={i} className={i ? 'text-right' : ''}>{c}</th>)}</tr></thead>
+            <tbody>{t.peers.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={j ? 'text-right measured' : 'font-medium'}>{cell(v)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      )}
+      {t.note && <p className="text-xs is-muted">{t.note}</p>}
+    </div>
+  )
+}
+
+/** Gemini's prose: paragraphs, "### " headings, "- " bullets, **bold**, and [D2 p.41] citations as links. */
+function Prose({ text, cite }: { text: string; cite: (s: string) => React.ReactNode }) {
+  const inline = (line: string) => line.split(/(\*\*[^*]+\*\*|\[[^\[\]]{1,60}\])/g).map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**')) return <b key={i}>{part.slice(2, -2)}</b>
+    if (/^\[\s*(D\d|NUM|EARLIER|TABLE)/i.test(part)) return <span key={i}>{cite(part.slice(1, -1))}</span>
+    return <span key={i}>{part}</span>
+  })
+  const blocks: React.ReactNode[] = []
+  let list: string[] = []
+  const flush = () => { if (list.length) { blocks.push(<ul key={blocks.length} className="list-disc pl-5 space-y-1">{list.map((l, i) => <li key={i}>{inline(l)}</li>)}</ul>); list = [] } }
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line) { flush(); continue }
+    if (/^[-*•]\s+/.test(line)) { list.push(line.replace(/^[-*•]\s+/, '')); continue }
+    flush()
+    if (line.startsWith('#')) blocks.push(<h4 key={blocks.length} className="text-sm font-semibold pt-1">{line.replace(/^#+\s*/, '')}</h4>)
+    else blocks.push(<p key={blocks.length}>{inline(line)}</p>)
+  }
+  flush()
+  return <div className="text-sm leading-relaxed space-y-3 prose-report">{blocks}</div>
+}
+
+function ReportV2({ r, symbol, onOpenStock }: { r: DeepReport; symbol: string; onOpenStock: (s: string) => void }) {
+  const docsByLabel = Object.fromEntries(r.docs.map((d) => [d.label, d]))
+  const C = ({ c }: { c: Cite[] }) => <Cites c={c} symbol={symbol} r={r} />
+  // A citation written inside the prose: parse it the way the server does, so it links to the page.
+  const inlineCite = (s: string) => {
+    const cites: Cite[] = []
+    for (const m of s.matchAll(/(D\d{1,2})\s*,?\s*(?:p(?:age|g)?\.?\s*(\d{1,4}))?|(NUM|EARLIER|TABLES?)/gi)) {
+      if (m[3]) { cites.push({ label: m[3].toUpperCase().startsWith('TABLE') ? 'TABLES' : m[3].toUpperCase(), ok: true }); continue }
+      const d = docsByLabel[m[1].toUpperCase()]
+      const page = m[2] ? Number(m[2]) : null
+      cites.push({ label: m[1].toUpperCase(), doc_id: d?.id ?? null, page, ok: !!d })
+    }
+    return <C c={cites} />
+  }
+  const docName = (label: string) => {
+    const d = docsByLabel[label.trim()]
+    return d ? `${KIND_SHORT[d.kind]}${d.period ? ` ${d.period}` : ''}` : label === 'EARLIER' ? 'Earlier report' : label
+  }
+  const ps = r.promise_score
+  const q = r.quotes_checked
+  const sections = r.sections ?? []
+  const jump = (k: string) => document.getElementById(`sec-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  return (
+    <div className="space-y-5">
+      <section className="panel">
+        <header className="panel-head flex-wrap">
+          <div className="min-w-0">
+            <h2 className="panel-title">{r.context.company && r.context.company !== symbol ? `${r.context.company} (${symbol})` : symbol}
+              <button type="button" className="link text-sm font-normal ml-2" onClick={() => onOpenStock(symbol)}>Open stock page</button></h2>
+            <p className="text-sm is-muted">Research report · {day(r.created)} · {r.docs.length} document(s)
+              {r.context.close != null && ` · close ₹${r.context.close.toLocaleString('en-IN')} on ${r.context.date}`}
+              {r.context.rule_score != null && ` · your rule score ${Math.round(r.context.rule_score)}`}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Token label={VERDICT[r.verdict].label} color={VERDICT[r.verdict].tone} />
+            <span className="text-sm is-muted">{r.confidence} confidence</span>
+          </div>
+        </header>
+        <div className="panel-body space-y-4">
+          <p className="text-base font-medium">{r.one_line}</p>
+          <Prose text={r.executive_summary ?? ''} cite={inlineCite} />
+          <div className="flex flex-wrap gap-2">
+            <span className="stat-chip">Promises kept <b>{ps.kept_pct == null ? '–' : `${ps.kept_pct}%`}</b>{ps.judged ? ` of ${ps.judged}` : ''}</span>
+            <span className={`stat-chip ${r.red_flags.some((f) => f.severity === 'high') ? 'is-bad' : r.red_flags.length ? 'is-warn' : ''}`}>Red flags <b>{r.red_flags.length}</b></span>
+            {q && <span className={`stat-chip ${q.not_found ? 'is-warn' : ''}`} title="Quotes searched for in the PDF text">Quotes found in PDFs <b>{q.verified}/{q.total}</b></span>}
+            <span className="stat-chip">Tone <b>{r.tone.label}</b></span>
+          </div>
+          {r.unchecked_cites > 0 && <p className="callout is-warn">{r.unchecked_cites} reference(s), marked "?", point at pages Gemini was not given. Check those by hand.</p>}
+          {!r.had_numbers && <p className="callout">No Upstox data was stored for this stock, so there are no computed tables and promises were checked against the documents only. Run tradeos upstox-fund {symbol} first for a fuller report.</p>}
+          <p className="text-xs is-muted">Written by {(r.models_used ?? [r.model]).join(' then ')} in {r.calls ?? '?'} calls
+            {r.tokens?.in ? ` · ${Math.round((r.tokens.in ?? 0) / 1000)}k tokens read` : ''}. Gemini's reading of the documents, not advice.
+            Numbers in tables are computed by Trade OS. Click a page reference to open the PDF at that page.</p>
+          {(r.model_notes ?? []).map((n, i) => <p key={i} className="text-xs is-muted">Note: {n}</p>)}
+        </div>
+      </section>
+
+      <div className="flex flex-wrap gap-2" role="navigation" aria-label="Report sections">
+        <button type="button" className="filter-chip" onClick={() => jump('thesis')}>Thesis</button>
+        {sections.map((s) => <button key={s.key} type="button" className="filter-chip" onClick={() => jump(s.key)}>{s.title}</button>)}
+        <button type="button" className="filter-chip" onClick={() => jump('docs')}>Documents</button>
+      </div>
+
+      <section id="sec-thesis" className="panel scroll-mt-40">
+        <header className="panel-head"><h2 className="panel-title">Investment thesis</h2><span className="panel-note">Next 3 to 12 months</span></header>
+        <div className="panel-body space-y-4">
+          {r.thesis && (
+            <div className="grid gap-4 lg:grid-cols-3">
+              {(['bull', 'base', 'bear'] as const).map((k) => r.thesis![k]?.case ? (
+                <div key={k} className="space-y-2 text-sm">
+                  <Token size="sm" label={SCENARIO[k].label} color={SCENARIO[k].tone} />
+                  <p>{r.thesis![k].case}</p>
+                  {r.thesis![k].must_happen && <p><span className="is-muted">Must happen: </span>{r.thesis![k].must_happen}</p>}
+                  {r.thesis![k].signposts && <p><span className="is-muted">Signposts: </span>{r.thesis![k].signposts}</p>}
+                </div>) : null)}
+            </div>
+          )}
+          {r.horizon && Object.values(r.horizon).some(Boolean) && (
+            <dl className="grid gap-3 sm:grid-cols-3 text-sm">
+              {(['3m', '6m', '12m'] as const).map((k) => r.horizon![k] ? <div key={k}><dt className="is-muted">{k.replace('m', ' months')}</dt><dd>{r.horizon![k]}</dd></div> : null)}
+            </dl>
+          )}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div><h3 className="text-sm font-semibold mb-1">For</h3>{r.for.length ? <ul className="list-disc pl-5 text-sm space-y-1">{r.for.map((x, i) => <li key={i}>{x.point}<C c={x.cites} /></li>)}</ul> : <p className="text-sm is-muted">None given.</p>}</div>
+            <div><h3 className="text-sm font-semibold mb-1">Against</h3>{r.against.length ? <ul className="list-disc pl-5 text-sm space-y-1">{r.against.map((x, i) => <li key={i}>{x.point}<C c={x.cites} /></li>)}</ul> : <p className="text-sm is-muted">None given.</p>}</div>
+          </div>
+        </div>
+      </section>
+
+      {sections.map((s) => (
+        <section key={s.key} id={`sec-${s.key}`} className="panel scroll-mt-40">
+          <header className="panel-head flex-wrap">
+            <h2 className="panel-title">{s.title}</h2>
+            <span className={`panel-note ${s.words < s.min_words * 0.6 ? 'is-warn' : ''}`}
+                  title={`Asked for at least ${s.min_words} words`}>{s.words} words{s.words < s.min_words * 0.6 ? ' (shorter than asked: material may be thin)' : ''}</span>
+          </header>
+          <div className="panel-body space-y-5">
+            {(SECTION_TABLES[s.key] ?? []).map((k) => r.tables?.[k] ? <TableView key={k} t={r.tables[k]} /> : null)}
+            <Prose text={s.analysis} cite={inlineCite} />
+            {s.key_points.length > 0 && (
+              <div><h3 className="text-sm font-semibold mb-1">Key points</h3>
+                <ul className="list-disc pl-5 text-sm space-y-1">{s.key_points.map((k, i) => <li key={i}>{k.point}<C c={k.cites} /></li>)}</ul></div>
+            )}
+            <SectionExtras s={s} C={C} docName={docName} />
+            {s.quotes.length > 0 && (
+              <div className="space-y-2"><h3 className="text-sm font-semibold">In management's words</h3>
+                {s.quotes.map((x, i) => (
+                  <figure key={i} className="space-y-1">
+                    <blockquote className="quote">“{x.quote}”</blockquote>
+                    <figcaption className="flex flex-wrap items-center gap-2 text-xs">
+                      <C c={x.status === 'nearby' && x.page ? x.cites.map((c) => c.doc_id ? { ...c, page: x.page, ok: true } : c) : x.cites} />
+                      <span title={QUOTE[x.status].title}><Token size="sm" label={QUOTE[x.status].label + (x.status === 'nearby' && x.page ? ` (p.${x.page})` : '')} color={QUOTE[x.status].tone} /></span>
+                    </figcaption>
+                  </figure>))}
+              </div>
+            )}
+          </div>
+        </section>
+      ))}
+
+      {(r.watch_next.length > 0 || r.missing.length > 0) && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {r.watch_next.length > 0 && <Panel title="Check at the next results"><ul className="list-disc pl-5 text-sm space-y-1">{r.watch_next.map((w, i) => <li key={i}>{w}</li>)}</ul></Panel>}
+          {r.missing.length > 0 && <Panel title="Would have helped"><ul className="list-disc pl-5 text-sm space-y-1">{r.missing.map((w, i) => <li key={i}>{w}</li>)}</ul></Panel>}
+        </div>
+      )}
+
+      <section id="sec-docs" className="panel scroll-mt-40">
+        <header className="panel-head"><h2 className="panel-title">Documents read</h2></header>
+        <div className="table-scroll">
+          <table className="data-table min-w-[560px]">
+            <thead><tr><th>Ref</th><th>Document</th><th>Period</th><th className="text-right">Pages kept</th></tr></thead>
+            <tbody>{r.docs.map((d) => (
+              <tr key={d.label}><td className="font-medium">{d.label}</td>
+                <td className="text-sm"><a className="link" href={deepApi.fileUrl(symbol, d.id)} target="_blank" rel="noreferrer">{KIND_SHORT[d.kind]}</a>
+                  <span className="is-muted"> · {d.name}</span></td>
+                <td className="whitespace-nowrap text-sm">{d.period || '–'}</td>
+                <td className="text-right measured">{d.inline ? `all ${d.of_pages} (scanned)` : `${d.pages.length} of ${d.of_pages}`}{d.trimmed && ' (trimmed)'}</td></tr>))}</tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+type Row = Record<string, string> & { cite: string; cites: Cite[] }
+
+function SectionExtras({ s, C, docName }: { s: DeepSection; C: (p: { c: Cite[] }) => React.ReactNode; docName: (l: string) => string }) {
+  const list = (k: string) => (Array.isArray(s[k]) ? s[k] : []) as Row[]
+  const segs = list('segments'), nvw = list('numbers_vs_words'), guid = list('guidance'), prom = list('promises')
+  const flags = list('red_flags'), cats = list('catalysts'), risks = list('risks')
+  const outlook = (s.outlook ?? {}) as Record<string, string>
+  const tone = s.tone as (Row | undefined)
+  return (
+    <>
+      {segs.length > 0 && (
+        <div className="table-scroll"><table className="data-table min-w-[620px]">
+          <thead><tr><th>Segment</th><th>Revenue share</th><th>Profit share</th><th>Trend</th><th>Note</th></tr></thead>
+          <tbody>{segs.map((x, i) => <tr key={i}><td className="font-medium">{x.name}</td><td>{x.revenue_share || '–'}</td><td>{x.profit_share || '–'}</td>
+            <td className="text-sm">{x.trend}</td><td className="text-sm">{x.note}<C c={x.cites} /></td></tr>)}</tbody>
+        </table></div>
+      )}
+      {nvw.length > 0 && (
+        <div className="space-y-2"><h3 className="text-sm font-semibold">What management says versus the numbers</h3>
+          <ul className="space-y-2">{nvw.map((n, i) => (
+            <li key={i} className="text-sm"><Token size="sm" label={MATCH[n.match]?.label ?? n.match} color={MATCH[n.match]?.tone ?? 'gray'} />
+              <span className="ml-2">{n.claim}</span><span className="is-muted"> · numbers: </span>{n.numbers_say}<C c={n.cites} /></li>))}</ul></div>
+      )}
+      {guid.length > 0 && (
+        <div className="space-y-2"><h3 className="text-sm font-semibold">Guidance given</h3>
+          <div className="table-scroll"><table className="data-table min-w-[560px]">
+            <thead><tr><th>What</th><th>Target</th><th>For</th><th>Said in</th></tr></thead>
+            <tbody>{guid.map((g, i) => <tr key={i}><td className="text-sm">{g.metric}</td><td className="text-sm font-medium">{g.target}</td>
+              <td className="whitespace-nowrap text-sm">{g.period}</td><td className="text-sm whitespace-nowrap">{docName(g.said_in)}<C c={g.cites} /></td></tr>)}</tbody>
+          </table></div></div>
+      )}
+      {prom.length > 0 && (
+        <div className="space-y-2"><h3 className="text-sm font-semibold">Promises checked</h3>
+          <div className="table-scroll"><table className="data-table min-w-[720px]">
+            <thead><tr><th>Promise</th><th>Made in</th><th>Due</th><th>Result</th><th>Evidence</th></tr></thead>
+            <tbody>{prom.map((p, i) => {
+              const st = PROMISE[p.status as keyof typeof PROMISE] ?? PROMISE.unclear
+              return <tr key={i}><td className="text-sm">{p.promise}</td><td className="whitespace-nowrap text-sm">{docName(p.made_in)}</td>
+                <td className="whitespace-nowrap text-sm">{p.due}</td><td className="whitespace-nowrap"><Token size="sm" label={st.label} color={st.tone} /></td>
+                <td className="text-sm">{p.evidence}<C c={p.cites} /></td></tr>
+            })}</tbody>
+          </table></div></div>
+      )}
+      {s.key === 'governance' && (
+        <div className="space-y-2"><h3 className="text-sm font-semibold">Red flags</h3>
+          {flags.length === 0 ? <p className="text-sm is-muted">None found in the pages read.</p> : (
+            <ul className="space-y-2">{flags.map((f, i) => (
+              <li key={i} className="flex flex-wrap items-baseline gap-2 text-sm">
+                <Token size="sm" label={f.severity} color={SEVERITY[f.severity] ?? 'gray'} /><span className="font-medium">{words(f.area)}</span>
+                <span>{f.detail}<C c={f.cites} /></span></li>))}</ul>)}
+        </div>
+      )}
+      {Object.values(outlook).some((v) => v && typeof v === 'string') && (
+        <dl className="grid gap-3 sm:grid-cols-2 text-sm">{Object.entries(outlook).filter(([k, v]) => v && typeof v === 'string' && k !== 'cite').map(([k, v]) =>
+          <div key={k}><dt className="is-muted capitalize">{words(k)}</dt><dd>{v}</dd></div>)}</dl>
+      )}
+      {(cats.length > 0 || risks.length > 0) && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div><h3 className="text-sm font-semibold mb-1">Catalysts</h3>{cats.length ? <ul className="list-disc pl-5 text-sm space-y-1">{cats.map((c, i) => <li key={i}>{c.event}{c.when && <span className="is-muted"> · {c.when}</span>}<C c={c.cites} /></li>)}</ul> : <p className="text-sm is-muted">None given.</p>}</div>
+          <div><h3 className="text-sm font-semibold mb-1">Risks</h3>{risks.length ? <ul className="list-disc pl-5 text-sm space-y-1">{risks.map((x, i) => <li key={i}>{x.risk}{x.trigger && <span className="is-muted"> · trigger: {x.trigger}</span>}<C c={x.cites} /></li>)}</ul> : <p className="text-sm is-muted">None given.</p>}</div>
+        </div>
+      )}
+      {tone?.label && <p className="text-sm"><span className="is-muted">Management tone: </span><b>{tone.label}</b>{tone.evidence && ` · ${tone.evidence}`}<C c={tone.cites ?? []} /></p>}
+    </>
   )
 }

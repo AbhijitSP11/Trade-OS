@@ -50,7 +50,7 @@ def register(app: FastAPI, st: Settings) -> None:
         cfg = analyze.settings(st)
         return {"stocks": store.researched(st), "kinds": [{"id": k, "label": v} for k, v in pdftext.KINDS.items()],
                 "guide": GUIDE, "gemini_key": bool(os.environ.get("GEMINI_API_KEY")), "model": cfg["gemini_model"],
-                "running": sorted(analyze._running)}
+                "running": sorted(analyze._running), "prefer_pro": cfg["prefer_pro"], "fallback_model": cfg["fallback_model"]}
 
     @app.get("/api/deep/{symbol}")
     def deep_stock(symbol: str):
@@ -58,6 +58,7 @@ def register(app: FastAPI, st: Settings) -> None:
         pl = _call(analyze.plan, st, sym)
         last = store.latest(st, sym)
         return {"symbol": sym, "docs": store.docs(st, sym), "reports": store.reports(st, sym), "latest": last,
+                "job": analyze.job(sym),
                 "plan": {"docs": [{k: d[k] for k in ("label", "id", "pages", "chars", "inline", "trimmed")} for d in pl["docs"]],
                          "skipped": pl["skipped"], "chars": pl["chars"]},
                 "running": sym in analyze._running}
@@ -84,7 +85,22 @@ def register(app: FastAPI, st: Settings) -> None:
 
     @app.post("/api/deep/{symbol}/run")
     def deep_run(symbol: str):
-        return _call(analyze.run, st, symbol)
+        """Starts the report in the background (several Gemini calls, a few minutes); poll /api/deep/{symbol}."""
+        import os
+        sym = _call(store.check_symbol, symbol)
+        if not os.environ.get("GEMINI_API_KEY"):
+            raise HTTPException(400, "GEMINI_API_KEY not set in .env: add the free key from AI Studio (the YouTube page uses the same one)")
+        if not _call(analyze.plan, st, sym)["docs"]:
+            raise HTTPException(400, "no documents to read yet: add at least one PDF")
+        return _call(analyze.start, st, sym)
+
+    @app.get("/api/deep/{symbol}/pack")
+    def deep_pack(symbol: str):
+        from fastapi.responses import Response
+        from .deep import pack
+        name, text = _call(pack.build, st, symbol)
+        return Response(text, media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/api/deep/{symbol}/reports/{rid}")
     def deep_report(symbol: str, rid: str):
