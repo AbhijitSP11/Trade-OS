@@ -408,6 +408,69 @@ def cmd_pattern(st: Settings, args) -> None:
     print(json.dumps({"cards": cards(st), "matches_today": match_patterns(st)}, indent=1))
 
 
+def cmd_patterns(st: Settings, args) -> None:
+    """The quarterly review: scorecards, Claude's calibration, live score bands, Claude vs rules,
+    hits and misses, and pattern cards with their proof. --prove ID tests one card on history."""
+    import json
+    if args.prove:
+        from .journal.changes import PatternError
+        from .journal.prove import prove
+        try:
+            r = prove(st, args.prove, start=args.start, end=args.to, demo=args.demo, use_holdout=_confirm_holdout(st, args),
+                      step=args.step, progress=lambda m: print(f"  {m}", flush=True))
+        except (PatternError, runs.SetupError) as e:
+            sys.exit(str(e))
+        _print_proof(r)
+        return
+    from .journal.insights import quarterly_review
+    q = quarterly_review(st)
+    if args.json:
+        print(json.dumps(q, indent=1, default=str))
+        return
+    f = lambda v, d=1, s=True: "-" if v is None else (f"{v:+.{d}f}" if s else f"{v:.{d}f}")
+    print(f"Journal: {q['signals']} signals, {q['graded']} horizon grades done.")
+    for c in q["scorecard"]:
+        print(f"  {c['source']} {c['horizon']}: {c['graded']} graded, calls right {f(c['call_correct_pct'], 0, False)}%, "
+              f"avg vs index {f(c['avg_excess_pct'])}%, Brier {f(c['brier'], 3, False)}")
+    cal = q["calibration"]
+    print(f"\nIs Claude calibrated? {cal['verdict']}")
+    for b in cal["buckets"]:
+        print(f"  says {b['bucket']:<8} {b['graded']:>3} graded, right {b['actual_pct']:.0f}%" + ("  (too few)" if b["too_few"] else ""))
+    print("\nDid higher rule scores do better? (live journal; run tradeos rulebook-test for years of history)")
+    for b in q["score_bands"]["bands"]:
+        print(f"  {b['horizon']} score {b['band']:<7} {b['graded']:>3} graded, avg vs index {f(b['avg_excess_pct'])}%, "
+              f"beat {f(b['beat_pct'], 0, False)}%" + ("  (too few)" if b["too_few"] else ""))
+    print("\nClaude vs your rules")
+    for g in q["agreement"]["groups"]:
+        print(f"  {g['horizon']} Claude {g['claude']:<5} / rules {g['rules']:<13} {g['graded']:>3} graded, "
+              f"avg vs index {f(g['avg_excess_pct'])}%")
+    for d in q["agreement"]["disagreements"]:
+        print(f"  {d['horizon']} when they disagreed ({d['graded']}): Claude right {f(d['claude_right_pct'], 0, False)}%, "
+              f"rules right {f(d['rules_right_pct'], 0, False)}%")
+    print(f"\nHits and misses to review: {len(q['events'])} (details: tradeos review)")
+    print(f"Pattern cards: {len(q['cards'])}")
+    for c in q["cards"]:
+        p = c.get("proof") or {}
+        print(f"  {c['id']}: {c['name']} - {p.get('verdict', 'not tested')}" + (f" ({p.get('reason')})" if p.get("reason") else ""))
+    for m in q["matches_today"]:
+        print(f"  match today: {m['symbol']} shows '{m['name']}'{'' if m['proven'] else ' (not proven)'}")
+    print(f"\n{q['note']}")
+
+
+def _print_proof(r: dict) -> None:
+    print(f"\nPattern card {r['card']}: {r['verdict'].upper()}")
+    print(f"  {r.get('reason', '')}")
+    if r.get("matches"):
+        print(f"  {r['matches']} matches in {r.get('stocks_matched')} stocks, {r.get('start')} to {r.get('end')}"
+              + (f", {r['left_out']} left out (the card came from it)" if r.get("left_out") else ""))
+    for h, x in (r.get("horizons") or {}).items():
+        fmt = lambda v: "-" if v is None else f"{v:+.1f}"
+        print(f"  after {h}: matches {fmt(x['avg_excess'])}% vs index (beat {x['beat_pct'] or 0:.0f}%), "
+              f"an average day {fmt(x['base_avg_excess'])}%, t {fmt(x['t_stat'])}")
+    for n in r.get("notes", []):
+        print(f"  note: {n}")
+
+
 def cmd_news(st: Settings, args) -> None:
     from .news.store import fetch_news, news_view
     if args.fetch:
@@ -1246,6 +1309,13 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("symbol", nargs="?"); s.add_argument("start", nargs="?"); s.add_argument("end", nargs="?")
     s = sub.add_parser("pattern", help="list pattern cards and today's matches, or save a card (--file)")
     s.add_argument("--file")
+    s = sub.add_parser("patterns", help="quarterly review: calibration, score bands, Claude vs rules, pattern cards; --prove ID tests a card")
+    s.add_argument("--prove", metavar="CARD_ID", help="test one pattern card on past prices and save the result on it")
+    s.add_argument("--start", default="2016-01-01"); s.add_argument("--to", default=None)
+    s.add_argument("--step", type=int, default=5, help="sessions between sampled days (default 5)")
+    s.add_argument("--demo", action="store_true", help="test on synthetic data (not saved)")
+    s.add_argument("--holdout", action="store_true", help="include the held-back period (logged)")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("news", help="recent headlines for watched stocks (or one), with sentiment")
     s.add_argument("symbol", nargs="?"); s.add_argument("--fetch", action="store_true")
     s.add_argument("--days", type=int, default=7); s.add_argument("--top", type=int, default=40)
@@ -1343,7 +1413,7 @@ def main(argv: list[str] | None = None) -> None:
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
         "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "signal": cmd_signal, "journal": cmd_journal,
-        "review": cmd_review, "pattern": cmd_pattern, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "review": cmd_review, "pattern": cmd_pattern, "patterns": cmd_patterns, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,

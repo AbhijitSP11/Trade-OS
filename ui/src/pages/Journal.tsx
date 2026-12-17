@@ -9,7 +9,7 @@ import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { api, type Grade, type JournalData, type NewsData, type ReviewEvent, type ScoreRow, type Signal } from '../api'
+import { api, type Grade, type JournalData, type JournalInsights, type NewsData, type PatternCard, type PatternProof, type ReviewEvent, type ScoreRow, type Signal } from '../api'
 import { Panel } from '../components/Panel'
 import { pct, signClass } from '../format'
 
@@ -56,6 +56,7 @@ export function Journal({ onOpenStock, onSetup }: { onOpenStock: (s: string) => 
         <>
           <Scorecard rows={data.scorecard} keyName="source" title="Scorecard by source" />
           {data.by_author.some((r) => r.author) && <Scorecard rows={data.by_author.filter((r) => r.author)} keyName="author" title="Scorecard by channel or author" />}
+          <Insights />
           <Panel title="Signals" note="Newest first. Each horizon is graded once its trading days have passed; until then it shows the result so far." bodyClassName="p-2">
             <SignalTable rows={rows} onOpenStock={onOpenStock} />
           </Panel>
@@ -63,7 +64,7 @@ export function Journal({ onOpenStock, onSetup }: { onOpenStock: (s: string) => 
         </>
       )}
 
-      <Patterns data={data} onOpenStock={onOpenStock} onSetup={onSetup} />
+      <Patterns data={data} onOpenStock={onOpenStock} onSetup={onSetup} onProved={() => api.journal().then(setData).catch(() => {})} />
       <NewsPanel />
 
       <p className="footnote">
@@ -184,23 +185,103 @@ function Events({ events, onOpenStock, onSetup }: { events: ReviewEvent[]; onOpe
   )
 }
 
-function Patterns({ data, onOpenStock, onSetup }: { data: JournalData; onOpenStock: (s: string) => void; onSetup?: (symbol: string, start: string, end: string) => void }) {
+const PROOF_TOKEN: Record<PatternProof['verdict'], 'green' | 'yellow' | 'red' | 'gray'> = {
+  proven: 'green', weak: 'yellow', unstable: 'yellow', 'too few': 'gray', 'no edge': 'red', untestable: 'gray', 'no data': 'gray',
+}
+
+function Patterns({ data, onOpenStock, onProved, onSetup }: { data: JournalData; onOpenStock: (s: string) => void; onProved: () => void; onSetup?: (symbol: string, start: string, end: string) => void }) {
+  const [job, setJob] = useState<{ card: string; message: string } | null>(null)
+  const [err, setErr] = useState<string | null>(null)
   if (data.patterns.length === 0) return null
+
+  const prove = async (p: PatternCard) => {
+    setErr(null); setJob({ card: p.id, message: 'starting' })
+    try {
+      await api.provePattern(p.id)
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1500))
+        const s = await api.proveStatus()
+        if (!s.running) { if (s.error) setErr(s.error); break }
+        setJob({ card: p.id, message: s.message })
+      }
+      onProved()
+    } catch (e) { setErr(String(e)) } finally { setJob(null) }
+  }
+
   return (
-    <Panel title={`Pattern cards (${data.patterns.length})`} note="Saved from reviews with /patterns or the Patterns tab. Checked every evening on the whole Nifty 500; matches are leads until a backtest proves the pattern.">
-      <div className="space-y-3 text-sm">
+    <Panel title={`Pattern cards (${data.patterns.length})`} note="Saved from reviews with /patterns or the Patterns tab. Checked every evening on the whole Nifty 500; a match is a lead until the card is tested on past prices and comes out proven.">
+      {err && <Banner status="error" title="The test did not finish" description={err} collapsible={false} />}
+      <div className="space-y-4 text-sm">
         {data.patterns.map((p) => {
           const m = data.matches.filter((x) => x.pattern === p.id)
+          const pr = p.proof
+          const h = pr?.horizons?.['63d']
           return (
             <div key={p.id}>
-              <p><span className="font-medium">{p.name}</span> {!p.proven && <Token label="Not proven" size="sm" color="gray" />}
-                {onSetup && <>{' '}<button type="button" className="link" onClick={() => onSetup(`card:${p.id}`, '', '')}>Scan and track record</button></>}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{p.name}</span>
+                {pr ? <Token label={pr.verdict === 'proven' ? 'Proven' : pr.verdict} size="sm" color={PROOF_TOKEN[pr.verdict] ?? 'gray'} />
+                  : <Token label="Not tested" size="sm" color="gray" />}
+                <Button label={job?.card === p.id ? `Testing… ${job.message}` : pr ? 'Test again' : 'Test on history'} size="sm" variant="secondary"
+                        isDisabled={job != null} onClick={() => prove(p)} />
+                {onSetup && <Button label="Scan and track record" size="sm" variant="secondary" onClick={() => onSetup(`card:${p.id}`, '', '')} />}
+              </div>
               <p className="is-muted measured">within {p.window_sessions} sessions: {p.conditions.map((c) => `${c.field} ${c.change.replace('_', ' ')}${c.value != null ? ` ${c.value}` : ''}`).join(' · ')}</p>
+              {pr && (
+                <p>
+                  {pr.reason}
+                  {h && h.n > 0 && <span className="measured is-muted"> {pr.matches} past matches: {pct(h.avg_excess, 1, true)} vs Nifty after 63 sessions, an average day {pct(h.base_avg_excess, 1, true)}.</span>}
+                  <span className="is-muted text-xs"> Tested {fmtDate(pr.tested_at.slice(0, 10))}.</span>
+                </p>
+              )}
               <p>Matching today: {m.length === 0 ? <span className="is-muted">none</span> : m.map((x, i) => (
                 <span key={x.symbol}>{i > 0 && ', '}<button type="button" className={`hover:underline${x.watched ? ' font-medium' : ''}`} title={x.watched ? 'On your watchlist' : undefined} onClick={() => onOpenStock(x.symbol)}>{x.symbol}</button></span>))}</p>
             </div>
           )
         })}
+      </div>
+    </Panel>
+  )
+}
+
+function Insights() {
+  const [d, setD] = useState<JournalInsights | null>(null)
+  const [hz, setHz] = useState('3m')
+  useEffect(() => { api.journalInsights().then(setD).catch(() => setD(null)) }, [])
+  if (!d) return null
+  const few = (n: boolean) => n && <span className="is-muted text-xs"> (too few)</span>
+  const bands = d.score_bands.bands.filter((b) => b.horizon === hz)
+  const groups = d.agreement.groups.filter((g) => g.horizon === hz)
+  const dis = d.agreement.disagreements.find((x) => x.horizon === hz)
+  return (
+    <Panel title="What the graded journal says" note="Live results only. Under 10 graded forecasts in a row is too few to trust; the rulebook backtest gives years of history.">
+      <div className="flex gap-1 pb-3">
+        {['3m', '6m', '1y'].map((h) => <Button key={h} label={h} size="sm" variant={h === hz ? 'primary' : 'secondary'} onClick={() => setHz(h)} />)}
+      </div>
+      <div className="grid gap-6 text-sm lg:grid-cols-3">
+        <div>
+          <h3 className="font-medium pb-1">Is Claude calibrated?</h3>
+          <p className="pb-2">{d.calibration.verdict}</p>
+          {d.calibration.buckets.map((b) => (
+            <p key={b.bucket} className="measured">Says {b.bucket}: right {b.actual_pct.toFixed(0)}% of {b.graded}{few(b.too_few)}</p>
+          ))}
+          <p className="is-muted text-xs pt-1">All horizons together. Well calibrated means right about 80% of the time when it says 80%.</p>
+        </div>
+        <div>
+          <h3 className="font-medium pb-1">Did higher rule scores do better?</h3>
+          {bands.length === 0 ? <p className="is-muted">No graded results at {hz} yet.</p> : bands.map((b) => (
+            <p key={b.band} className="measured">Score {b.band}: {signed(b.avg_excess_pct)} vs Nifty, beat {rate(b.beat_pct)} of {b.graded}{few(b.too_few)}</p>
+          ))}
+        </div>
+        <div>
+          <h3 className="font-medium pb-1">Claude vs your rules</h3>
+          {groups.length === 0 ? <p className="is-muted">No graded Claude signals at {hz} yet.</p> : groups.map((g) => (
+            <p key={`${g.claude}-${g.rules}`} className="measured">
+              Claude {g.claude} / rules {g.rules}{g.agree ? '' : ' (differ)'}: {signed(g.avg_excess_pct)} vs Nifty, {g.graded}{few(g.too_few)}
+            </p>
+          ))}
+          {dis && <p className="pt-1">When they differed ({dis.graded}): Claude right {rate(dis.claude_right_pct)}, rules right {rate(dis.rules_right_pct)}{few(dis.too_few)}</p>}
+        </div>
       </div>
     </Panel>
   )

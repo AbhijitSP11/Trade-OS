@@ -212,6 +212,10 @@ def watchlist_view(st: Settings) -> dict:
     if scr is not None and not scr.empty:
         df = df.merge(scr[["symbol", "company", "sector"]], on="symbol", how="left")
     df["vs_bench_pct"] = df["since_added_pct"] - df["bench_since_added_pct"]
+    # Claude's newest signal beside the rule verdict. It never changes the score.
+    from ..journal.insights import latest_signals
+    sigs = latest_signals(st)
+    df["claude"] = [sigs.get(s) for s in df["symbol"]]
     act = df[df["status"] == "active"].sort_values("score", ascending=False, na_position="last")
     arc = df[df["status"] == "archived"].sort_values("archived_date", ascending=False)
     date = None if daily.empty else str(daily["date"].max().date())
@@ -235,4 +239,6 @@ def stock_detail(st: Settings, symbol: str) -> dict:
     hist = [] if daily.empty else [{**r, "date": str(pd.Timestamp(r["date"]).date())}
                                     for r in daily.sort_values("date").to_dict(orient="records")]
     wl = _read(store)
-    return {**s, "history": hist, "entries": _records(wl[wl["symbol"] == symbol])}
+    from ..journal.insights import latest_signals
+    return {**s, "history": hist, "entries": _records(wl[wl["symbol"] == symbol]),
+            "claude": latest_signals(st).get(symbol)}
