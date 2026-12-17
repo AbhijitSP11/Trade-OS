@@ -14,7 +14,7 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { NewsList } from './Journal'
 import { RulebookTest } from './RulebookTest'
-import { api, type NewsData, type CheckRow, type RulesResponse, type StockScore, type Verdict, type WatchlistData, type WatchRow } from '../api'
+import { api, type NewsData, type CheckRow, type RulesResponse, type StockScore, type Verdict, type WatchlistData, type WatchRow, type ClaudeSignal } from '../api'
 import { Panel } from '../components/Panel'
 import { pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
@@ -25,6 +25,11 @@ const VERDICT_TOKEN: Record<string, 'green' | 'yellow' | 'red' | 'gray'> = { 'Bu
 const STATUS_TOKEN: Record<string, 'green' | 'red' | 'gray' | 'yellow'> = { pass: 'green', clear: 'green', fail: 'red', hit: 'red', missing: 'gray' }
 const STATUS_LABEL: Record<string, string> = { pass: 'Pass', clear: 'Clear', fail: 'Fail', hit: 'Hit', missing: 'No data' }
 const signed = (v: number | null | undefined, d = 1) => <span className={`measured ${signClass(v)}`}>{pct(v, d, true)}</span>
+const CALL_TOKEN: Record<string, 'green' | 'yellow' | 'red'> = { Buy: 'green', Hold: 'yellow', Avoid: 'red', Sell: 'red' }
+const RULE_CALL: Record<string, string> = { 'Buy candidate': 'Buy', Watch: 'Hold', 'Not worth it': 'Avoid' }
+const claudeTip = (c: ClaudeSignal) => [`Claude ${c.call} on ${c.date} at ${c.price.toFixed(2)}`,
+  c.entry != null ? `entry ${c.entry.toFixed(2)}` : '', c.stop != null ? `stop ${c.stop.toFixed(2)}` : '', c.target != null ? `target ${c.target.toFixed(2)}` : '',
+  c.return_pct != null ? `${c.status === 'open' ? 'so far' : c.horizon} ${pct(c.return_pct, 1, true)}` : ''].filter(Boolean).join(' · ')
 const show = (v: unknown) => (v == null ? '–' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v))
 
 export function Watchlist({ onOpenStock }: { onOpenStock: (s: string) => void }) {
@@ -163,6 +168,17 @@ function WatchTable({ rows, selected, onSelect, onOpenStock }: { rows: WatchRow[
         <div className="text-xs is-muted truncate">{r.company || r.sector || ''}</div>
       </div>) },
     { key: 'verdict', header: 'Verdict', width: pixel(118), sortable: true, renderCell: (r) => <Token label={r.verdict ?? '–'} size="sm" color={VERDICT_TOKEN[r.verdict ?? ''] ?? 'gray'} /> },
+    { key: 'claude', header: 'Claude', width: pixel(96), renderCell: (r) => {
+      const c = r.claude
+      if (!c) return <span className="is-muted text-xs" title="No forecast yet: run /predict SYMBOL in Claude Code">–</span>
+      const differs = r.verdict != null && RULE_CALL[r.verdict] !== c.call
+      return (
+        <span className="flex items-center gap-1" title={claudeTip(c) + (differs ? ' · differs from your rules' : '')}>
+          <Token label={c.call} size="sm" color={CALL_TOKEN[c.call]} />
+          {c.first_hit && <span className={`text-xs ${c.first_hit === 'target' ? 'is-ok' : 'is-bad'}`}>{c.first_hit === 'target' ? 'hit' : 'stop'}</span>}
+          {differs && !c.first_hit && <span className="text-xs is-muted">≠</span>}
+        </span>)
+    } },
     { key: 'score', header: 'Score', width: pixel(120), sortable: true, renderCell: (r) => (
       <span title={r.incomplete ? `${show(r.score_if_complete)} if the missing data passed` : undefined}>
         <BarCell value={r.score} tone={r.verdict === 'Buy candidate' ? 'ok' : r.verdict === 'Watch' ? 'warn' : 'bad'} />
@@ -177,6 +193,26 @@ function WatchTable({ rows, selected, onSelect, onOpenStock }: { rows: WatchRow[
       <Button label={selected === r.symbol ? 'Open' : 'Details'} size="sm" variant={selected === r.symbol ? 'primary' : 'secondary'} onClick={() => onSelect(r.symbol)} />) },
   ], [onOpenStock, onSelect, selected])
   return <Table data={sortedData} columns={cols} idKey="entry_id" density="compact" verticalAlign="middle" hasHover plugins={{ sortable }} />
+}
+
+/** Claude's newest locked signal beside the rule verdict. Separate from the score: it never changes it. */
+function ClaudeLine({ c, verdict }: { c: ClaudeSignal | null; verdict: Verdict }) {
+  if (!c) {
+    return <p className="pb-3 text-sm is-muted">No Claude forecast yet. Run <code>/predict SYMBOL</code> in Claude Code to lock one; it is graded at 3, 6 and 12 months.</p>
+  }
+  const differs = RULE_CALL[verdict] !== c.call
+  const num = (v: number | null) => (v == null ? '–' : v.toFixed(2))
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-3 text-sm">
+      <span className="is-muted">Claude's signal</span>
+      <Token label={c.call} size="sm" color={CALL_TOKEN[c.call]} />
+      <span className="measured">on {fmtDate(c.date)} at {c.price.toFixed(2)} · entry {num(c.entry)} · stop {num(c.stop)} · target {num(c.target)}</span>
+      {c.return_pct != null && <span className="measured">{c.status === 'open' ? 'so far' : c.horizon} {signed(c.return_pct)}{c.excess_pct != null && <> ({signed(c.excess_pct)} vs Nifty)</>}</span>}
+      {c.first_hit && <Token label={c.first_hit === 'target' ? 'Target hit' : 'Stop hit'} size="sm" color={c.first_hit === 'target' ? 'green' : 'red'} />}
+      {differs && <span className="is-muted">Differs from your rules ({verdict}).</span>}
+      <span className="is-muted text-xs">Graded in the Journal; never changes the score.</span>
+    </div>
+  )
 }
 
 function Breakdown({ symbol, onClose, onDropped, onOpenStock }: { symbol: string; onClose: () => void; onDropped: () => void; onOpenStock: (s: string) => void }) {
@@ -205,6 +241,7 @@ function Breakdown({ symbol, onClose, onDropped, onOpenStock }: { symbol: string
           <Button label="Close" size="sm" variant="secondary" onClick={onClose} />
         </span>
       </div>
+      <ClaudeLine c={d.claude ?? null} verdict={d.verdict} />
       <div className="grid gap-4 lg:grid-cols-2">
         <CheckTable title="Filters" rows={d.breakdown.filters} />
         <CheckTable title="Disqualifiers" rows={d.breakdown.disqualifiers} />

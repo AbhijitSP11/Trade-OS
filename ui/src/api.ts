@@ -376,6 +376,15 @@ export interface WatchRow extends Record<string, unknown> {
   score_if_complete: number | null; verdict: Verdict | null; reason: string | null; incomplete: boolean | null
   rulebook: string | null; score_change_5d: number | null; days_on_list: number; since_added_pct: number | null
   bench_since_added_pct: number | null; vs_bench_pct: number | null; company?: string | null; sector?: string | null
+  claude?: ClaudeSignal | null
+}
+/** Claude's newest locked signal for a stock, with its grade so far. Shown beside the rule verdict; never changes the score. */
+export type ClaudeSignal = {
+  signal_id: string; date: string; call: 'Buy' | 'Hold' | 'Avoid' | 'Sell'; price: number
+  entry: number | null; stop: number | null; target: number | null
+  rule_verdict_then: Verdict | null; rule_score_then: number | null
+  status: 'open' | 'graded' | null; horizon: string | null; return_pct: number | null; excess_pct: number | null
+  first_hit: 'target' | 'stop' | null
 }
 export type WatchlistData = { date: string | null; rulebook: Rulebook; benchmark: string | null; active: WatchRow[]; archived: WatchRow[] }
 export type CheckRow = { id: string; label: string; rule: string; value: unknown; status: 'pass' | 'fail' | 'missing' | 'hit' | 'clear'; group?: string; points?: number; earned?: number }
@@ -384,6 +393,7 @@ export type StockScore = {
   verdict: Verdict; reason: string; passes_filters: boolean; incomplete: boolean; disqualified: boolean; rulebook: string
   breakdown: { filters: CheckRow[]; scores: CheckRow[]; disqualifiers: CheckRow[]; missing: string[] }
   history: { date: string; entry_id: string; score: number; verdict: Verdict; rulebook: string }[]
+  claude?: ClaudeSignal | null
 }
 
 export type Forecast = { return_range: [number, number] | null; benchmark_range: [number, number] | null; beat_benchmark: boolean | null; confidence: number | null }
@@ -402,7 +412,19 @@ export type ScoreRow = { source?: string; author?: string; horizon: string; grad
   beat_correct_pct: number | null; avg_return_pct: number | null; avg_excess_pct: number | null; brier: number | null; target_first: number; stop_first: number }
 export type Change = { field: string; before: unknown; after: unknown; change: string; change_pct?: number | null; delta?: number }
 export type ReviewEvent = { signal_id: string; symbol: string; signal_date: string; event: string; event_date: string; changes: Change[]; note: string }
-export type PatternCard = { id: string; name: string; description: string; window_sessions: number; conditions: { field: string; change: string; value: unknown }[]; from_signal: string; proven: boolean }
+export type PatternProof = { verdict: 'proven' | 'weak' | 'unstable' | 'no edge' | 'too few' | 'untestable' | 'no data'; reason: string
+  matches: number; stocks_matched?: number; start?: string; end?: string; tested_at: string; used_holdout?: boolean; untestable_fields?: string[]
+  horizons?: Record<string, { n: number; avg_excess: number | null; beat_pct: number | null; base_avg_excess: number | null; base_beat_pct: number | null; t_stat: number | null }> }
+export type PatternCard = { id: string; name: string; description: string; window_sessions: number; conditions: { field: string; change: string; value: unknown }[]; from_signal: string; proven: boolean; proof?: PatternProof }
+export type ProveJob = { running: boolean; message: string; card: string | null; result: (PatternProof & { card: string }) | null; error: string | null }
+type Outcome = { graded: number; avg_return_pct: number | null; avg_excess_pct: number | null; beat_pct: number | null; too_few: boolean }
+export type JournalInsights = {
+  calibration: { graded: number; stated_pct: number | null; actual_pct: number | null; gap: number | null; verdict: string
+    buckets: { bucket: string; graded: number; stated_pct: number; actual_pct: number; gap: number; too_few: boolean }[] }
+  score_bands: { bands: (Outcome & { horizon: string; band: string })[]; verdicts: (Outcome & { horizon: string; verdict: string })[] }
+  agreement: { groups: (Outcome & { horizon: string; claude: string; rules: string; agree: boolean })[]
+    disagreements: { horizon: string; graded: number; claude_right_pct: number | null; rules_right_pct: number | null; too_few: boolean }[] }
+}
 export type PatternMatch = { symbol: string; pattern: string; name: string; date: string; since: string; proven: boolean }
 export type JournalData = { signals: Signal[]; grades: Grade[]; scorecard: ScoreRow[]; by_author: ScoreRow[]; tampered: string[]
   events: ReviewEvent[]; patterns: PatternCard[]; matches: PatternMatch[] }
@@ -569,6 +591,9 @@ export const api = {
   saveRules: (text: string) => post<Rulebook>('/api/rules', { text }),
   watchlist: () => get<WatchlistData>('/api/watchlist'),
   journal: () => get<JournalData>('/api/journal'),
+  journalInsights: () => get<JournalInsights>('/api/journal/insights'),
+  provePattern: (id: string) => post<ProveJob>(`/api/patterns/${encodeURIComponent(id)}/prove`, {}),
+  proveStatus: () => get<ProveJob>('/api/patterns/prove/status'),
   news: (symbol = '', days = 7) => get<NewsData>(`/api/news?symbol=${encodeURIComponent(symbol)}&days=${days}`),
   fetchNews: () => post<{ symbols: number; fetched: number; new: number; errors: string[] }>('/api/news/fetch', {}),
   watchStock: (symbol: string) => get<StockScore>(`/api/watchlist/${encodeURIComponent(symbol)}`),

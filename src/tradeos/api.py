@@ -311,6 +311,40 @@ def create_app(st: Settings) -> FastAPI:
                 "tampered": verify(st), "events": review_events(st) if not g.empty else [],
                 "patterns": cards(st), "matches": match_patterns(st)}
 
+    @app.get("/api/journal/insights")
+    def journal_insights():
+        """Claude's calibration, live score bands and Claude vs rules, from the graded journal."""
+        from .journal.grading import grade_all
+        from .journal.insights import agreement, calibration, score_bands
+        g = grade_all(st)
+        return {"calibration": calibration(g), "score_bands": score_bands(g), "agreement": agreement(g)}
+
+    pjob: dict = {"running": False, "message": "", "card": None, "result": None, "error": None}
+
+    @app.post("/api/patterns/{card_id}/prove")
+    def prove_pattern(card_id: str):
+        """Tests a pattern card on past prices in the background; poll /api/patterns/prove/status."""
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a backtest is already running")
+        pjob.update(running=True, message="starting", card=card_id, result=None, error=None)
+
+        def work():
+            from .journal.prove import prove
+            try:
+                pjob.update(result=prove(st, card_id, progress=lambda m: pjob.update(message=m)), message="done")
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                pjob.update(error=str(e))
+            finally:
+                pjob.update(running=False)
+                run_lock.release()
+
+        threading.Thread(target=work, daemon=True).start()
+        return dict(pjob)
+
+    @app.get("/api/patterns/prove/status")
+    def prove_status():
+        return dict(pjob)
+
     @app.get("/api/news")
     def news(symbol: str = "", days: int = 7):
         from .news.store import news_view
