@@ -12,7 +12,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { api, type ChartMatch, type ChartSpec, type Links, type Lookalike, type PatternHit, type PatternStat, type Patterns as PatternsData, type Peers } from '../api'
+import { api, type ChartMatch, type ChartSpec, type Lookalike, type PatternHit, type PatternStat, type Patterns as PatternsData, type Peers } from '../api'
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
@@ -51,7 +51,7 @@ export function Patterns({ onOpenStock }: { onOpenStock: (s: string) => void }) 
       {section === 'candles' && <Candles demo={demo} onDemo={() => setDemoParam('1')} onLookalike={(s) => { setSymbol(s); setSection('lookalike') }} onOpenStock={onOpenStock} />}
       {section === 'setups' && <SameSetup demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} />}
       {section === 'lookalike' && <LookalikeSearch demo={demo} symbol={symbol} onSymbol={setSymbol} onOpenStock={onOpenStock} />}
-      {section === 'links' && <SectorLinks demo={demo} onDemo={() => setDemoParam('1')} />}
+      {section === 'links' && <SectorLinksMoved demo={demo} />}
       {section === 'mine' && <MyPatterns demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} />}
       {demo && <Button label="Back to my data" size="sm" variant="secondary" onClick={() => setDemoParam('0')} />}
     </div>
@@ -260,95 +260,19 @@ function LookalikeResult({ r, onOpenStock }: { r: Lookalike; onOpenStock: (s: st
   )
 }
 
-function SectorLinks({ demo, onDemo }: { demo: boolean; onDemo: () => void }) {
-  const [data, setData] = useState<Links | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [showAll, setShowAll] = useState(false)
-  useEffect(() => { setData(null); setError(null); api.links(demo).then(setData).catch((e) => setError(errText(e))) }, [demo])
-  if (error) return <NoData error={error} onDemo={onDemo} />
-  if (!data) return <Skeleton height={420} />
-  if (!data.date) return <Banner status="info" title="No sector links yet" description={data.notes.join(' ')} collapsible={false} />
-  const movers = data.ripples?.movers ?? []
-  const links = (data.links ?? []).filter((l) => showAll || l.proven).slice(0, 40)
+function SectorLinksMoved({ demo }: { demo: boolean }) {
   return (
     <div className="space-y-4">
-      <Panel title={`Ripple alerts for ${data.ripples?.date}`} note="Sectors that moved unusually today, net of the market, and who followed them before">
-        {movers.length === 0
-          ? <p className="text-sm is-muted">No sector made an unusual move (beyond 2 standard deviations of its last 60 sessions) on the latest day.</p>
-          : <div className="space-y-3">{movers.map((m) => (
-              <div key={m.sector} className="text-sm">
-                <div><span className="font-medium">{m.sector}</span> <span className={`measured ${signClass(m.excess_pct)}`}>{pct(m.excess_pct, 2, true)}</span> <span className="is-muted">vs market (z {num(m.z, 1)})</span></div>
-                {m.followers.length === 0
-                  ? <div className="is-muted">No sector has a track record of following it.</div>
-                  : <ul className="mt-1 space-y-0.5 pl-4">{m.followers.map((f) => (
-                      <li key={f.sector}>
-                        {f.sector}: {f.kind}, typically <span className={`measured ${signClass(f.expected_5d_pct)}`}>{pct(f.expected_5d_pct, 2, true)}</span> over the next 5 days
-                        <span className="is-muted"> ({f.events} past events, {pct(f.hit_pct, 0)} went that way)</span> {f.proven ? <Token label="Proven" size="sm" color="blue" /> : <Token label="Not proven" size="sm" color="gray" />}
-                      </li>))}
-                    </ul>}
-              </div>))}
-            </div>}
-      </Panel>
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Panel title="Sector lead-lag" note={`${data.proven} of ${data.pairs_tested} pairs proven`} bodyClassName="p-2">
-          <div className="px-2 pb-2">
-            <SegmentedControl label="Show" size="sm" value={showAll ? 'all' : 'proven'} onChange={(v) => setShowAll(v === 'all')}>
-              <SegmentedControlItem value="proven" label="Proven" />
-              <SegmentedControlItem value="all" label="Strongest tested" />
-            </SegmentedControl>
-          </div>
-          {links.length === 0
-            ? <p className="px-2 py-3 text-sm is-muted">No pair held up in both halves of the past. That is a normal answer: most apparent links are luck.</p>
-            : <table className="w-full text-sm">
-                <thead><tr className="is-muted text-left"><th className="font-normal py-1 px-2">When this moves</th><th className="font-normal">This</th><th className="font-normal text-right">Next 5 days</th>
-                  <th className="font-normal text-right">Events</th><th className="font-normal text-right">t before / after</th><th className="font-normal text-right px-2"></th></tr></thead>
-                <tbody>{links.map((l) => (
-                  <tr key={`${l.leader}-${l.follower}`} className="border-t border-[var(--color-rule)]">
-                    <td className="py-1 px-2">{l.leader}</td><td>{l.follower} <span className="is-muted">{l.kind}</span></td>
-                    <td className={`text-right measured ${signClass(l.all_avg)}`}>{pct(l.all_avg, 2, true)}</td>
-                    <td className="text-right measured">{l.all_n}</td>
-                    <td className="text-right measured">{num(l.find_t, 1)} / {num(l.verify_t, 1)}</td>
-                    <td className="text-right px-2">{l.proven ? <Token label="Proven" size="sm" color="blue" /> : null}</td>
-                  </tr>))}
-                </tbody>
-              </table>}
-        </Panel>
-        {data.correlation && <Heatmap c={data.correlation} />}
-      </div>
+      <Banner status="info" title="Sector links moved to the Sectors page"
+              description="The correlation heatmap, lead-lag, who moves first and backtested ripple alerts now live under Sectors."
+              collapsible={false} />
+      <Button label="Open Sectors > Links" size="sm" variant="secondary" onClick={() => {
+        const u = new URL(window.location.href)
+        u.searchParams.set('tab', 'sectors'); u.searchParams.set('ssec', 'links'); u.searchParams.delete('psec')
+        window.location.assign(u.toString())
+      }} />
       <PeerSearch demo={demo} />
-      {data.notes.map((n) => <p key={n} className="text-sm is-muted max-w-[90ch]">Note: {n}</p>)}
     </div>
-  )
-}
-
-function Heatmap({ c }: { c: NonNullable<Links['correlation']> }) {
-  const short = (s: string) => (s.length > 18 ? `${s.slice(0, 17)}…` : s)
-  const color = (v: number | null) => {
-    if (v == null) return 'transparent'
-    const a = Math.min(1, Math.abs(v) / 0.6)
-    return v >= 0 ? `color-mix(in oklab, var(--color-cool) ${Math.round(a * 85)}%, transparent)` : `color-mix(in oklab, var(--color-bad) ${Math.round(a * 85)}%, transparent)`
-  }
-  return (
-    <Panel title="How sectors move together" note={`Correlation of daily moves net of the market, last ${c.sessions} sessions`}>
-      <div className="overflow-x-auto">
-        <table className="text-xs measured border-separate" style={{ borderSpacing: 2 }}>
-          <tbody>
-            {c.sectors.map((a, i) => (
-              <tr key={a}>
-                <th className="pr-2 text-right font-normal font-sans whitespace-nowrap" title={a}>{short(a)}</th>
-                {c.matrix[i].map((v, j) => (
-                  <td key={j} title={`${a} / ${c.sectors[j]}: ${v == null ? 'n/a' : v.toFixed(2)}`}
-                      className="h-6 w-6 min-w-6 text-center" style={{ background: i === j ? 'var(--color-rule)' : color(v) }}>
-                    {i === j ? '' : ''}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-2 text-sm is-muted">Blue: tend to move the same way on the same day; red: opposite. Hover a cell for the number. Same-day moves are not a signal; the lead-lag table is.</p>
-    </Panel>
   )
 }
 

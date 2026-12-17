@@ -101,23 +101,96 @@ def lookalike_candles(st: Settings, text: str, bars: int = 20, demo: bool = Fals
     return {**res, "query": {"symbol": "your candles", "end_date": end}, "synthetic": h.synthetic, "notes": h.notes}
 
 
-def links_overview(st: Settings, demo: bool = False) -> dict:
+LINKS_VERSION = "l2.0"
+
+
+def _links_inputs(st: Settings, demo: bool):
+    from ..links import correlation as lc
     from ..links import sectors as ls
+    h = _hist(st, demo)
+    ex, _ = ls.sector_returns(h.prices, h.sector)
+    return h, ex, lc.stock_excess(h.prices)
+
+
+def links_overview(st: Settings, demo: bool = False) -> dict:
+    """Sector links: rolling correlations, who moves first, and backtested ripple alerts."""
+    from ..links import correlation as lc
+    from ..links import leadlag as ll
+    from ..links import ripple as rp
+    from ..links import sectors as ls
+    cfg = rp.config(st)
 
     def build():
-        h = _hist(st, demo)
-        ex, _ = ls.sector_returns(h.prices, h.sector)
+        h, ex, wide = _links_inputs(st, demo)
         if ex.empty:
             return {"date": None, "notes": h.notes + ["No sector labels: import the Nifty 500 constituents file."]}
         links = ls.lead_lag(ex, h.cutoff)
+        patterns = rp.backtest(ex, links, h.cutoff, cfg, wide, h.sector)
         return {"date": str(ex.index[-1].date()), "synthetic": h.synthetic, "cutoff": str(h.cutoff.date()),
-                "correlation": ls.correlation(ex), "links": links[:80], "proven": sum(l["proven"] for l in links),
-                "pairs_tested": len(links), "ripples": ls.ripples(ex, links),
+                "correlation": ls.correlation(ex), "rolling": lc.matrices(ex), "cohesion": lc.cohesion(wide, h.sector),
+                "leaders": ll.leader_board(ex, links, h.cutoff),
+                "links": links[:80], "proven": sum(l["proven"] for l in links), "pairs_tested": len(links),
+                "patterns": patterns, "today": rp.current(ex, patterns), "ripples": ls.ripples(ex, links),
+                "recent": {str(d.date()): {k: (None if pd.isna(v) else float(v)) for k, v in row.items()}
+                           for d, row in ex.tail(40).iterrows()},
+                "rules": cfg,
                 "notes": h.notes + [
                     "Sector moves are measured net of the whole market, so a market-wide day is not a link.",
-                    f"Links are found and checked on dates before {h.cutoff.date()} only. With many pairs tested, "
-                    "a few will pass by luck; proven means it held in both halves."]}
-    return cached(st, f"links-{'demo' if demo else 'real'}", stamp(st, demo, VERSION), build)
+                    f"Links and ripple patterns are found and checked on dates before {h.cutoff.date()} only. With many "
+                    "pairs tested, a few will pass by luck; a pattern alerts only after it held in both halves and "
+                    "passed the backtest rules.",
+                    "Follow-through is measured close to close from the day of the move, so part of it can happen "
+                    "overnight before you could act. 'After day 1' shows what was left from the next close."]}
+    out = cached(st, f"links-{'demo' if demo else 'real'}", stamp(st, demo, f"{LINKS_VERSION}|{sorted(cfg.items())}"), build)
+    if not out.get("date"):
+        return out
+    log = [] if demo else rp.read_log(st)
+    rp.apply_live(out["patterns"], log, cfg)
+    paused = {p["id"] for p in out["patterns"] if p["status"] == "paused"}
+    today = out["today"]
+    today["alerts"] = [a for a in today["alerts"] if a["pattern"] not in paused]
+    out["active"] = sum(p["status"] == "active" for p in out["patterns"])
+    out["log"] = log[-60:][::-1]
+    return out
+
+
+def ripple_daily(st: Settings) -> list[dict]:
+    """Log today's ripple alerts, grade old ones, and return inbox items for active patterns only."""
+    from ..links import ripple as rp
+    o = links_overview(st)
+    if not o.get("date"):
+        return []
+    recent = pd.DataFrame(o["recent"]).T
+    recent.index = pd.to_datetime(recent.index)
+    alerts = o["today"]["alerts"]
+    rp.record(st, alerts, recent.sort_index())
+    return rp.inbox_items(alerts)
+
+
+def sector_links(st: Settings, name: str, demo: bool = False) -> dict:
+    """Inside one sector: stock correlation heatmap and which stocks move first."""
+    from ..links import correlation as lc
+    from ..links import leadlag as ll
+
+    def build():
+        h, _, wide = _links_inputs(st, demo)
+        syms = lc.members(h.prices, h.sector, name)
+        if len(syms) < 3:
+            raise KeyError(name)
+        return {"sector": name, "matrix": lc.stock_matrix(wide, syms), "matrix_60": lc.stock_matrix(wide, syms, 60),
+                "first_movers": ll.first_movers(wide, syms, h.cutoff), "cutoff": str(h.cutoff.date()),
+                "synthetic": h.synthetic, "stocks_total": sum(1 for v in h.sector.values() if v == name)}
+    safe = "".join(c if c.isalnum() else "_" for c in name)[:60]
+    return cached(st, f"links-sector-{'demo' if demo else 'real'}-{safe}", stamp(st, demo, f"{LINKS_VERSION}|{name}"), build)
+
+
+def pair_links(st: Settings, a: str, b: str, demo: bool = False, window: int = 60) -> dict:
+    """One sector pair: rolling correlation over time and the lag profile."""
+    from ..links import correlation as lc
+    from ..links import leadlag as ll
+    h, ex, _ = _links_inputs(st, demo)
+    return {"a": a, "b": b, "window": window, "series": lc.pair_series(ex, a, b, window),
+            "a_leads_b": ll.lag_profile(ex, a, b, h.cutoff), "cutoff": str(h.cutoff.date())}
 
 
 def peers(st: Settings, symbol: str, demo: bool = False) -> dict:
