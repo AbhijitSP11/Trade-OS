@@ -583,7 +583,14 @@ def register(sub) -> dict:
     s.add_argument("symbol")
     s = sub.add_parser("deep-pack", help="one Markdown file (brief, tables, pages) to attach in Claude for the deepest write-up")
     s.add_argument("symbol"); s.add_argument("--out", help="file name (default SYMBOL-research-pack-DATE.md)")
+    s = sub.add_parser("track", help="daily close tracking of portfolio stocks: list, or SYMBOL to start (--off to stop)")
+    s.add_argument("symbol", nargs="?"); s.add_argument("--off", action="store_true")
+    s = sub.add_parser("track-run", help="record today's Upstox close for tracked stocks (after 15:30 IST; --force to run now)")
+    s.add_argument("--force", action="store_true")
+    s = sub.add_parser("track-schedule", help="show (or --install) the Windows Task Scheduler task for track-run on weekdays")
+    s.add_argument("--install", action="store_true")
     return {
+        "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
@@ -594,8 +601,59 @@ def register(sub) -> dict:
     }
 
 
+# ---- portfolio daily tracking -------------------------------------------------------------------
+
+def cmd_track(st: Settings, args) -> None:
+    from .portfolio import tracking
+    if args.symbol:
+        try:
+            tracking.set_tracking(st, args.symbol, on=not args.off)
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"{args.symbol.upper()}: tracking {'off' if args.off else 'on'}")
+    s = tracking.summary(st)
+    if not s["stocks"]:
+        print("no stocks tracked: tradeos track SYMBOL, or the Track daily button on the Portfolio page")
+        return
+    for r in s["stocks"]:
+        lt = r["latest"] or {}
+        print(f"{r['symbol']:<14} since {r['since']}  {r['days']:>3} days  "
+              + (f"close {lt['close']:.2f} on {lt['date']}  day {_pct(lt.get('day_pct'))}  since tracking {_pct(lt.get('since_tracking_pct'))}"
+                 if lt else "no close recorded yet")
+              + (f"  [{lt['notes']}]" if lt.get("notes") else ""))
+    lr = s["last_run"]
+    print(f"next: {s['state']} (runs weekdays after {s['run_after']} IST)"
+          + (f"; last run {lr.get('ran_at', '')[:16]}: {lr.get('message', '')}" if lr else ""))
+
+
+def cmd_track_run(st: Settings, args) -> None:
+    from .portfolio import tracking
+    r = tracking.run(st, force=args.force)
+    if r["status"] in ("skipped", "idle"):
+        print(f"tracking: not run ({r['message']}); use --force to run now")
+
+
+def cmd_track_schedule(st: Settings, args) -> None:
+    import subprocess
+    from .portfolio import tracking
+    cmd = tracking.schedule_command(st)
+    shown = " ".join(c if " " not in c or c.startswith('"') else f'"{c}"' for c in cmd)
+    print("Windows Task Scheduler task (uses this PC's clock, so it should be set to India time):")
+    print("  " + shown)
+    if not args.install:
+        print("Run with --install to add it, or paste the line above into PowerShell.")
+        return
+    if sys.platform != "win32":
+        sys.exit("--install only works on Windows")
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print((r.stdout or r.stderr).strip())
+
+
 def daily_hook(st: Settings) -> None:
     """Run after the rest of tradeos daily: advance the paper desk, then collect alerts."""
+    from .portfolio import tracking
+    if tracking.due(st)[0]:
+        tracking.run(st)
     from .paper import desk
     if desk._path(st).exists():
         r = desk.update(st)

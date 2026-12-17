@@ -10,7 +10,9 @@ import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { api, type Holding, type Portfolio as PortfolioData } from '../api'
+import { api, type Holding, type Portfolio as PortfolioData, type Tracking } from '../api'
+import { Button } from '@astryxdesign/core/Button'
+import { TrackingPanel } from '../components/TrackingPanel'
 import { Panel } from '../components/Panel'
 import { pct, rupees, signClass } from '../format'
 
@@ -31,7 +33,7 @@ function Reading({ label, value, sub, cls = '' }: { label: string; value: string
   )
 }
 
-function columns(onOpenStock: (s: string) => void): TableColumn<Holding>[] {
+function columns(onOpenStock: (s: string) => void, tracked: Set<string>, onTrack: (h: Holding, on: boolean) => void): TableColumn<Holding>[] {
   return [
     { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 170 }), sortable: true, renderCell: (h) => (
       <div className="min-w-0">
@@ -40,6 +42,11 @@ function columns(onOpenStock: (s: string) => void): TableColumn<Holding>[] {
           : <span className="font-medium is-muted">No NSE symbol</span>}
         <div className="text-xs is-muted truncate">{h.name}</div>
       </div>) },
+    { key: 'track', header: 'Daily tracking', width: pixel(132), renderCell: (h) => (
+      !h.symbol ? <span className="text-sm is-muted">–</span>
+        : tracked.has(h.symbol)
+          ? <Button label="Tracking ✓" size="sm" variant="ghost" tooltip="Recording its close every trading day. Click to stop." onClick={() => onTrack(h, false)} />
+          : <Button label="Track daily" size="sm" variant="secondary" onClick={() => onTrack(h, true)} />) },
     { key: 'qty', header: 'Qty', width: pixel(72), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{h.qty.toLocaleString('en-IN')}</span> },
     { key: 'avg_price', header: 'Avg cost', width: pixel(96), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{h.avg_price == null ? 'unknown' : price(h.avg_price)}</span> },
     { key: 'price', header: 'Price', width: pixel(96), align: 'end', sortable: true, renderCell: (h) => <span className="measured">{price(h.price)}</span> },
@@ -64,6 +71,14 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
   const [upload, setUpload] = useState<{ status: 'success' | 'error'; text: string } | null>(null)
   const [q, setQ] = useState('')
   const [only, setOnly] = useState('all')
+  const [tracking, setTracking] = useState<Tracking | null>(null)
+  const [trackErr, setTrackErr] = useState<string | null>(null)
+  useEffect(() => { api.tracking().then(setTracking).catch((e) => setTrackErr(String(e))) }, [])
+  const tracked = useMemo(() => new Set((tracking?.stocks ?? []).map((s) => s.symbol)), [tracking])
+  const onTrack = useCallback(async (h: Holding, on: boolean) => {
+    setTrackErr(null)
+    try { setTracking(await api.setTracking(h.symbol!, on, h.isin, h.name)) } catch (e) { setTrackErr(String(e).replace(/^Error: /, '')) }
+  }, [])
 
   const load = useCallback((date = asOf) => {
     api.portfolio(date).then(setData).catch((e) => setError(String(e)))
@@ -88,7 +103,7 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
     (!q || `${h.symbol ?? ''} ${h.name}`.toLowerCase().includes(q.toLowerCase()))), [data, q, only])
   const { sortedData, sortConfig } = useTableSortableState<Holding>({ data: rows, defaultSort: [{ sortKey: 'value', direction: 'descending' }] })
   const sortable = useTableSortable<Holding>(sortConfig)
-  const cols = useMemo(() => columns(onOpenStock), [onOpenStock])
+  const cols = useMemo(() => columns(onOpenStock, tracked, onTrack), [onOpenStock, tracked, onTrack])
 
   const uploader = (mode: 'dropzone' | 'input') => (
     <FileInput label="Upload holdings statement" isLabelHidden={mode === 'input'} mode={mode} accept={ACCEPT} value={file}
@@ -137,6 +152,9 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
             <Reading label="Unknown buy price" value={rupees(t.unknown_cost_value)} sub="left out of P&L" />
             <Reading label="Holdings with flags" value={`${t.flagged} of ${t.holdings}`} sub="see Flags column" />
           </div>
+
+          {trackErr && <Banner status="error" title="Tracking" description={trackErr} onDismiss={() => setTrackErr(null)} />}
+          {tracking && <TrackingPanel data={tracking} onChange={setTracking} onOpenStock={onOpenStock} />}
 
           <Panel title="Holdings" note="Measurements from NSE data, not advice" bodyClassName="p-2">
             <div className="flex flex-wrap items-center gap-3 px-2 pb-3 pt-1">
