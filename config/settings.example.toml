@@ -144,6 +144,14 @@ eod_scope = "tracked"               # daily prices for: "tracked" = Nifty 500 (e
                                     # "all" = every NSE equity too (about 2,000 more requests a run)
 news = true                         # Upstox company news (last 7 days) for watched stocks in tradeos news / daily
 
+[tracking]
+# Daily close tracking of portfolio stocks you switch on (Portfolio page "Track daily", `tradeos track SYMBOL`).
+# Today's candle comes from the Upstox intraday endpoint (needs UPSTOX_ACCESS_TOKEN). Never before 15:30 IST.
+run_after = "15:45"                 # IST; the server records once per weekday after this time
+in_app = true                       # record while `tradeos dev` / `tradeos serve` is open
+check_every_minutes = 5
+big_move_pct = 5.0                  # a day's move at least this big gets a note
+
 [paper]
 # Paper desk (Paper desk tab, `tradeos paper`). Simulation only: no real orders.
 # Leave out to use portfolio.capital_inr. Changing it later needs `tradeos paper-reset --yes`.

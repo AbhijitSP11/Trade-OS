@@ -131,6 +131,13 @@ is not built yet.
 3. Every evening after about 18:00 IST: `tradeos daily`. It fetches the new NSE day, validates it, and writes
    `reports/portfolio/<date>.md` and `.csv`. To automate it, add a Windows Task Scheduler task that runs
    `C:\path\to\Trade-OS\.venv\Scripts\tradeos.exe daily` at 18:30.
+4. **Daily close tracking** (needs `UPSTOX_ACCESS_TOKEN`): press **Track daily** on a holding. Every weekday
+   after 15:45 IST Trade OS records that stock's close from Upstox (today's candle from the Upstox intraday
+   endpoint, since the normal history endpoint only has it the next morning), with the day's move, the move
+   since tracking began, your P&L, 50/200-day averages and notes (big move, average crossed, 52-week high/low,
+   volume spike). It runs while `tradeos dev`/`serve` is open; if the app is usually closed then, run
+   `tradeos track-schedule --install` once to add a weekday Windows task running `tradeos track-run`.
+   `tradeos track` lists tracked stocks; `tradeos track SYMBOL --off` stops one. Holidays record nothing.
 
 The research is measurement, not advice: returns, trend, range position, liquidity and flags such as
 "down 7% or more from your buy price" (the swing stop rule, for reference) or "more than 20% of the portfolio".

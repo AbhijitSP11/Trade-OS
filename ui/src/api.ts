@@ -557,6 +557,25 @@ export type Lab = { items: LabItem[]; fields: { id: string; kind: 'num' | 'bool'
 
 export type Settings = Record<string, Record<string, string | number | boolean>>
 
+export interface TrackRow {
+  date: string; close: number; open: number; high: number; low: number; volume: number
+  day_pct: number | null; since_tracking_pct: number | null; pnl_pct: number | null; value: number | null
+  above_50dma: boolean | null; above_200dma: boolean | null; from_high_pct: number | null
+  volume_x20d: number | null; notes: string
+}
+export interface TrackedStock {
+  symbol: string; isin: string; name: string; since: string; days: number
+  latest: TrackRow | null; closes: { date: string; close: number }[]
+}
+export interface TrackRun {
+  ran_at?: string; market_date?: string; status?: 'ok' | 'partial' | 'error' | 'no_session' | 'skipped' | 'idle'
+  message?: string; recorded?: string[]; errors?: Record<string, string>
+}
+export interface Tracking {
+  stocks: TrackedStock[]; last_run: TrackRun; due: boolean; state: string; run_after: string; token: boolean
+  run?: TrackRun
+}
+
 async function get<T>(path: string): Promise<T> {
   const r = await fetch(path)
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
@@ -599,6 +618,11 @@ export const api = {
     if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
     return data as UploadResult
   },
+  tracking: () => get<Tracking>('/api/portfolio/tracking'),
+  setTracking: (symbol: string, on: boolean, isin?: string, name?: string) =>
+    post<Tracking>(`/api/portfolio/tracking/${encodeURIComponent(symbol)}`, { on, isin, name }),
+  runTracking: () => post<Tracking>('/api/portfolio/tracking-run', {}),
+  trackHistory: (symbol: string) => get<{ symbol: string; rows: TrackRow[] }>(`/api/portfolio/tracking/${encodeURIComponent(symbol)}`),
   screener: () => get<Screener>('/api/screener'),
   sectors: () => get<SectorMap>('/api/sectors'),
   sector: (name: string) => get<SectorDetail>(`/api/sectors/${encodeURIComponent(name)}`),
