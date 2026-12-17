@@ -207,3 +207,24 @@ html.print-prep main .grid { grid-template-columns: minmax(0, 1fr) !important; }
   .astryx-table .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
   .print-cover ~ .stat-grid { display: none; }
 }
+
+/* ---------- Correlation heatmap (Sectors > Links) ---------- */
+.corr-scroll { overflow-x: auto; max-width: 100%; }
+.corr-grid { border-collapse: separate; border-spacing: 2px; font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
+.corr-grid th { font-weight: 400; color: var(--color-muted); }
+.corr-row { text-align: end; padding-inline-end: 8px; white-space: nowrap; color: var(--color-ink-2) !important; font-size: var(--text-xs); }
+.corr-idx { display: inline-block; min-width: 2em; margin-inline-end: 6px; color: var(--color-muted); text-align: end; }
+.corr-col { width: 26px; height: 18px; text-align: center; }
+.corr-cell { display: grid; place-items: center; width: 26px; height: 22px; border: 0; border-radius: 3px; padding: 0;
+  font: inherit; font-size: 10px; color: var(--color-ink); cursor: pointer; background: transparent; }
+.corr-cell:hover, .corr-cell:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+.corr-cell.is-on { outline: 2px solid var(--color-ink); outline-offset: -1px; }
+.corr-cell.is-self { background: var(--color-paper-3); cursor: default; }
+.data-table tr.is-selected { background: var(--color-cool-soft) !important; }
+
+/* ---------- Ripple alert cards ---------- */
+.ripple-card { border: 1px solid var(--color-rule); border-inline-start: 3px solid var(--color-cool); border-radius: 8px;
+  padding: 12px 14px; background: var(--color-paper-2); }
+.ripple-stock { display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 8px; border-radius: 12px;
+  border: 1px solid var(--color-rule); background: var(--color-paper); font-size: var(--text-xs); font-weight: 600; color: var(--color-ink); cursor: pointer; }
+.ripple-stock:hover { border-color: var(--color-accent); }

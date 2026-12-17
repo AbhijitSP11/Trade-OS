@@ -1,13 +1,16 @@
 import { axis } from '../components/Bits'
 import { axisDate } from '../format'
 import { PageHeader } from '../components/ui'
+import { PageTabs } from '../components/PageTabs'
+import { Token } from '@astryxdesign/core/Token'
+import { Button } from '@astryxdesign/core/Button'
+import { LinksSection, RippleSection, useLinks } from './SectorLinks'
 import { fmtDate } from '../format'
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Table, pixel, proportional, useTableSortable, useTableSortableState } from '@astryxdesign/core/Table'
 import type { TableColumn } from '@astryxdesign/core/Table'
-import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
@@ -32,6 +35,30 @@ const share = (v: number | null) => <span className="measured">{v == null ? '–
 const num = (v: unknown) => <span className="measured">{typeof v === 'number' ? v : '–'}</span>
 
 export function Sectors({ onOpenStock }: { onOpenStock: (s: string) => void }) {
+  const [section, setSection] = useUrlState('ssec', 'map')
+  const [demoParam, setDemoParam] = useUrlState('demo', '0')
+  const demo = demoParam === '1'
+  const links = useLinks(demo)
+  const alerts = links.data?.today?.alerts.length ?? null
+  return (
+    <div className="space-y-4">
+      <PageHeader eyebrow="Research" title="Sectors"
+                  description="Which sectors lead and lag the Nifty 50, how sectors and their stocks move together, who moves first, and ripple alerts that passed a backtest."
+                  meta={[links.data?.date ? `links to close of ${fmtDate(links.data.date)}` : null]}
+                  actions={demo ? <Token label="Synthetic data" size="sm" color="yellow" description="Made-up prices: the numbers mean nothing" /> : undefined} />
+      <PageTabs label="Sector sections" value={section as 'map' | 'links' | 'ripples'} onChange={setSection} tabs={[
+        { id: 'map', label: 'Sector map' }, { id: 'links', label: 'Links and lead-lag' },
+        { id: 'ripples', label: 'Ripple alerts', count: alerts || null },
+      ]} />
+      {section === 'map' && <SectorMap onOpenStock={onOpenStock} />}
+      {section === 'links' && <LinksSection demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} links={links} />}
+      {section === 'ripples' && <RippleSection onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} links={links} />}
+      {demo && <Button label="Back to my data" size="sm" variant="secondary" onClick={() => setDemoParam('0')} />}
+    </div>
+  )
+}
+
+function SectorMap({ onOpenStock }: { onOpenStock: (s: string) => void }) {
   const [data, setData] = useState<SectorMap | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [period, setPeriod] = useUrlState('period', '1m')
@@ -62,9 +89,7 @@ export function Sectors({ onOpenStock }: { onOpenStock: (s: string) => void }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Research" title="Sector map"
-                  description="Which sectors lead and lag the Nifty 50 over a day, a week, a month and three months, and the stocks driving each one."
-                  meta={[`${data.sectors.length} Nifty 500 sectors`, `close of ${fmtDate(data.date)}`]} />
+      <p className="text-sm is-muted">{data.sectors.length} Nifty 500 sectors · close of {fmtDate(data.date)}</p>
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         <SegmentedControl label="Period" size="sm" value={p.id} onChange={setPeriod}>

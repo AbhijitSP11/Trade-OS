@@ -156,6 +156,7 @@ paper = true       # paper desk fills, exits and time-exit warnings
 watchlist = true   # rulebook verdict changes
 radar = true       # radar setups triggered, stopped or hit target
 journal = true     # forecasts graded at 3m / 6m / 1y
+ripple = true      # sector ripple alerts, only from patterns that passed the backtest in [links]
 telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
 
 [regime]
@@ -166,3 +167,15 @@ telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRA
 gate = "off"          # off | weak (block weak days) | caution (buy only on good days)
 breadth_min = 50.0
 index_sma = 200
+
+[links]
+# Sector ripple alerts (Sectors > Ripple alerts). A pattern "sector A moves unusually -> sector B
+# follows over 5 sessions" only alerts after it passes all of these on dates before the holdout.
+min_events = 20          # past events needed
+min_hit_pct = 55.0       # played out in the expected direction at least this often
+min_avg_pct = 0.3        # average 5-day follow-through (net of market), percent
+stock_min_events = 15    # stocks named in an alert: past events needed
+stock_min_hit_pct = 58.0 # ... and how often they followed
+stock_find_t = 2.5       # ... and t in the find half
+pause_after = 8          # live alerts graded before a pattern can be paused
+pause_hit_pct = 35.0     # pause when the live record falls under this
