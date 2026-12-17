@@ -214,12 +214,16 @@ def _patterns_daily(st: Settings) -> None:
     except runs.SetupError as e:
         print(f"patterns and links skipped: {e}")
         return
-    movers = (lk.get("ripples") or {}).get("movers", [])
-    if movers:
-        for m in movers:
-            proven = [f["sector"] for f in m["followers"] if f["proven"]]
-            print(f"ripple: {m['sector']} {m['direction']} {m['excess_pct']:+.2f}% vs market"
-                  + (f"; historically followed by {', '.join(proven)}" if proven else "; no proven followers"))
+    today = lk.get("today") or {}
+    print(f"sector links: {lk.get('active', 0)} ripple pattern(s) passed the backtest and may alert")
+    if today.get("alerts"):
+        for a in today["alerts"]:
+            stocks = ", ".join(x["symbol"] for x in a["stocks"][:4])
+            print(f"ripple: {a['leader']} {a['direction']} {a['excess_pct']:+.2f}% vs market -> {a['follower']} "
+                  f"{a['expect']} {a['expected_pct']:+.2f}% over 5 days ({a['hit_pct']:.0f}% of {a['events']} past times)"
+                  + (f"; {stocks}" if stocks else ""))
+    elif today.get("movers"):
+        print(f"ripple alerts: {len(today['movers'])} unusual sector move(s), none with a backtested pattern")
     else:
         print("ripple alerts: no unusual sector move today")
 
@@ -862,17 +866,33 @@ def cmd_links(st: Settings, args) -> None:
         sys.exit(f"Could not run: {e}")
     if not o.get("date"):
         sys.exit("; ".join(o.get("notes", [])))
-    rp = o["ripples"]
-    print(f"Ripple alerts for {rp['date']}: {len(rp['movers']) or 'no'} sector(s) made an unusual move")
-    for m in rp["movers"]:
+    td = o["today"]
+    print(f"Ripple alerts for {td['date']}: {len(td['movers']) or 'no'} sector(s) made an unusual move")
+    for m in td["movers"]:
         print(f"  {m['sector']} {m['direction']} {m['excess_pct']:+.2f}% vs market (z {m['z']:+.1f})")
-        for fo in m["followers"]:
-            print(f"     -> {fo['sector']}: {fo['kind']}, typical next 5 days {fo['expected_5d_pct']:+.2f}% "
-                  f"({fo['events']} past events, {'proven' if fo['proven'] else 'not proven'})")
-    print(f"\n{o['proven']} of {o['pairs_tested']} sector pairs proven (found before, held up after the split):")
-    for l in [x for x in o["links"] if x["proven"]][:20]:
-        print(f"  {l['leader']} -> {l['follower']}: {l['kind']}, {l['all_avg']:+.2f}% over 5 days, "
-              f"t {l['find_t']:+.1f} then {l['verify_t']:+.1f}, {l['all_n']} events")
+        for a in [x for x in td["alerts"] if x["leader"] == m["sector"]]:
+            stocks = ", ".join(f"{x['symbol']} ({x['hit_pct']:.0f}%)" for x in a["stocks"])
+            print(f"     ALERT -> {a['follower']}: expect {a['expect']} {a['expected_pct']:+.2f}% vs market over 5 days, "
+                  f"played out {a['hit_pct']:.0f}% of {a['events']} past times" + (f"; stocks: {stocks}" if stocks else ""))
+        for x in m["not_active"]:
+            print(f"     not alerting -> {x['follower']}: {x['why']}")
+    pats = o.get("patterns", [])
+    print(f"\nRipple patterns backtested: {len(pats)}, active {o.get('active', 0)} "
+          f"({o['proven']} of {o['pairs_tested']} sector pairs proven before the backtest rules)")
+    for p in pats[:args.limit]:
+        live = p.get("live") or {}
+        lv = f", live {live['hits']}/{live['graded']}" if live.get("graded") else ""
+        print(f"  [{p['status']:<10}] {p['leader']} -> {p['follower']} ({p['kind']}): {p['hit_pct'] or 0:.0f}% of "
+              f"{p['events']} events, avg {p['avg_pct'] or 0:+.2f}%{lv}"
+              + (f"  -- {p['reasons'][0]}" if p["reasons"] else ""))
+    if args.sector:
+        from .patterns.service import sector_links
+        d = sector_links(st, args.sector, demo=args.demo)
+        print(f"\nInside {args.sector} ({len(d['matrix']['stocks'])} most traded stocks), average correlation "
+              f"{(d['matrix']['avg_corr'] or 0):.2f} over {d['matrix']['sessions']} sessions:")
+        for r in d["first_movers"]:
+            if r["role"] != "no clear order":
+                print(f"  {r['symbol']:<12} {r['role']} (lead-lag gap {r['find_gap']:+.2f} then {r['verify_gap']:+.2f})")
     for n in o["notes"]:
         print(f"Note: {n}")
 
@@ -1301,8 +1321,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--csv", help="your own chart's candles: CSV with date, open, high, low, close")
     s.add_argument("--bars", type=int, default=20); s.add_argument("--top", type=int, default=30)
     s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
-    s = sub.add_parser("links", help="sector lead-lag links, ripple alerts, or --peers SYMBOL")
+    s = sub.add_parser("links", help="sector correlation, lead-lag, backtested ripple alerts, or --peers SYMBOL")
     s.add_argument("--peers", metavar="SYMBOL"); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s.add_argument("--sector", help="also show stock links inside this sector (who moves first)")
+    s.add_argument("--limit", type=int, default=15, help="ripple patterns to list")
     s = sub.add_parser("yt-channel", help="follow YouTube channels whose stock calls are read and graded")
     s.add_argument("action", choices=["add", "pause", "resume", "remove", "list", "drop"])
     s.add_argument("handle", nargs="?", default="")

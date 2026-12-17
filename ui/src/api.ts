@@ -464,8 +464,34 @@ export type SectorLink = { leader: string; follower: string; kind: 'follows' | '
   all_hit_pct: number | null; find_n: number; find_t: number | null; verify_n: number; verify_t: number | null; verify_avg: number | null }
 export type Ripple = { sector: string; excess_pct: number; z: number; direction: 'up' | 'down'
   followers: { sector: string; proven: boolean; kind: string; expected_5d_pct: number | null; hit_pct: number | null; events: number }[] }
+export type RippleStats = { n: number; avg: number | null; median: number | null; hit_pct: number | null; t: number | null; worst: number | null }
+export type RippleStock = { symbol: string; events: number; hit_pct: number; avg_pct: number; find_t: number; verify_avg: number }
+export type RipplePattern = { id: string; leader: string; follower: string; kind: 'follows' | 'reverses'; status: 'active' | 'not active' | 'paused'
+  reasons: string[]; events: number; hit_pct: number | null; avg_pct: number | null; median_pct: number | null; worst_pct: number | null; t: number | null
+  find: RippleStats; verify: RippleStats; after_first_day_avg: number | null; on_up_moves: RippleStats; on_down_moves: RippleStats; path: number[]
+  period: { from: string; to: string; split: string }; unseen: RippleStats; stocks: RippleStock[]
+  live?: { fired: number; graded: number; hits: number; hit_pct: number | null } }
+export type RippleAlert = { id: string; pattern: string; date: string; leader: string; direction: 'up' | 'down'; excess_pct: number; z: number
+  follower: string; kind: string; expect: 'up' | 'down'; expected_pct: number; hit_pct: number; events: number; stocks: RippleStock[] }
+export type RippleMover = { sector: string; direction: 'up' | 'down'; excess_pct: number; z: number; active: string[]; not_active: { follower: string; why: string }[] }
+export type RippleLog = { id: string; pattern: string; date: string; leader: string; direction: string; follower: string; kind: string
+  expect: 'up' | 'down'; expected_pct: number; outcome_pct: number | null; hit: boolean | null }
+export type CorrWindow = { sessions: number; from: string; to: string; matrix: (number | null)[][]; prior: (number | null)[][] | null
+  prior_from: string | null; prior_to: string | null; biggest_changes: { a: string; b: string; now: number; before: number; change: number }[] }
+export type Cohesion = { sector: string; stocks: number; avg_corr_60: number | null; avg_corr_250: number | null; avg_corr_year_ago: number | null; change: number | null }
+export type LeaderRow = { sector: string; leads: string[]; follows: string[]; role: 'leader' | 'follower' | 'both' | 'independent'
+  next_day_links: number; avg_next_day_corr: number | null }
 export type Links = { date: string | null; synthetic?: boolean; cutoff?: string; notes: string[]; proven?: number; pairs_tested?: number
-  correlation?: { sectors: string[]; sessions: number; matrix: (number | null)[][] }; links?: SectorLink[]; ripples?: { date: string | null; movers: Ripple[] } }
+  correlation?: { sectors: string[]; sessions: number; matrix: (number | null)[][] }; links?: SectorLink[]; ripples?: { date: string | null; movers: Ripple[] }
+  rolling?: { sectors: string[]; windows: CorrWindow[] }; cohesion?: Cohesion[]; leaders?: LeaderRow[]; patterns?: RipplePattern[]
+  today?: { date: string | null; movers: RippleMover[]; alerts: RippleAlert[] }; active?: number; log?: RippleLog[]; rules?: Record<string, number> }
+export type FirstMover = { symbol: string; role: 'moves first' | 'follows' | 'no clear order'; find_lead: number | null; find_lag: number | null
+  find_gap: number | null; verify_gap: number | null; find_n: number; verify_n: number }
+export type SectorLinks = { sector: string; cutoff: string; synthetic: boolean; stocks_total: number
+  matrix: { stocks: string[]; sessions: number; matrix: (number | null)[][]; avg_corr: number | null }
+  matrix_60: { stocks: string[]; sessions: number; matrix: (number | null)[][]; avg_corr: number | null }; first_movers: FirstMover[] }
+export type PairLinks = { a: string; b: string; window: number; cutoff: string; series: { date: string; corr: number | null }[]
+  a_leads_b: { leader: string; follower: string; sessions?: number; band?: number | null; lags: { lag: number; corr: number | null; significant: boolean }[] } }
 export type Peers = { symbol: string; sector?: string; sessions?: number; peers: { symbol: string; sector: string; same_sector: boolean; correlation: number; last_day_excess_pct: number | null }[] }
 
 export type YtChannel = { handle: string; channel_id: string; title: string; uploads: string | null; added: string; active: boolean; pending: boolean
@@ -592,6 +618,9 @@ export const api = {
   deleteChartPattern: (slug: string) => del(`/api/chart-patterns/${encodeURIComponent(slug)}`),
   chartPatternMatches: (slug: string, demo: boolean) => get<ChartMatch>(`/api/chart-patterns/${encodeURIComponent(slug)}/matches?demo=${demo}`),
   links: (demo: boolean) => get<Links>(`/api/links?demo=${demo}`),
+  sectorLinks: (name: string, demo: boolean) => get<SectorLinks>(`/api/links/sector?name=${encodeURIComponent(name)}&demo=${demo}`),
+  pairLinks: (a: string, b: string, window: number, demo: boolean) =>
+    get<PairLinks>(`/api/links/pair?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}&window=${window}&demo=${demo}`),
   peers: (symbol: string, demo: boolean) => get<Peers>(`/api/links/peers/${encodeURIComponent(symbol)}?demo=${demo}`),
   youtube: () => get<YouTube>('/api/youtube'),
   ytAddChannel: (handle: string) => post<YtChannel>('/api/youtube/channels', { handle }),

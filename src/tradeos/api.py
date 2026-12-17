@@ -590,6 +590,18 @@ def create_app(st: Settings) -> FastAPI:
         from .patterns.service import peers
         return _research(peers, st, symbol, demo)
 
+    @app.get("/api/links/sector")
+    def link_sector(name: str, demo: bool = False):
+        from .patterns.service import sector_links
+        return _research(sector_links, st, name, demo)
+
+    @app.get("/api/links/pair")
+    def link_pair(a: str, b: str, demo: bool = False, window: int = 60):
+        from .patterns.service import pair_links
+        if window not in (20, 60, 120, 250):
+            raise HTTPException(400, "window must be 20, 60, 120 or 250 sessions")
+        return _research(pair_links, st, a, b, demo, window)
+
     # ---- part 5: YouTube channel calls --------------------------------------------------
     yjob: dict = {"running": False, "message": "", "result": None, "error": None, "started_at": None,
                   "stages": {}, "current": None}

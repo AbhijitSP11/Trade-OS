@@ -13,6 +13,8 @@ Automatic alerts (switch off in [alerts] of settings.toml):
   watchlist    a watched stock's verdict changed (e.g. Watch -> Buy candidate)
   radar        a radar setup triggered, hit its target or was stopped
   journal      a journal call reached its target or stop, or finished outside its range
+  ripple       a sector made an unusual move and a BACKTESTED ripple pattern says another sector
+               tends to follow (links/ripple.py; untested patterns never alert)
 
 Everything lands in data/store/alerts/inbox.json, once (each item has a stable id), and is
 evaluated on end-of-day data after `tradeos daily`. Optional Telegram message for new items when
@@ -36,7 +38,7 @@ KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
     "volume": "Volume spike", "screen_enter": "Stock joins a screen", "screen_exit": "Stock leaves a screen",
 }
-AUTO = ("paper", "watchlist", "radar", "journal")
+AUTO = ("paper", "watchlist", "radar", "journal", "ripple")
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 KEEP_ITEMS = 2000
 
@@ -268,6 +270,12 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
                             "kind": "journal", "symbol": e["symbol"],
                             "title": f"{e['symbol']} call from {str(e['signal_date'])[:10]} {words.get(e['event'], e['event'])}",
                             "detail": "Run /review to see what changed before it.", "source": "journal"})
+    if cfg["ripple"]:
+        try:
+            from ..patterns.service import ripple_daily
+            out.extend(ripple_daily(st))
+        except Exception:  # noqa: BLE001 - needs stored history; best effort like radar
+            pass
     return out
 
 
