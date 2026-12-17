@@ -200,3 +200,31 @@ export const api2 = {
     post<ScreenPreset>('/api/screens', body),
   dropScreen: (id: string) => post<{ ok: boolean }>(`/api/screens/${encodeURIComponent(id)}/drop`, {}),
 }
+
+// ---- buy verdict (Stock lookup) ---------------------------------------------------------------
+export type VerdictKey = 'strong_buy' | 'buy' | 'wait' | 'sell' | 'strong_sell' | 'none'
+export type VerdictCheck = { group: string; label: string; points: number; weight: number; signal: 'bullish' | 'bearish' | 'neutral'; reading: string }
+export type VerdictStats = { n: number; avg: number | null; up_pct: number | null }
+export type TradePlan = { entry: number; entry_note: string; stop: number; stop_note: string; stop_pct: number
+  target_1: number | null; target_1_note: string | null; target_2: number; target_2_note: string; reward_risk: number | null; sell_when: string[] }
+export type ChartVerdict = { symbol: string; date: string | null; close: number | null; trend: string | null; score: number | null
+  verdict: VerdictKey; label: string; bullish: number; bearish: number; neutral: number
+  groups: { group: string; points: number; weight: number; score: number | null }[]; checks: VerdictCheck[]
+  plan: TradePlan | Record<string, never>
+  history: { horizon: number; step: number; from: string; all: VerdictStats; buy: VerdictStats; wait: VerdictStats; sell: VerdictStats; note: string } | null }
+export type BuyRule = { field: string; op: ScreenCondition['op']; value: number | boolean | string; weight: number; must: boolean; label?: string | null }
+export type BuyRuleSet = { id: string; label: string; description: string; buy_at: number; starter: boolean; rules?: BuyRule[] }
+export type RuleResult = BuyRule & { text: string; status: 'pass' | 'fail' | 'missing'; now: number | boolean | string | null
+  target: number | null; gap: number | null; gap_pct: number | null; field_label: string }
+export type RuleVerdict = { set: Omit<BuyRuleSet, 'rules'>; percent: number; buy_at: number; verdict: 'buy' | 'wait'; label: string; reason: string
+  passed: number; total: number; missing: number; rules: RuleResult[]; next: string[] }
+export type StockVerdict = { symbol: string; date: string | null; chart: ChartVerdict; rules: RuleVerdict | null; sets: BuyRuleSet[] }
+
+export const verdictApi = {
+  get: (symbol: string, rules?: string) =>
+    get<StockVerdict>(`/api/verdict/${encodeURIComponent(symbol)}${rules ? `?rules=${encodeURIComponent(rules)}` : ''}`),
+  check: (symbol: string, draft: { label: string; buy_at: number; rules: BuyRule[] }) => post<RuleVerdict>('/api/verdict/check', { symbol, draft }),
+  sets: () => get<(BuyRuleSet & { rules: BuyRule[] })[]>('/api/buy-rules'),
+  save: (body: { id: string; label: string; description: string; buy_at: number; rules: BuyRule[] }) => post<BuyRuleSet>('/api/buy-rules', body),
+  drop: (id: string) => post<{ ok: boolean }>(`/api/buy-rules/${encodeURIComponent(id)}/drop`, {}),
+}
