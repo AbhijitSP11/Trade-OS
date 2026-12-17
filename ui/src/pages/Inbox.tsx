@@ -14,7 +14,7 @@ import { api2, type AlertsData, type InboxItem } from '../api2'
 import { Panel } from '../components/Panel'
 
 const SOURCE: Record<string, 'blue' | 'green' | 'yellow' | 'gray' | 'red' | 'purple'> = {
-  alert: 'blue', paper: 'green', watchlist: 'yellow', radar: 'gray', journal: 'red', ripple: 'purple',
+  alert: 'blue', paper: 'green', watchlist: 'yellow', radar: 'gray', journal: 'red', ripple: 'purple', news: 'red',
 }
 const NEEDS: Record<string, { key: string; label: string } | null> = {
   price_above: { key: 'level', label: 'Price (₹)' }, price_below: { key: 'level', label: 'Price (₹)' },

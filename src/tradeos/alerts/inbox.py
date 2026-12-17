@@ -15,6 +15,8 @@ Automatic alerts (switch off in [alerts] of settings.toml):
   journal      a journal call reached its target or stop, or finished outside its range
   ripple       a sector made an unusual move and a BACKTESTED ripple pattern says another sector
                tends to follow (links/ripple.py; untested patterns never alert)
+  news         a watchlist or portfolio stock got a negative headline, or far more headlines than usual
+               today (news/store.py news_alerts; also added by the 15-minute market-hours news poll)
 
 Everything lands in data/store/alerts/inbox.json, once (each item has a stable id), and is
 evaluated on end-of-day data after `tradeos daily`. Optional Telegram message for new items when
@@ -38,7 +40,7 @@ KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
     "volume": "Volume spike", "screen_enter": "Stock joins a screen", "screen_exit": "Stock leaves a screen",
 }
-AUTO = ("paper", "watchlist", "radar", "journal", "ripple")
+AUTO = ("paper", "watchlist", "radar", "journal", "ripple", "news")
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 KEEP_ITEMS = 2000
 
@@ -276,6 +278,12 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
             out.extend(ripple_daily(st))
         except Exception:  # noqa: BLE001 - needs stored history; best effort like radar
             pass
+    if cfg["news"]:
+        try:
+            from ..news.store import news_alerts
+            out.extend(news_alerts(st))
+        except Exception:  # noqa: BLE001 - best effort
+            pass
     return out
 
 
@@ -287,7 +295,11 @@ def run(st: Settings, notify: bool = True) -> dict:
     """Evaluate every alert on the latest data; add new items to the inbox. Returns the new items."""
     from ..screener.engine import cached_screen
     screen = cached_screen(st)
-    found = user_alerts(st, screen) + auto_alerts(st, screen)
+    return add_items(st, user_alerts(st, screen) + auto_alerts(st, screen), notify)
+
+
+def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
+    """Add items to the inbox, skipping ids already there. Used by run() and by the intraday news poll."""
     items = inbox(st)
     seen = {i["id"] for i in items}
     now = datetime.now().isoformat(timespec="seconds")

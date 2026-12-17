@@ -110,13 +110,27 @@ min_trades = 30                  # fewer trades than this and the checklist warn
 name = "NIFTY 50 TRI"
 
 [news]
-# Free headlines for watched stocks (terms checked 15 Dec 2026; see docs/ARCHITECTURE.md).
-# Only headline, source, time and link are stored. Run by `tradeos daily` and `tradeos news --fetch`.
-enable_gdelt = true                 # GDELT DOC 2.0 API: free for any use with a citation
+# Free headlines (terms checked 15 Dec 2026; see docs/ARCHITECTURE.md). Only headline, source, time, link and
+# sentiment are stored. Full fetch: `tradeos daily` and `tradeos news --fetch`. RSS-only poll: every poll_minutes
+# during market hours while `tradeos dev` is open, or `tradeos news-watch`.
+enable_pulse = true                 # Zerodha Pulse RSS (aggregated Indian business news)
+pulse_url = "https://pulse.zerodha.com/feed.php"
+enable_nse = true                   # NSE corporate filings RSS (nseindia.com/rss-feed)
+nse_feeds = ["announcements", "results", "corporate_actions", "board_meetings", "insider_trading"]
 enable_business_standard = true     # Business Standard public RSS feeds
+enable_gdelt = true                 # GDELT DOC 2.0 API: free for any use with a citation (full fetch only)
 gdelt_timespan = "1d"               # how far back each GDELT search looks
 sentiment_model = "lexicon"         # "lexicon" (word list, no download) or "finbert" (needs pip install transformers torch)
+fuzzy_match = 0.9                   # 0-1; how close a misspelt company name must be (1 = exact names only)
 keep_days = 400
+poll_in_app = true                  # poll the RSS feeds while the local server is open
+poll_minutes = 15
+market_open = "09:15"               # IST
+market_close = "15:30"
+holidays = []                       # NSE holidays to skip, e.g. ["2026-12-25"]
+alert_negative = true               # Inbox item for each negative headline on a watchlist/portfolio stock
+alert_volume_ratio = 3.0            # Inbox item when today's headlines >= this x the stock's 30-day daily average...
+alert_volume_min = 3                # ...and at least this many
 
 [youtube]
 # Calls from YouTube channels you follow (tradeos yt-channel add @handle). Needs two free keys in .env:
@@ -165,6 +179,7 @@ watchlist = true   # rulebook verdict changes
 radar = true       # radar setups triggered, stopped or hit target
 journal = true     # forecasts graded at 3m / 6m / 1y
 ripple = true      # sector ripple alerts, only from patterns that passed the backtest in [links]
+news = true        # negative headlines and unusual headline volume on watchlist/portfolio stocks ([news] alert_*)
 telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
 
 [regime]
