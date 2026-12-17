@@ -98,6 +98,28 @@ class ScreenIn(BaseModel):
     descending: bool = True
 
 
+class BuyRule(BaseModel):
+    field: str = Field(..., max_length=40)
+    op: str = Field(..., max_length=20)
+    value: bool | float | str
+    weight: float = 1.0
+    must: bool = False
+    label: str | None = Field(None, max_length=120)
+
+
+class BuyRuleSet(BaseModel):
+    id: str = Field("", max_length=41)
+    label: str = Field("My buy rules", max_length=80)
+    description: str = Field("", max_length=300)
+    buy_at: float = 100
+    rules: list[BuyRule] = Field(..., min_length=1, max_length=20)
+
+
+class VerdictCheck(BaseModel):
+    symbol: str = Field(..., pattern=SYMBOL)
+    draft: BuyRuleSet
+
+
 def register(app: FastAPI, st: Settings, records) -> None:
     # ---- paper desk ---------------------------------------------------------------------
     from .paper import desk
@@ -313,4 +335,45 @@ def register(app: FastAPI, st: Settings, records) -> None:
         from .screener.custom import drop
         if not drop(st, screen_id):
             raise HTTPException(404, "no saved screen with that id")
+        return {"ok": True}
+
+    # ---- buy verdict (Stock lookup) -------------------------------------------------------
+    @app.get("/api/verdict/{symbol}")
+    def verdict(symbol: str, rules: str | None = Query(None, max_length=41)):
+        from .verdict import stock_verdict
+        try:
+            return stock_verdict(st, symbol, set_id=rules)
+        except KeyError:
+            raise HTTPException(404, f"no stored prices for {symbol.upper()}") from None
+
+    @app.post("/api/verdict/check")
+    def verdict_check(req: VerdictCheck):
+        """Score an unsaved rule set, so the bar moves while you edit."""
+        from .verdict import RuleError, rule_verdict, check_set, stock_row
+        row = stock_row(st, req.symbol)
+        if row is None:
+            raise HTTPException(404, f"no stored prices for {req.symbol.upper()}")
+        try:
+            return rule_verdict(row, check_set(req.draft.model_dump(), need_id=False))
+        except RuleError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/buy-rules")
+    def buy_rules():
+        from .verdict import rule_sets
+        return rule_sets(st)
+
+    @app.post("/api/buy-rules")
+    def buy_rules_save(req: BuyRuleSet):
+        from .verdict import RuleError, save_set
+        try:
+            return save_set(st, req.model_dump())
+        except RuleError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/buy-rules/{set_id}/drop")
+    def buy_rules_drop(set_id: str):
+        from .verdict import drop_set
+        if not drop_set(st, set_id):
+            raise HTTPException(404, "no saved rule set with that id")
         return {"ok": True}

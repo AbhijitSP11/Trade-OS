@@ -19,6 +19,7 @@ import { api, type QualityStatus, type StockBar, type StockHistory, type StockHi
 import { Panel } from '../components/Panel'
 import { PriceChart, type Candle, type ChartMark, type ChartOutline, type Level } from '../components/PriceChart'
 import { StockPatternsPanel } from '../components/StockPatterns'
+import { BuyVerdict } from '../components/BuyVerdict'
 import { api2, type Levels } from '../api2'
 import { pct, signClass } from '../format'
 
@@ -210,6 +211,8 @@ export function Lookup({ symbol, onSymbol, onDeepResearch, onSetup }: {
                   tip="Share of days whose close matched a second source. Unverified days are skipped by backtests."
                   sub={`${(data.counts.VERIFIED ?? 0).toLocaleString('en-IN')} of ${data.days.toLocaleString('en-IN')} verified${data.counts.INVALID ? ` · ${data.counts.INVALID} invalid` : ''}`} />
           </StatGrid>
+
+          <BuyVerdict key={`verdict-${data.symbol}`} symbol={data.symbol} />
 
           <Panel
             title="Price and volume"
