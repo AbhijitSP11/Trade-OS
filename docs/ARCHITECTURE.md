@@ -54,6 +54,8 @@ channel was right.
 | Tracking | `rules/watchlist.py` | Built | Auto-add passes, manual add/drop, daily score rows, archive, parameter snapshots |
 | Tracking | `journal/store.py`, `journal/grading.py` | Built | Locked signals (SHA-256 per entry, `tradeos journal --verify`); grading at 3m/6m/1y, target/stop first, Brier, scorecards per source and channel |
 | Learning | `journal/changes.py` | Built | What changed before hits and misses (from snapshots); pattern cards; daily matches across the watchlist |
+| Learning | `journal/prove.py` | Built | Tests a pattern card on past prices (`tradeos patterns --prove ID`): matches vs an average day after 20 and 63 sessions, source stock left out, month-clustered t-stat, both halves must hold; result saved on the card |
+| Learning | `journal/insights.py` | Built | `tradeos patterns`: Claude's calibration (stated confidence vs hit rate), live score bands, Claude vs rule verdict and who was right; Claude's latest signal on each Watchlist row |
 | Learning | `backtest/`, `research.py` | Built | Swing backtester, walk-forward compare, checklist, held-back period |
 | Learning | `backtest/rulebook_test.py` | Built | Replay the rulebook at past month-ends (point-in-time prices, members, dated fundamentals); score band and verdict vs 3m/6m/1y excess returns, per-rule pass/fail gap, rank correlation, top-N monthly portfolio after costs; draft-vs-saved compare. Reports in `reports/rulebook/`, logged to `reports/variants.csv` |
 | Indicators | `market/breadth.py` | Built | Breadth (advancers, % above 50/200-day, new highs/lows, A/D line) and a sector heatmap |

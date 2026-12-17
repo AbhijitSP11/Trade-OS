@@ -282,24 +282,18 @@ def _eod_last_date(store: Store) -> str | None:
 
 # ---- rulebook backtest ------------------------------------------------------------------------
 
-def rulebook_test(st: Settings, start: str, end: str, universe_mode: str = "pit", demo: bool = False,
-                  use_holdout: bool = False, top_n: int = 5, rules_text: str | None = None,
-                  compare_text: str | None = None, progress=None) -> Path:
-    """Replay a rulebook (default: the current one) at past month-ends; optionally a second one
-    side by side (a proposed change). Saves under reports/rulebook/."""
-    from .backtest.rulebook_test import Inputs, run, save
+def history_inputs(st: Settings, start: str, end: str, universe_mode: str = "pit", demo: bool = False,
+                   use_holdout: bool = False):
+    """Prices, point-in-time universe, benchmark and dated fundamentals for a replay over past
+    dates, clipped before the held-back period unless opened. Returns (Inputs, start, end, used_holdout).
+    Shared by the rulebook backtest and the pattern-card test."""
+    from .backtest.rulebook_test import Inputs
     from .research import clip_to_holdout
     from .rules.fundamentals import fundamentals_history
-    from .rules.rulebook import RulebookError, load_rulebook, parse_rulebook
     try:
         s0, e0, clip_note = clip_to_holdout(st, start, end, use_holdout)
     except ValueError as e:
         raise SetupError(str(e))
-    try:
-        rb = parse_rulebook(rules_text, "proposed") if rules_text else load_rulebook(st)
-        other = parse_rulebook(compare_text, "proposed") if compare_text else None
-    except RulebookError as e:
-        raise SetupError(f"Rulebook problem: {e}")
     if demo:
         prices, universe, _, bench_df = _demo_inputs()
         notes = ["SYNTHETIC data: random walks, not real prices. The numbers mean nothing."]
@@ -319,6 +313,22 @@ def rulebook_test(st: Settings, start: str, end: str, universe_mode: str = "pit"
         notes.append(clip_note)
     inp = Inputs(prices=prices, universe=universe, bench=bench, fundamentals=fund, notes=notes)
     used_holdout = bool(use_holdout and clip_note is None and e0 >= _h(st))
+    return inp, s0, e0, used_holdout
+
+
+def rulebook_test(st: Settings, start: str, end: str, universe_mode: str = "pit", demo: bool = False,
+                  use_holdout: bool = False, top_n: int = 5, rules_text: str | None = None,
+                  compare_text: str | None = None, progress=None) -> Path:
+    """Replay a rulebook (default: the current one) at past month-ends; optionally a second one
+    side by side (a proposed change). Saves under reports/rulebook/."""
+    from .backtest.rulebook_test import run, save
+    from .rules.rulebook import RulebookError, load_rulebook, parse_rulebook
+    try:
+        rb = parse_rulebook(rules_text, "proposed") if rules_text else load_rulebook(st)
+        other = parse_rulebook(compare_text, "proposed") if compare_text else None
+    except RulebookError as e:
+        raise SetupError(f"Rulebook problem: {e}")
+    inp, s0, e0, used_holdout = history_inputs(st, start, end, universe_mode, demo, use_holdout)
     params = {"start": str(s0.date()), "end": str(e0.date()), "universe": universe_mode, "top_n": top_n,
               "synthetic": demo, "used_holdout": used_holdout}
     res = run(st, rb, inp, s0, e0, top_n, progress)

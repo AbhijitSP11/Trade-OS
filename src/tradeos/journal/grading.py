@@ -67,7 +67,8 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
         row = {"signal_id": sig["signal_id"], "source": sig["source"], "author": sig.get("author", ""),
                "symbol": sig["symbol"], "call": sig["call"], "date": sig["date"], "horizon": h,
                "sessions": int(len(path)), "sessions_needed": n, "status": "graded" if done else "open",
-               "price": sig["price"], "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict")}
+               "price": sig["price"], "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict"),
+               "rulebook": sig.get("rulebook"), "confidence": f.get("confidence"), "beat_forecast": f.get("beat_benchmark")}
         if path.empty:
             out.append(row)
             continue
