@@ -849,6 +849,49 @@ def cmd_lookalike(st: Settings, args) -> None:
         print(f"Note: {n}")
 
 
+def cmd_setup(st: Settings, args) -> None:
+    """Stocks showing the same changes as a past move (or a saved pattern card), and that setup's track record."""
+    from .patterns.setups import SetupError, from_event, scan_card
+    try:
+        if args.card:
+            r = scan_card(st, args.card, demo=args.demo)
+        elif args.symbol and args.start and args.end:
+            r = from_event(st, args.symbol, args.start, args.end, demo=args.demo)
+        else:
+            sys.exit("Give SYMBOL START END (the signal day and the day of the move), or --card ID.")
+    except KeyError as e:
+        sys.exit(f"Nothing found for {e.args[0]}")
+    except (SetupError, ValueError, runs.SetupError) as e:
+        sys.exit(f"Could not scan: {e}")
+    if args.json:
+        print(json.dumps(r, indent=1, default=str))
+        return
+    if r.get("source"):
+        src = r["source"]
+        print(f"What changed in {src['symbol']}, {src['start']} to {src['end']} ({src['window']} sessions):")
+        for c in src["changes"][:8]:
+            pc = f" ({c['change_pct']:+.0f}%)" if c.get("change_pct") is not None else ""
+            print(f"  {c['field']}: {c['before']} -> {c['after']}{pc}")
+    s = r["setup"]
+    print(f"\nSetup, within {s['window_sessions']} sessions:")
+    for c in s["conditions"]:
+        print(f"  {c['field']} {c['change'].replace('_', ' ')}{'' if c['value'] is None else ' ' + str(c['value'])}")
+    h = r["history"]
+    if h.get("n"):
+        f = lambda v: "-" if v is None else f"{v:+.2f}%"  # noqa: E731
+        print(f"\nTrack record ({h['from']} to {h['cutoff']}): seen {h['n_10']:,} times; edge {f(h['edge_10'])} over 10 sessions, "
+              f"{f(h['edge_20'])} over 20; up {h['up_pct_10']:.0f}% vs {h['base_up_pct_10']:.0f}% any day; "
+              f"{'HOLDS UP' if h['holds_up'] else 'not proven'} (checked after {h['split']}: {f(h['verify_edge_10'])})")
+    else:
+        print("\nNo track record: the setup never showed up before the held-back date.")
+    print(f"\nEvery condition holds today ({r['date']}, {r['stocks']} stocks): "
+          + (", ".join(m["symbol"] for m in r["matches"]) or "none"))
+    if r["closest"]:
+        print("Closest to the original move: " + ", ".join(f"{c['symbol']} ({c['distance']:.2f})" for c in r["closest"][:10]))
+    for n in r.get("notes", []):
+        print(f"Note: {n}")
+
+
 def cmd_links(st: Settings, args) -> None:
     """Sector lead-lag links (tested on past data), today's ripple alerts, or a stock's closest peers."""
     from .patterns.service import links_overview, peers
@@ -1321,6 +1364,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--csv", help="your own chart's candles: CSV with date, open, high, low, close")
     s.add_argument("--bars", type=int, default=20); s.add_argument("--top", type=int, default=30)
     s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
+    s = sub.add_parser("setup", help="stocks showing the same changes as a past move (SYMBOL START END) or a --card, with its track record")
+    s.add_argument("symbol", nargs="?"); s.add_argument("start", nargs="?"); s.add_argument("end", nargs="?")
+    s.add_argument("--card", help="a saved pattern card id instead"); s.add_argument("--json", action="store_true")
+    s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s = sub.add_parser("links", help="sector correlation, lead-lag, backtested ripple alerts, or --peers SYMBOL")
     s.add_argument("--peers", metavar="SYMBOL"); s.add_argument("--demo", action="store_true", help="use SYNTHETIC data")
     s.add_argument("--sector", help="also show stock links inside this sector (who moves first)")
@@ -1370,7 +1417,7 @@ def main(argv: list[str] | None = None) -> None:
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
-        "lookalike": cmd_lookalike, "links": cmd_links,
+        "lookalike": cmd_lookalike, "setup": cmd_setup, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
         "yt-alias": cmd_yt_alias, "yt-strategy": cmd_yt_strategy, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
     }[args.cmd](st, args)

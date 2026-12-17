@@ -6,6 +6,8 @@ import {
 
 export type Candle = { date: string; open: number | null; high: number | null; low: number | null; close: number | null; volume?: number | null; flagged?: boolean }
 export type Level = { price: number; kind: 'entry' | 'stop' | 'target' | 'support' | 'resistance'; title: string }
+export type ChartMark = { date: string; text: string; direction: string }
+export type ChartOutline = { points: { date: string; price: number }[]; neckline: { date: string; price: number }[]; direction: string }
 export type Projection = { date: string; p5: number; p25: number; p50: number; p75: number; p95: number }
 
 /** Resolve a CSS colour (tokens can be var()/color-mix()) to rgb() so the chart library can read it. */
@@ -37,8 +39,9 @@ const withAlpha = (rgb: string, a: number) => rgb.replace(/^rgba?\(([^)]+)\)$/, 
  * Trading-style price chart: candles (or a close line), volume underneath, price scale on the right,
  * crosshair, optional entry/stop/target lines and a projected fan after the last candle.
  */
-export function PriceChart({ candles, levels = [], projection, height = 360, style = 'candles', label }: {
+export function PriceChart({ candles, levels = [], projection, height = 360, style = 'candles', label, marks, outlines }: {
   candles: Candle[]; levels?: Level[]; projection?: Projection[]; height?: number; style?: 'candles' | 'line'; label: string
+  marks?: ChartMark[]; outlines?: ChartOutline[]
 }) {
   const box = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -72,8 +75,30 @@ export function PriceChart({ candles, levels = [], projection, height = 360, sty
         main.setData(rows.map((b) => ({ time: b.date as Time, value: b.close! })))
       }
       const flagged = rows.filter((b) => b.flagged)
-      if (flagged.length) {
-        createSeriesMarkers(main, flagged.map((b) => ({ time: b.date as Time, position: 'aboveBar' as const, color: c.amber, shape: 'circle' as const, size: 0.6 })))
+      const have = new Set(rows.map((b) => b.date))
+      const dirColor = (d: string) => (d === 'bullish' ? c.up : d === 'bearish' ? c.down : c.text)
+      const allMarks = [
+        ...flagged.map((b) => ({ time: b.date as Time, position: 'aboveBar' as const, color: c.amber, shape: 'circle' as const, size: 0.6 })),
+        ...(marks ?? []).filter((m) => have.has(m.date)).map((m) => ({
+          time: m.date as Time, position: m.direction === 'bearish' ? 'aboveBar' as const : 'belowBar' as const, color: dirColor(m.direction),
+          shape: m.direction === 'bullish' ? 'arrowUp' as const : m.direction === 'bearish' ? 'arrowDown' as const : 'square' as const,
+          text: m.text, size: 0.8,
+        })),
+      ].sort((a, b) => String(a.time).localeCompare(String(b.time)))
+      if (allMarks.length) createSeriesMarkers(main, allMarks)
+      for (const o of outlines ?? []) {
+        const pts = o.points.filter((p) => have.has(p.date))
+        if (pts.length >= 2) {
+          const s = chart.addSeries(LineSeries, { color: withAlpha(dirColor(o.direction), 0.8), lineWidth: 1, lastValueVisible: false,
+                                                  priceLineVisible: false, crosshairMarkerVisible: false })
+          s.setData(pts.map((p) => ({ time: p.date as Time, value: p.price })))
+        }
+        const nk = o.neckline.filter((p) => have.has(p.date))
+        if (nk.length === 2 && nk[0].date < nk[1].date) {
+          const s = chart.addSeries(LineSeries, { color: withAlpha(dirColor(o.direction), 0.9), lineWidth: 1, lineStyle: LineStyle.Dashed,
+                                                  lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false })
+          s.setData(nk.map((p) => ({ time: p.date as Time, value: p.price })))
+        }
       }
       if (rows.some((b) => b.volume != null)) {
         const vol = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
@@ -109,7 +134,7 @@ export function PriceChart({ candles, levels = [], projection, height = 360, sty
     const mo = new MutationObserver(draw)
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => { mo.disconnect(); chart?.remove(); chartRef.current = null }
-  }, [candles, levels, projection, height, style])
+  }, [candles, levels, projection, height, style, marks, outlines])
 
   return <div ref={box} className="price-chart" style={{ height }} role="img" aria-label={label} />
 }

@@ -114,6 +114,14 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
   }, [refresh])
 
   const open = (s: string) => { setStock(s); setTab('stock') }
+  // Patterns tab > Same setup: from a stock's date range, or a saved card ("card:<id>").
+  const openSetup = (s: string, start: string, end: string) => {
+    const p = new URLSearchParams(window.location.search)
+    p.set('psec', 'setups')
+    if (s.startsWith('card:')) { p.set('scard', s.slice(5)); p.delete('ssym') } else { p.set('ssym', s); p.set('sfrom', start); p.set('sto', end); p.delete('scard') }
+    window.history.pushState(null, '', `?${p.toString()}`)
+    setTab('patterns')
+  }
   const selected = report || reports?.[0]?.id || null
   const canRunReal = !!status && status.price_symbols > 0 && status.constituents > 0
 
@@ -173,7 +181,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
           <Run canRunReal={canRunReal} onDone={async (id) => { await refresh(); setReport(id); setTab('results') }} />
         )}
         {tab === 'watchlist' && <Watchlist onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
-        {tab === 'journal' && <Journal onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
+        {tab === 'journal' && <Journal onOpenStock={(s) => { setStock(s); setTab('stock') }} onSetup={openSetup} />}
         {tab === 'portfolio' && <Portfolio onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'screener' && <Screener onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'sectors' && <Sectors onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
@@ -181,7 +189,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
         {tab === 'patterns' && <Patterns onOpenStock={(s) => { setStock(s); setTab('stock') }} />}
         {tab === 'radar' && <Radar onOpenStock={(s) => { setStock(s); setTab('stock') }} onPaperBuy={(s) => onCommand({ kind: 'stock', symbol: s, action: 'buy' })}
                                      onTimeMachine={(s, levels) => onCommand({ kind: 'stock', symbol: s, action: 'timemachine', levels })} />}
-        {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} onDeepResearch={(s) => { setCtx((x) => ({ symbol: s, nav: x.nav + 1 })); setTab('deep') }} />}
+        {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} onSetup={openSetup} onDeepResearch={(s) => { setCtx((x) => ({ symbol: s, nav: x.nav + 1 })); setTab('deep') }} />}
         {tab === 'deep' && <DeepResearch key={ctx.nav} initialSymbol={ctx.symbol || undefined} onOpenStock={open} />}
         {tab === 'inbox' && <Inbox key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} onChange={loadUnread} />}
         {tab === 'paper' && <Paper key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}

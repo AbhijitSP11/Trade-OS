@@ -1,4 +1,4 @@
-"""Candle and simple chart patterns on daily bars, and how each did afterwards in the past.
+"""Candle patterns and chart patterns (see chart.py) on daily bars, and how each did afterwards in the past.
 
 Every pattern is a rule on the day's open, high, low, close and volume plus the bars before it, so
 it is known at that day's close. "Afterwards" is the close 5, 10 and 20 sessions later.
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+
+from .chart import CHART_PATTERNS, detect_chart
 
 HORIZONS = (5, 10, 20)
 
@@ -36,6 +38,8 @@ PATTERNS: dict[str, tuple[str, str, str]] = {
     "breakout_20d": ("20-day breakout on volume", "bullish", "Closed above the prior 20-day high on 1.5x average volume"),
     "breakdown_20d": ("20-day breakdown", "bearish", "Closed below the prior 20-day low"),
 }
+CANDLE_IDS = tuple(PATTERNS)
+PATTERNS.update(CHART_PATTERNS)
 
 
 def detect(bars: pd.DataFrame) -> pd.DataFrame:
@@ -92,6 +96,7 @@ def detect(bars: pd.DataFrame) -> pd.DataFrame:
         v20 = s(v).rolling(20, min_periods=20).mean().shift(1).to_numpy()
         out["breakout_20d"] = (c > hi20) & (v > 1.5 * v20)
         out["breakdown_20d"] = c < lo20
+    out.update(detect_chart(bars))
     df = pd.DataFrame({k: np.nan_to_num(out[k].astype(float), nan=0.0).astype(bool) for k in PATTERNS})
     df.insert(0, "date", pd.to_datetime(bars["date"]).to_numpy())
     return df
@@ -168,7 +173,7 @@ def latest_hits(prices: dict[str, pd.DataFrame], sector: dict[str, str], stats: 
     by = {s["id"]: s for s in stats}
     rows = []
     for sym, p in prices.items():
-        tail = p.tail(days + 25).reset_index(drop=True)
+        tail = p.tail(days + 160).reset_index(drop=True)
         d = detect(tail).tail(days)
         last = p["date"].max()
         for _, r in d.iterrows():
@@ -187,11 +192,11 @@ def latest_hits(prices: dict[str, pd.DataFrame], sector: dict[str, str], stats: 
 
 def stock_patterns(p: pd.DataFrame, bars: int = 120) -> list[dict]:
     """Pattern marks on one stock's recent bars (for drawing on its chart)."""
-    d = detect(p.tail(bars + 25)).tail(bars)
+    d = detect(p.tail(bars + 160)).tail(bars)
     out = []
     for _, r in d.iterrows():
         for pid in PATTERNS:
             if r[pid]:
                 out.append({"date": str(pd.Timestamp(r["date"]).date()), "pattern": pid, "label": PATTERNS[pid][0],
-                            "direction": PATTERNS[pid][1]})
+                            "direction": PATTERNS[pid][1], "kind": "candle" if pid in CANDLE_IDS else "chart"})
     return out

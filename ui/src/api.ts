@@ -410,7 +410,7 @@ export interface Grade extends Record<string, unknown> {
 }
 export type ScoreRow = { source?: string; author?: string; horizon: string; graded: number; call_correct_pct: number | null; in_range_pct: number | null
   beat_correct_pct: number | null; avg_return_pct: number | null; avg_excess_pct: number | null; brier: number | null; target_first: number; stop_first: number }
-export type Change = { field: string; before: unknown; after: unknown; change: string; change_pct?: number | null; delta?: number }
+export type Change = { field: string; before: unknown; after: unknown; change: string; change_pct?: number | null; delta?: number; rebuilt?: boolean }
 export type ReviewEvent = { signal_id: string; symbol: string; signal_date: string; event: string; event_date: string; changes: Change[]; note: string }
 export type PatternProof = { verdict: 'proven' | 'weak' | 'unstable' | 'no edge' | 'too few' | 'untestable' | 'no data'; reason: string
   matches: number; stocks_matched?: number; start?: string; end?: string; tested_at: string; used_holdout?: boolean; untestable_fields?: string[]
@@ -425,7 +425,7 @@ export type JournalInsights = {
   agreement: { groups: (Outcome & { horizon: string; claude: string; rules: string; agree: boolean })[]
     disagreements: { horizon: string; graded: number; claude_right_pct: number | null; rules_right_pct: number | null; too_few: boolean }[] }
 }
-export type PatternMatch = { symbol: string; pattern: string; name: string; date: string; since: string; proven: boolean }
+export type PatternMatch = { symbol: string; pattern: string; name: string; date: string; since: string; proven: boolean; watched?: boolean }
 export type JournalData = { signals: Signal[]; grades: Grade[]; scorecard: ScoreRow[]; by_author: ScoreRow[]; tampered: string[]
   events: ReviewEvent[]; patterns: PatternCard[]; matches: PatternMatch[] }
 export type NewsItem = { id: string; symbol: string; title: string; url: string; source: string; provider: string; published: string
@@ -449,6 +449,22 @@ export type RulebookRun = { id: string; rulebook: string; rulebook_hash: string;
   curve: { date: string; picks: string; held: number; return_pct: number; equity: number; benchmark_equity: number | null }[]
   compare?: { rulebook: string; bands: GroupStat[]; verdicts: GroupStat[]; rules: RuleStat[]; ic: Record<string, IcStat>; portfolio: RulebookPortfolio } }
 
+export type SetupCondition = { field: string; change: string; value: number | null }
+export type Setup = { id?: string; name: string; description?: string; window_sessions: number; conditions: SetupCondition[]; proven?: boolean }
+export type SetupHistory = { n: number; holds_up: boolean | null; direction?: 'up' | 'down' | null; cutoff?: string; split?: string; from?: string; to?: string
+  recent?: { symbol: string; date: string; ret_10: number }[] } & Record<string, number | string | boolean | null | undefined | unknown[]>
+export type SetupMatch = { symbol: string; sector: string; date: string; close: number; now: Record<string, unknown>; before: Record<string, unknown> }
+export type SetupClosest = { symbol: string; sector: string; distance: number; changes: Record<string, number> }
+export type SetupResult = { setup: Setup; date: string; stocks: number; synthetic: boolean; matches: SetupMatch[]; closest: SetupClosest[]
+  history: SetupHistory; fields: Record<string, string>; notes: string[]
+  source?: { symbol: string; start: string; end: string; window: number; changes: Change[] }; card?: PatternCard }
+export type PatternShape = { pattern: string; label: string; direction: string; date: string
+  points: { date: string; price: number }[]; neckline: { date: string; price: number }[] }
+export type PatternTrack = { pattern: string; label: string; direction: string; description: string; kind: 'candle' | 'chart'; recent: boolean
+  n: number; avg_10: number | null; up_pct: number | null; base_up_pct: number | null; edge_10: number | null
+  all_n: number | null; all_edge_10: number | null; all_up_pct: number | null; holds_up: boolean | null }
+export type StockPatterns = { symbol: string; sector: string; cutoff: string; synthetic: boolean
+  marks: { date: string; pattern: string; label: string; direction: string; kind: 'candle' | 'chart' }[]; shapes: PatternShape[]; track: PatternTrack[] }
 export type PatternStat = { id: string; label: string; direction: 'bullish' | 'bearish' | 'neutral'; description: string; horizon: number
   all_n: number; all_avg: number | null; all_edge: number | null; all_up_pct: number | null; all_base_up_pct: number | null; all_t: number | null
   find_n: number; find_edge: number | null; find_t: number | null; verify_n: number; verify_edge: number | null; verify_t: number | null
@@ -610,6 +626,13 @@ export const api = {
   strategies: () => get<Strategies>('/api/strategies'),
   compareStatus: () => get<CompareJob>('/api/compare/status'),
   patterns: (demo: boolean) => get<Patterns>(`/api/patterns?demo=${demo}`),
+  stockPatterns: (symbol: string, demo = false, bars = 250) => get<StockPatterns>(`/api/patterns/stock/${encodeURIComponent(symbol)}?demo=${demo}&bars=${bars}`),
+  setupFromEvent: (symbol: string, start: string, end: string, demo: boolean) =>
+    get<SetupResult>(`/api/setups/event?symbol=${encodeURIComponent(symbol)}&start=${start}&end=${end}&demo=${demo}`),
+  setupScan: (setup: Setup, demo: boolean) => post<SetupResult>('/api/setups/scan', { setup, demo }),
+  setupSave: (setup: Setup, save_id: string) => post<PatternCard>('/api/setups/save', { setup, save_id, demo: false }),
+  setupCards: () => get<PatternCard[]>('/api/setups/cards'),
+  setupCard: (id: string, demo: boolean) => get<SetupResult>(`/api/setups/card/${encodeURIComponent(id)}?demo=${demo}`),
   lookalike: (symbol: string, bars: number, date: string, demo: boolean) =>
     get<Lookalike>(`/api/lookalike?symbol=${encodeURIComponent(symbol)}&bars=${bars}&demo=${demo}${date ? `&date=${date}` : ''}`),
   lookalikeCsv: (text: string, bars: number, demo: boolean) => post<Lookalike>('/api/lookalike', { text, bars, demo }),
