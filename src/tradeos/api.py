@@ -123,6 +123,10 @@ def create_app(st: Settings) -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                        allow_methods=["GET", "POST"], allow_headers=["*"])
     run_lock = threading.Lock()
+    import os
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        from .portfolio.tracking import start_scheduler
+        start_scheduler(st)  # records tracked portfolio stocks' close once per weekday while the server is open
 
     @app.get("/api/health")
     def health():
@@ -389,6 +393,31 @@ def create_app(st: Settings) -> FastAPI:
         except StatementError as e:
             raise HTTPException(400, str(e))
         return save_statement(st, stmt, data, file.filename or "upload.xlsx")
+
+    @app.get("/api/portfolio/tracking")
+    def portfolio_tracking():
+        from .portfolio import tracking
+        return tracking.summary(st)
+
+    @app.get("/api/portfolio/tracking/{symbol}")
+    def portfolio_tracking_history(symbol: str):
+        from .portfolio import tracking
+        return {"symbol": symbol.upper(), "rows": _records(tracking.history(st, symbol))}
+
+    @app.post("/api/portfolio/tracking/{symbol}")
+    def portfolio_tracking_set(symbol: str, body: dict):
+        from .portfolio import tracking
+        try:
+            tracking.set_tracking(st, symbol, on=bool(body.get("on", True)), isin=body.get("isin"), name=body.get("name"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return tracking.summary(st)
+
+    @app.post("/api/portfolio/tracking-run")
+    def portfolio_tracking_run():
+        from .portfolio import tracking
+        r = tracking.run(st, force=True, echo=None)
+        return {"run": r, **tracking.summary(st)}
 
     @app.get("/api/reports")
     def reports():
