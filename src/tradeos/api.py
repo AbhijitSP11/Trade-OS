@@ -127,6 +127,8 @@ def create_app(st: Settings) -> FastAPI:
     if "PYTEST_CURRENT_TEST" not in os.environ:
         from .portfolio.tracking import start_scheduler
         start_scheduler(st)  # records tracked portfolio stocks' close once per weekday while the server is open
+        from .news.poll import start_scheduler as start_news_poll
+        start_news_poll(st)  # RSS headlines every [news] poll_minutes during market hours
 
     @app.get("/api/health")
     def health():
@@ -356,14 +358,31 @@ def create_app(st: Settings) -> FastAPI:
         return dict(pjob)
 
     @app.get("/api/news")
-    def news(symbol: str = "", days: int = 7):
+    def news(symbol: str = "", days: int = 7, scope: str = "all", sector: str = "", sentiment: str = "", limit: int = 200):
         from .news.store import news_view
-        return news_view(st, symbol or None, days=max(1, min(days, 400)))
+        return news_view(st, symbol or None, days=max(1, min(days, 400)), scope=scope, sector=sector or None,
+                         sentiment=sentiment or None, limit=max(1, min(limit, 1000)))
 
     @app.post("/api/news/fetch")
-    def news_fetch():
+    def news_fetch(mode: str = "full"):
         from .news.store import fetch_news
-        return fetch_news(st)
+        r = fetch_news(st, mode="quick" if mode == "quick" else "full")
+        r.pop("new_rows", None)
+        return r
+
+    @app.get("/api/news/poll")
+    def news_poll_status():
+        from .news import poll
+        return poll.status(st)
+
+    @app.get("/api/journal/{signal_id}/news")
+    def journal_signal_news(signal_id: str):
+        from .journal.store import signals
+        from .news.store import signal_news
+        sig = next((s for s in signals(st) if s["signal_id"] == signal_id), None)
+        if sig is None:
+            raise HTTPException(404, f"no signal {signal_id}")
+        return signal_news(st, sig)
 
     @app.get("/api/portfolio")
     def portfolio(as_of: str = ""):

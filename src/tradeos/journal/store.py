@@ -154,6 +154,11 @@ def log_signal(st: Settings, raw: dict, context: Context | None = None) -> dict:
     row = {"signal_id": signal_id, "created_at": created, "date": ctx.date, "source": sig["source"],
            "symbol": sig["symbol"], "call": sig["call"], "hash": _hash(payload), "payload": json.dumps(payload, sort_keys=True)}
     store.write_table(TABLE, pd.concat([df, pd.DataFrame([row])], ignore_index=True))
+    try:  # freeze the headlines that were out, for the review (stored apart, so the locked hash is unchanged)
+        from ..news.store import snapshot_signal
+        snapshot_signal(st, payload)
+    except Exception:  # noqa: BLE001 - news is context, never a reason to lose a signal
+        pass
     return payload
 
 

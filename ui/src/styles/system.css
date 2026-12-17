@@ -107,6 +107,13 @@ main p.text-xs.is-muted, main .footnote { font-size: var(--text-xs); line-height
 .link-sym { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--color-ink); cursor: pointer; text-align: start; }
 .link-sym:hover { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
 
+/* News headlines: tag, then the headline with its source line. */
+.news-list { display: flex; flex-direction: column; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
+.news-list > li { display: flex; gap: var(--space-xs); align-items: baseline; line-height: 1.45; }
+.news-list > li > :first-child { flex-shrink: 0; }
+.news-list .news-title { color: var(--color-ink); }
+.news-list .news-title:hover { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+
 /* ---------- Controls ---------- */
 .filter-chip { height: 28px; font-size: var(--text-sm); }
 .page-tab { height: 32px; font-size: var(--text-sm); }

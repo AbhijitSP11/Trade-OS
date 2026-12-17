@@ -19,6 +19,7 @@ import { api, type QualityStatus, type StockBar, type StockHistory, type StockHi
 import { Panel } from '../components/Panel'
 import { PriceChart, type Candle, type ChartMark, type ChartOutline, type Level } from '../components/PriceChart'
 import { StockPatternsPanel } from '../components/StockPatterns'
+import { StockNewsPanel } from '../components/News'
 import { api2, type Levels } from '../api2'
 import { pct, signClass } from '../format'
 
@@ -252,6 +253,8 @@ export function Lookup({ symbol, onSymbol, onDeepResearch, onSetup }: {
 
           {pats && <StockPatternsPanel data={pats} lastDate={data.last_date} onSetup={onSetup}
                                        startDate={data.bars.length > 21 ? data.bars[data.bars.length - 21].date : undefined} />}
+
+          <StockNewsPanel symbol={data.symbol} onOpenStock={onSymbol} />
 
           <Panel className="no-print" title="Daily rows" note="newest first, actual NSE prices" bodyClassName="p-2">
             <Table data={tableRows.slice(0, shown)} columns={columns} idKey="id" density="compact" verticalAlign="middle" />

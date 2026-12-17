@@ -334,7 +334,7 @@ def _journal_daily(st: Settings, fetch_news: bool = True) -> None:
     if fetch_news:
         from .news.store import fetch_news as _fetch
         r = _fetch(st)
-        print(f"news: {r['new']} new headlines for {r['symbols']} watched stocks" + (f" ({'; '.join(r['errors'])})" if r["errors"] else ""))
+        print(f"news: {r['new']} new headlines ({r['fetched']} read, {r['symbols']} tracked stocks)" + (f" ({'; '.join(r['errors'])})" if r["errors"] else ""))
 
 
 def _read_json_arg(path: str) -> dict:
@@ -473,21 +473,54 @@ def _print_proof(r: dict) -> None:
 
 def cmd_news(st: Settings, args) -> None:
     from .news.store import fetch_news, news_view
-    if args.fetch:
-        r = fetch_news(st, [args.symbol.upper()] if args.symbol else None)
-        print(f"fetched {r['fetched']} headlines, {r['new']} new for {r['symbols']} stocks")
+    if args.fetch or args.quick:
+        r = fetch_news(st, [args.symbol.upper()] if args.symbol else None, mode="quick" if args.quick else "full")
+        print(f"read {r['fetched']} headlines, {r['new']} new (matched against {r.get('universe', 0)} stocks)")
         for e in r["errors"]:
             print("  problem:", e)
-    v = news_view(st, args.symbol, days=args.days)
+    v = news_view(st, args.symbol, days=args.days, scope="all" if args.all or args.symbol else "tracked",
+                  sector=args.sector, sentiment=args.sentiment)
     if not v["items"]:
-        print("No stored headlines in this period.")
+        hint = "" if args.all or args.symbol else " for your watchlist and portfolio (try --all)"
+        print(f"No stored headlines in this period{hint}.")
         return
     for it in v["items"][: args.top]:
         mark = {"positive": "+", "negative": "-", "neutral": " "}[it["sentiment_label"]]
         thread = f" [{it['thread_size']} in story]" if it["thread_size"] > 1 else ""
-        print(f"{mark} {it['published'][:16]} {it['symbol']:<11} {it['title']}{thread}\n    {it['url']}")
+        print(f"{mark} {_ist(it['published'])} {it['symbol']:<11} {it['title']}{thread}\n    {it['source']} · {it['url']}")
+    if v["total"] > args.top:
+        print(f"... {v['total'] - args.top} more (--top N)")
     if v.get("related"):
         print(f"\nSame sector ({v['sector']}):", ", ".join(f"{r['symbol']} ({r['headlines']})" for r in v["related"]))
+
+
+def _ist(iso: str) -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        return pd.Timestamp(iso).tz_convert(ZoneInfo("Asia/Kolkata")).strftime("%d %b %H:%M")
+    except Exception:  # noqa: BLE001
+        return iso[:16]
+
+
+def cmd_news_watch(st: Settings, args) -> None:
+    from .news import poll
+    if args.once:
+        r = poll.poll_once(st, force=True)
+        print(f"{r['fetched']} headlines read, {r['new']} new, {r['alerts']} alerts" + (f" (problems: {'; '.join(r['errors'])})" if r["errors"] else ""))
+        return
+    s = poll.status(st)
+    print(f"news-watch: every {s['every_minutes']} min, {s['hours']} on weekdays (Ctrl+C to stop)")
+    n = poll.watch(st)
+    print(f"news-watch: {n} polls")
+
+
+def cmd_news_alias(st: Settings, args) -> None:
+    from .news.store import add_alias, aliases
+    if args.alias and args.symbol:
+        add_alias(st, args.alias, args.symbol)
+        print(f"headlines saying '{args.alias}' now match {args.symbol.upper()}")
+    for k, v in sorted(aliases(st).items()):
+        print(f"{k:<30} {v}")
 
 
 def cmd_predict_context(st: Settings, args) -> None:
@@ -1316,9 +1349,17 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--demo", action="store_true", help="test on synthetic data (not saved)")
     s.add_argument("--holdout", action="store_true", help="include the held-back period (logged)")
     s.add_argument("--json", action="store_true")
-    s = sub.add_parser("news", help="recent headlines for watched stocks (or one), with sentiment")
-    s.add_argument("symbol", nargs="?"); s.add_argument("--fetch", action="store_true")
+    s = sub.add_parser("news", help="recent headlines for your watchlist and portfolio (or one stock), with sentiment")
+    s.add_argument("symbol", nargs="?")
+    s.add_argument("--fetch", action="store_true", help="fetch every source first (RSS, Upstox, GDELT)")
+    s.add_argument("--quick", action="store_true", help="fetch only the RSS feeds first (Zerodha Pulse, NSE, Business Standard)")
+    s.add_argument("--all", action="store_true", help="every matched stock, not only watchlist and portfolio")
+    s.add_argument("--sector"); s.add_argument("--sentiment", choices=["positive", "negative", "neutral"])
     s.add_argument("--days", type=int, default=7); s.add_argument("--top", type=int, default=40)
+    s = sub.add_parser("news-watch", help="poll the RSS news feeds every 15 minutes during market hours (09:15-15:30 IST)")
+    s.add_argument("--once", action="store_true", help="one poll now, whatever the time")
+    s = sub.add_parser("news-alias", help="list your stock name aliases for news matching, or add one: news-alias 'Jio Financial' JIOFIN")
+    s.add_argument("alias", nargs="?"); s.add_argument("symbol", nargs="?")
     s = sub.add_parser("predict-context", help="(for /predict) everything known about a stock today, as JSON")
     s.add_argument("symbol")
     sub.add_parser("dhan-master", help="(paid, needs ENABLE_DHAN) download Dhan scrip master and map NSE symbols to security ids")
@@ -1413,7 +1454,7 @@ def main(argv: list[str] | None = None) -> None:
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
         "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "signal": cmd_signal, "journal": cmd_journal,
-        "review": cmd_review, "pattern": cmd_pattern, "patterns": cmd_patterns, "news": cmd_news, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
+        "review": cmd_review, "pattern": cmd_pattern, "patterns": cmd_patterns, "news": cmd_news, "news-watch": cmd_news_watch, "news-alias": cmd_news_alias, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
         "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,

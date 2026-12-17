@@ -3,7 +3,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import {
   Inbox as InboxIcon, Wallet, Activity, LineChart, Play, Star, NotebookPen, TvMinimalPlay, Briefcase, Filter, LayoutGrid,
-  CandlestickChart, Radar as RadarIcon, Compass, FileSearch, GraduationCap, Search, ShieldCheck, History, Settings2, Moon, Sun, type LucideIcon,
+  CandlestickChart, Radar as RadarIcon, Compass, FileSearch, GraduationCap, Search, ShieldCheck, History, Settings2, Moon, Sun, Newspaper, type LucideIcon,
 } from 'lucide-react'
 import type { ColorMode } from './useColorMode'
 import { api, type DataStatus, type ReportListItem, type Settings } from './api'
@@ -22,6 +22,7 @@ import { Journal } from './pages/Journal'
 import { Patterns } from './pages/Patterns'
 import { YouTube } from './pages/YouTube'
 import { Inbox } from './pages/Inbox'
+import { News } from './pages/News'
 import { Paper } from './pages/Paper'
 import { Market } from './pages/Market'
 import { Explore } from './pages/Explore'
@@ -41,7 +42,7 @@ const NAV: { title: string; tabs: NavTab[] }[] = [
     { id: 'paper', label: 'Paper desk', icon: Wallet }, { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
   ] },
   { title: 'Research', tabs: [
-    { id: 'watchlist', label: 'Watchlist', icon: Star }, { id: 'screener', label: 'Screener', icon: Filter },
+    { id: 'watchlist', label: 'Watchlist', icon: Star }, { id: 'news', label: 'News', icon: Newspaper }, { id: 'screener', label: 'Screener', icon: Filter },
     { id: 'radar', label: 'Radar', icon: RadarIcon }, { id: 'sectors', label: 'Sectors', icon: LayoutGrid },
     { id: 'patterns', label: 'Patterns', icon: CandlestickChart }, { id: 'explore', label: 'Explore', icon: Compass },
     { id: 'timemachine', label: 'Time Machine', icon: History },
@@ -191,6 +192,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
                                      onTimeMachine={(s, levels) => onCommand({ kind: 'stock', symbol: s, action: 'timemachine', levels })} />}
         {tab === 'stock' && <Lookup symbol={stock} onSymbol={setStock} onSetup={openSetup} onDeepResearch={(s) => { setCtx((x) => ({ symbol: s, nav: x.nav + 1 })); setTab('deep') }} />}
         {tab === 'deep' && <DeepResearch key={ctx.nav} initialSymbol={ctx.symbol || undefined} onOpenStock={open} />}
+        {tab === 'news' && <News key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
         {tab === 'inbox' && <Inbox key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} onChange={loadUnread} />}
         {tab === 'paper' && <Paper key={ctx.nav} initialSymbol={ctx.symbol} onOpenStock={open} />}
         {tab === 'market' && <Market onOpenStock={open} />}
