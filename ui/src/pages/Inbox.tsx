@@ -13,8 +13,8 @@ import { Switch } from '@astryxdesign/core/Switch'
 import { api2, type AlertsData, type InboxItem } from '../api2'
 import { Panel } from '../components/Panel'
 
-const SOURCE: Record<string, 'blue' | 'green' | 'yellow' | 'gray' | 'red'> = {
-  alert: 'blue', paper: 'green', watchlist: 'yellow', radar: 'gray', journal: 'red',
+const SOURCE: Record<string, 'blue' | 'green' | 'yellow' | 'gray' | 'red' | 'purple'> = {
+  alert: 'blue', paper: 'green', watchlist: 'yellow', radar: 'gray', journal: 'red', ripple: 'purple',
 }
 const NEEDS: Record<string, { key: string; label: string } | null> = {
   price_above: { key: 'level', label: 'Price (₹)' }, price_below: { key: 'level', label: 'Price (₹)' },
@@ -45,7 +45,7 @@ export function Inbox({ onOpenStock, onChange, initialSymbol = '' }: { onOpenSto
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="Today" title="Inbox"
-                  description="Your alerts in one place: price levels you set, paper desk fills and exits, watchlist verdict changes, new radar setups and journal grades."
+                  description="Your alerts in one place: price levels you set, paper desk fills and exits, watchlist verdict changes, new radar setups, journal grades and backtested sector ripple alerts."
                   meta={[`${unread.length} unread`, 'checked after each tradeos daily']} />
 
       <Panel title={showRead ? 'All alerts' : 'Unread alerts'} note="Newest first">
@@ -58,7 +58,7 @@ export function Inbox({ onOpenStock, onChange, initialSymbol = '' }: { onOpenSto
         </div>
         {shown.length === 0
           ? <EmptyGuide icon={BellRing} title="You're all caught up"
-                        text="Alerts you set below, paper desk fills and exits, watchlist verdict changes, new radar setups and journal grades land here after each tradeos daily." />
+                        text="Alerts you set below, paper desk fills and exits, watchlist verdict changes, new radar setups, journal grades and sector ripple alerts land here after each tradeos daily." />
           : (
             <ul className="divide-y divide-[var(--color-rule)]">
               {shown.map((i) => (
