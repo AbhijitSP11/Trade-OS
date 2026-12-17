@@ -130,7 +130,9 @@ def test_update_adds_passes_and_is_idempotent(st, rb):
     daily = store.read_partitioned("watchlist_daily")
     assert len(daily) == 2 and set(daily["rulebook"]) == {"v1"}
     snaps = store.read_partitioned(SNAPSHOTS)
-    assert len(snaps) == 2 and '"roe": 25.0' in snaps.set_index("symbol").at["GOOD", "params"]
+    # watched stocks plus every Nifty 500 stock (WEAK is in the Nifty 500 but not watched)
+    assert set(snaps["symbol"]) == {"GOOD", "TECHONLY", "WEAK"}
+    assert '"roe": 25.0' in snaps.set_index("symbol").at["GOOD", "params"]
 
 
 def test_archive_after_failing_days(st, rb):

@@ -7,7 +7,7 @@
 2. Pattern cards (data/store/patterns.parquet): a named set of changes, written by you or by
    Claude in /patterns after reading what_changed(), e.g. "delivery up 50%+ and RSI from under 50
    to over 60 within 20 sessions". Each card records the signal it came from.
-3. match_patterns(): every evening, check each active watchlist stock's snapshots over the card's
+3. match_patterns(): every evening, check every snapshotted stock (watchlist + Nifty 500) over the card's
    window for the same changes. A match is a lead to look at, not a signal: a card only counts as
    proven once a backtest says so (`proven` stays false until then).
 """
@@ -29,8 +29,8 @@ class PatternError(ValueError):
     pass
 
 
-def _snaps(store: Store, symbols: list[str] | None = None) -> pd.DataFrame:
-    df = store.read_partitioned("snapshots", symbols=symbols)
+def _snaps(store: Store, symbols: list[str] | None = None, start=None) -> pd.DataFrame:
+    df = store.read_partitioned("snapshots", symbols=symbols, start=start)
     if df.empty:
         return df
     df["params"] = df["params"].map(json.loads)
@@ -56,18 +56,52 @@ def _diff(before: dict, after: dict, top: int) -> list[dict]:
     return out[:top]
 
 
+def _price_params(store: Store, symbol: str, start: str, end: str) -> tuple[str | None, str | None, dict, dict]:
+    """Price and volume numbers rebuilt from stored bars on the two dates (works before snapshots began)."""
+    from ..patterns.params import frame, params_on
+    bars = store.read_ohlcv(symbol)
+    if bars is None or len(bars) < 30:
+        return None, None, {}, {}
+    f = frame(bars.sort_values("date").reset_index(drop=True))
+    end_ts = pd.Timestamp(end)
+    before_end = f[f["date"] < end_ts] if end_ts > pd.Timestamp(start) else f[f["date"] <= end_ts]
+    da, a = params_on(f, start)
+    db, b = params_on(before_end, before_end["date"].max()) if not before_end.empty else (None, {})
+    return da, db, a, b
+
+
 def what_changed(st: Settings, symbol: str, start: str, end: str, top: int = 15) -> dict:
-    """The biggest changes in a stock's numbers between two dates (nearest snapshots on or before)."""
-    s = _snaps(Store(st.data_dir), [symbol])
-    if s.empty:
-        return {"symbol": symbol, "start": start, "end": end, "changes": [], "note": "no snapshots stored for this stock yet"}
-    a = s[s["date"] <= pd.Timestamp(start)]
-    b = s[s["date"] < pd.Timestamp(end)] if pd.Timestamp(end) > pd.Timestamp(start) else s[s["date"] <= pd.Timestamp(end)]
-    if a.empty or b.empty:
-        return {"symbol": symbol, "start": start, "end": end, "changes": [], "note": "no snapshot on or before one of the dates"}
-    ra, rb = a.iloc[-1], b.iloc[-1]
-    return {"symbol": symbol, "start": str(ra["date"].date()), "end": str(rb["date"].date()),
-            "changes": _diff(ra["params"], rb["params"], top), "note": ""}
+    """The biggest changes in a stock's numbers between two dates (nearest snapshots on or before).
+    Stored snapshots come first (they hold fundamentals); price and volume numbers rebuilt from the
+    stored bars fill in the rest, so this also works for dates before snapshots began."""
+    store = Store(st.data_dir)
+    s = _snaps(store, [symbol])
+    da = db = None
+    before: dict = {}
+    after: dict = {}
+    if not s.empty:
+        a = s[s["date"] <= pd.Timestamp(start)]
+        b = s[s["date"] < pd.Timestamp(end)] if pd.Timestamp(end) > pd.Timestamp(start) else s[s["date"] <= pd.Timestamp(end)]
+        if not a.empty and not b.empty:
+            ra, rb = a.iloc[-1], b.iloc[-1]
+            da, db = str(ra["date"].date()), str(rb["date"].date())
+            before, after = dict(ra["params"]), dict(rb["params"])
+    pa, pb, pbefore, pafter = _price_params(store, symbol, start, end)
+    rebuilt = []
+    if pa and pb and pa != pb:
+        for k in set(pbefore) & set(pafter):
+            if k not in before or k not in after:
+                before[k], after[k] = pbefore[k], pafter[k]
+                rebuilt.append(k)
+        da, db = da or pa, db or pb
+    if not before or not after:
+        note = "no snapshots or stored prices for this stock yet" if s.empty else "no snapshot on or before one of the dates"
+        return {"symbol": symbol, "start": start, "end": end, "changes": [], "note": note}
+    changes = _diff(before, after, top)
+    for c in changes:
+        c["rebuilt"] = c["field"] in rebuilt
+    note = "Price and volume numbers rebuilt from stored bars; no snapshot covered these dates." if rebuilt and s.empty else ""
+    return {"symbol": symbol, "start": da, "end": db, "changes": changes, "note": note}
 
 
 def review_events(st: Settings) -> list[dict]:
@@ -154,17 +188,20 @@ def _holds(cond: dict, first: dict, last: dict) -> bool:
 
 
 def match_patterns(st: Settings, symbols: list[str] | None = None) -> list[dict]:
-    """Watchlist stocks whose last `window_sessions` snapshots show every change on a card."""
+    """Stocks whose last `window_sessions` snapshots show every change on a card: every stock with
+    snapshots (watched stocks and the whole Nifty 500), or just `symbols`. `watched` marks yours."""
     cs = cards(st)
     if not cs:
         return []
     store = Store(st.data_dir)
-    if symbols is None:
-        wl = store.read_table("watchlist")
-        symbols = [] if wl is None else sorted(set(wl.loc[wl["status"] == "active", "symbol"]))
-    if not symbols:
+    wl = store.read_table("watchlist")
+    watched = set() if wl is None else set(wl.loc[wl["status"] == "active", "symbol"])
+    years = sorted(int(f.stem) for f in store._part_dir("snapshots").glob("*.parquet"))
+    if not years:
         return []
-    s = _snaps(store, symbols)
+    s = _snaps(store, symbols, start=pd.Timestamp(year=years[-1] - 1, month=1, day=1))  # windows are <= 250 sessions
+    if s.empty:
+        return []
     out = []
     for sym, g in s.groupby("symbol"):
         for c in cs:
@@ -174,5 +211,6 @@ def match_patterns(st: Settings, symbols: list[str] | None = None) -> list[dict]
             first, last = w.iloc[0]["params"], w.iloc[-1]["params"]
             if all(_holds(cond, first, last) for cond in c["conditions"]):
                 out.append({"symbol": sym, "pattern": c["id"], "name": c["name"], "date": str(w.iloc[-1]["date"].date()),
-                            "since": str(w.iloc[0]["date"].date()), "from_signal": c["from_signal"], "proven": c["proven"]})
+                            "since": str(w.iloc[0]["date"].date()), "from_signal": c["from_signal"], "proven": c["proven"],
+                            "watched": sym in watched})
     return out

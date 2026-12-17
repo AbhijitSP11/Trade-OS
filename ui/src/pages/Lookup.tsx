@@ -15,9 +15,10 @@ import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { PaperBuyButton } from '../components/Bits'
 import { TimeMachineButton } from '../components/TimeMachine'
-import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit } from '../api'
+import { api, type QualityStatus, type StockBar, type StockHistory, type StockHit, type StockPatterns } from '../api'
 import { Panel } from '../components/Panel'
-import { PriceChart, type Candle, type Level } from '../components/PriceChart'
+import { PriceChart, type Candle, type ChartMark, type ChartOutline, type Level } from '../components/PriceChart'
+import { StockPatternsPanel } from '../components/StockPatterns'
 import { api2, type Levels } from '../api2'
 import { pct, signClass } from '../format'
 
@@ -63,7 +64,10 @@ const columns: TableColumn<Row>[] = [
 ]
 
 
-export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; onSymbol: (s: string) => void; onDeepResearch?: (s: string) => void }) {
+export function Lookup({ symbol, onSymbol, onDeepResearch, onSetup }: {
+  symbol: string; onSymbol: (s: string) => void; onDeepResearch?: (s: string) => void
+  onSetup?: (symbol: string, start: string, end: string) => void
+}) {
   const [picked, setPicked] = useState<Item | null>(null)
   const [data, setData] = useState<StockHistory | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -81,6 +85,19 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
     price: l.price, kind: l.kind, title: `${l.kind === 'support' ? 'S' : 'R'} ×${l.touches}`,
   })), [lv, mode, data])
   const [shown, setShown] = useState(30)
+  const [pats, setPats] = useState<StockPatterns | null>(null)
+  const [showPats, setShowPats] = useState(true)
+  useEffect(() => { setPats(null); if (symbol) api.stockPatterns(symbol).then(setPats).catch(() => setPats(null)) }, [symbol])
+  const chartMarks = useMemo<ChartMark[] | undefined>(() => (showPats && pats
+    // Chart patterns get a label; candle patterns only a small arrow, and only over the last 60 sessions, to keep the chart readable.
+    ? (() => {
+        const recentFrom = data && data.bars.length > 60 ? data.bars[data.bars.length - 60].date : ''
+        return pats.marks.filter((m) => m.direction !== 'neutral' && (m.kind === 'chart' || m.date >= recentFrom))
+          .map((m) => ({ date: m.date, text: m.kind === 'chart' ? m.label : '', direction: m.direction }))
+      })() : undefined), [pats, showPats, data])
+  // Outlines are on split-adjusted prices, like the levels.
+  const chartOutlines = useMemo<ChartOutline[] | undefined>(() => (showPats && pats && !(mode !== 'adjusted' && data?.has_splits)
+    ? pats.shapes : undefined), [pats, showPats, mode, data])
 
   useEffect(() => {
     if (!symbol) { setData(null); return }
@@ -208,6 +225,10 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
                   <SegmentedControlItem value="on" label="S/R on" />
                   <SegmentedControlItem value="off" label="Off" />
                 </SegmentedControl>
+                <SegmentedControl label="Patterns" size="sm" value={showPats ? 'on' : 'off'} onChange={(v) => setShowPats(v === 'on')}>
+                  <SegmentedControlItem value="on" label="Patterns on" />
+                  <SegmentedControlItem value="off" label="Off" />
+                </SegmentedControl>
                 <SegmentedControl label="Chart" size="sm" value={chartStyle} onChange={setChartStyle}>
                   <SegmentedControlItem value="candles" label="Candles" />
                   <SegmentedControlItem value="line" label="Line" />
@@ -219,13 +240,18 @@ export function Lookup({ symbol, onSymbol, onDeepResearch }: { symbol: string; o
             }
           >
             <PriceChart candles={candles} style={chartStyle === 'line' ? 'line' : 'candles'} height={420} levels={showLevels ? levelLines : undefined}
+                        marks={chartMarks} outlines={chartOutlines}
                         label={`${data.symbol} daily ${chartStyle === 'line' ? 'close' : 'candles'} and volume`} />
             <p className="mt-2 footnote">
               Actual NSE prices. Amber dots mark days that are not verified; backtests skip them.
               {lv?.support && <> Blue lines are support, amber resistance: the nearest of each, plus levels touched 3+ times within 15% (swing lows/highs of the last year). Nearest support {lv.support.price.toLocaleString('en-IN')} ({lv.support.distance_pct.toFixed(1)}%){lv.resistance && <>, resistance {lv.resistance.price.toLocaleString('en-IN')} (+{lv.resistance.distance_pct.toFixed(1)}%)</>}.</>}
               {data.has_splits ? ' This stock had a split or bonus, so actual prices jump on that day.' : ''}
+              {showPats && pats && (pats.marks.length > 0 || pats.shapes.length > 0) && <> Labelled arrows mark chart patterns; small arrows mark candle patterns in the last 60 sessions (green bullish, red bearish). Track records are below.</>}
             </p>
           </Panel>
+
+          {pats && <StockPatternsPanel data={pats} lastDate={data.last_date} onSetup={onSetup}
+                                       startDate={data.bars.length > 21 ? data.bars[data.bars.length - 21].date : undefined} />}
 
           <Panel className="no-print" title="Daily rows" note="newest first, actual NSE prices" bodyClassName="p-2">
             <Table data={tableRows.slice(0, shown)} columns={columns} idKey="id" density="compact" verticalAlign="middle" />

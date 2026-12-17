@@ -22,7 +22,7 @@ const yesNo = (v: boolean | null | undefined) => (v == null ? <span className="i
 
 type Row = Signal & { key: string; grades: Record<string, Grade> }
 
-export function Journal({ onOpenStock }: { onOpenStock: (s: string) => void }) {
+export function Journal({ onOpenStock, onSetup }: { onOpenStock: (s: string) => void; onSetup?: (symbol: string, start: string, end: string) => void }) {
   const [data, setData] = useState<JournalData | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => { api.journal().then(setData).catch((e) => setError(String(e))) }, [])
@@ -59,11 +59,11 @@ export function Journal({ onOpenStock }: { onOpenStock: (s: string) => void }) {
           <Panel title="Signals" note="Newest first. Each horizon is graded once its trading days have passed; until then it shows the result so far." bodyClassName="p-2">
             <SignalTable rows={rows} onOpenStock={onOpenStock} />
           </Panel>
-          <Events events={data.events} onOpenStock={onOpenStock} />
+          <Events events={data.events} onOpenStock={onOpenStock} onSetup={onSetup} />
         </>
       )}
 
-      <Patterns data={data} onOpenStock={onOpenStock} />
+      <Patterns data={data} onOpenStock={onOpenStock} onSetup={onSetup} />
       <NewsPanel />
 
       <p className="footnote">
@@ -152,12 +152,12 @@ function SignalTable({ rows, onOpenStock }: { rows: Row[]; onOpenStock: (s: stri
   )
 }
 
-function Events({ events, onOpenStock }: { events: ReviewEvent[]; onOpenStock: (s: string) => void }) {
+function Events({ events, onOpenStock, onSetup }: { events: ReviewEvent[]; onOpenStock: (s: string) => void; onSetup?: (symbol: string, start: string, end: string) => void }) {
   if (events.length === 0) {
     return <Panel title="What changed before hits and misses"><p className="text-sm is-muted">Nothing yet. When a signal reaches its target or stop, or ends outside its forecast range, the numbers that moved most before it show here. Run /review in Claude Code for a written post-mortem.</p></Panel>
   }
   return (
-    <Panel title="What changed before hits and misses" note="From the daily snapshots: signal day vs the session before the event. Flips first, then the biggest moves.">
+    <Panel title="What changed before hits and misses" note="Signal day vs the session before the event: stored snapshots, plus price and volume numbers rebuilt from your daily bars. Flips first, then the biggest moves.">
       <div className="grid gap-4 lg:grid-cols-2">
         {events.map((e) => (
           <div key={e.signal_id} className="text-sm">
@@ -165,6 +165,8 @@ function Events({ events, onOpenStock }: { events: ReviewEvent[]; onOpenStock: (
               <button type="button" className="link-sym" onClick={() => onOpenStock(e.symbol)}>{e.symbol}</button>
               {' '}<Token label={EVENT_LABEL[e.event] ?? e.event} size="sm" color={e.event === 'target_hit' || e.event === 'above_range' ? 'green' : 'red'} />
               <span className="measured is-muted"> {fmtDate(e.signal_date)} → {fmtDate(e.event_date)}</span>
+              {onSetup && <>{' '}<button type="button" className="link" onClick={() => onSetup(e.symbol, e.signal_date, e.event_date)}
+                                         title="Scan every stock for the same changes today, and see how often they worked before">Same setup now</button></>}
             </p>
             {e.changes.length === 0 ? <p className="is-muted">{e.note || 'No snapshot changes recorded.'}</p> : (
               <ul className="space-y-0.5">
@@ -182,19 +184,20 @@ function Events({ events, onOpenStock }: { events: ReviewEvent[]; onOpenStock: (
   )
 }
 
-function Patterns({ data, onOpenStock }: { data: JournalData; onOpenStock: (s: string) => void }) {
+function Patterns({ data, onOpenStock, onSetup }: { data: JournalData; onOpenStock: (s: string) => void; onSetup?: (symbol: string, start: string, end: string) => void }) {
   if (data.patterns.length === 0) return null
   return (
-    <Panel title={`Pattern cards (${data.patterns.length})`} note="Saved from reviews with /patterns. Matches are leads until a backtest proves the pattern.">
+    <Panel title={`Pattern cards (${data.patterns.length})`} note="Saved from reviews with /patterns or the Patterns tab. Checked every evening on the whole Nifty 500; matches are leads until a backtest proves the pattern.">
       <div className="space-y-3 text-sm">
         {data.patterns.map((p) => {
           const m = data.matches.filter((x) => x.pattern === p.id)
           return (
             <div key={p.id}>
-              <p><span className="font-medium">{p.name}</span> {!p.proven && <Token label="Not proven" size="sm" color="gray" />}</p>
+              <p><span className="font-medium">{p.name}</span> {!p.proven && <Token label="Not proven" size="sm" color="gray" />}
+                {onSetup && <>{' '}<button type="button" className="link" onClick={() => onSetup(`card:${p.id}`, '', '')}>Scan and track record</button></>}</p>
               <p className="is-muted measured">within {p.window_sessions} sessions: {p.conditions.map((c) => `${c.field} ${c.change.replace('_', ' ')}${c.value != null ? ` ${c.value}` : ''}`).join(' · ')}</p>
               <p>Matching today: {m.length === 0 ? <span className="is-muted">none</span> : m.map((x, i) => (
-                <span key={x.symbol}>{i > 0 && ', '}<button type="button" className="hover:underline" onClick={() => onOpenStock(x.symbol)}>{x.symbol}</button></span>))}</p>
+                <span key={x.symbol}>{i > 0 && ', '}<button type="button" className={`hover:underline${x.watched ? ' font-medium' : ''}`} title={x.watched ? 'On your watchlist' : undefined} onClick={() => onOpenStock(x.symbol)}>{x.symbol}</button></span>))}</p>
             </div>
           )
         })}

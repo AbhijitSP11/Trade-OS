@@ -4,8 +4,8 @@ Tables (data/store, private, never committed):
   watchlist          one row per entry: entry_id (symbol-added_date), source (rules/manual), added
                      date and price, the rulebook version it joined under, status (active/archived)
   watchlist_daily/   per day and entry: close, score, verdict, flags, rulebook version, breakdown
-  snapshots/         per day and watched stock: every screener and fundamentals number (JSON), the
-                     history that later lets Trade OS see which numbers changed before a move
+  snapshots/         per day, for each watched stock and every Nifty 500 stock: every screener and
+                     fundamentals number (JSON), the history that later lets Trade OS see which numbers changed before a move
 
 A rules-added stock that fails a filter for `archive_after_failing_days` sessions in a row is
 archived (never deleted, so later grading still sees it). Manual entries stay until you drop them.
@@ -95,17 +95,24 @@ def update_watchlist(st: Settings, rb: Rulebook | None = None, screen: pd.DataFr
 
 def _record_day(st: Settings, store: Store, date: str, watched: pd.DataFrame, scored: pd.DataFrame,
                 screen: pd.DataFrame) -> None:
-    if watched.empty:
-        return
-    day = watched[["entry_id", "symbol"]].merge(scored, on="symbol", how="inner")
-    if day.empty:
-        return
-    day["date"] = pd.Timestamp(date)
-    cols = ["date", "entry_id", "symbol", "close", "score", "score_if_complete", "verdict", "reason",
-            "passes_filters", "incomplete", "disqualified", "rulebook", "breakdown"]
-    store.upsert_partitioned(DAILY, day[cols], ["date", "entry_id"])
+    """Daily rows for watched entries, and a snapshot of every number for each watched stock and
+    every Nifty 500 stock (so "what changed" and setup scans work for stocks you never watched)."""
+    watched_syms: set = set()
+    if not watched.empty:
+        day = watched[["entry_id", "symbol"]].merge(scored, on="symbol", how="inner")
+        if not day.empty:
+            day["date"] = pd.Timestamp(date)
+            cols = ["date", "entry_id", "symbol", "close", "score", "score_if_complete", "verdict", "reason",
+                    "passes_filters", "incomplete", "disqualified", "rulebook", "breakdown"]
+            store.upsert_partitioned(DAILY, day[cols], ["date", "entry_id"])
+            watched_syms = set(day["symbol"])
     frame = scoring_frame(st, screen)
-    frame = frame[frame["symbol"].isin(set(day["symbol"]))]
+    if frame.empty:
+        return
+    keep = frame["symbol"].isin(watched_syms)
+    if "in_nifty500" in frame:
+        keep |= frame["in_nifty500"].fillna(False).astype(bool)
+    frame = frame[keep]
     snaps = pd.DataFrame([{"date": pd.Timestamp(date), "symbol": r["symbol"], "params": params_of(r)}
                           for r in frame.to_dict(orient="records")])
     if not snaps.empty:

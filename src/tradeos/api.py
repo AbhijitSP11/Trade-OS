@@ -105,6 +105,12 @@ class PatternSpecRequest(BaseModel):
     text: str = Field(..., max_length=50_000)
 
 
+class SetupRequest(BaseModel):
+    setup: dict
+    demo: bool = False
+    save_id: str = Field("", max_length=60)
+
+
 class CandlesRequest(BaseModel):
     text: str = Field(..., max_length=500_000)
     bars: int = Field(20, ge=10, le=120)
@@ -555,6 +561,50 @@ def create_app(st: Settings) -> FastAPI:
     def link_peers(symbol: str, demo: bool = False):
         from .patterns.service import peers
         return _research(peers, st, symbol, demo)
+
+    # ---- setups: look-alikes by what changed -----------------------------------------------
+    def _setup(fn, *a, **kw):
+        from .patterns.setups import SetupError
+        try:
+            return _research(fn, *a, **kw)
+        except SetupError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/setups/event")
+    def setup_from_event(symbol: str, start: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+                         end: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"), demo: bool = False):
+        from .patterns.setups import from_event
+        return _setup(from_event, st, symbol, start, end, demo)
+
+    @app.post("/api/setups/scan")
+    def setup_scan(req: SetupRequest):
+        from .patterns.setups import scan_setup
+        return _setup(scan_setup, st, req.setup, req.demo)
+
+    @app.post("/api/setups/save")
+    def setup_save(req: SetupRequest):
+        from .journal.changes import PatternError, add_card
+        if not req.save_id.strip():
+            raise HTTPException(400, "give the setup a short id")
+        try:
+            return add_card(st, {**req.setup, "id": req.save_id.strip()})
+        except PatternError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/setups/cards")
+    def setup_cards():
+        from .journal.changes import cards
+        return cards(st)
+
+    @app.get("/api/setups/card/{card_id}")
+    def setup_card(card_id: str, demo: bool = False):
+        from .patterns.setups import scan_card
+        try:
+            return _setup(scan_card, st, card_id, demo)
+        except HTTPException as e:
+            if e.status_code == 404:
+                raise HTTPException(404, f"no pattern card {card_id!r}")
+            raise
 
     # ---- part 5: YouTube channel calls --------------------------------------------------
     yjob: dict = {"running": False, "message": "", "result": None, "error": None, "started_at": None,

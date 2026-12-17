@@ -16,6 +16,7 @@ import { api, type ChartMatch, type ChartSpec, type Links, type Lookalike, type 
 import { Panel } from '../components/Panel'
 import { num, pct, signClass } from '../format'
 import { useUrlState } from '../useUrlState'
+import { SameSetup } from './SameSetup'
 import { axis, tooltip } from '../components/Bits'
 
 const tip = tooltip
@@ -41,13 +42,14 @@ export function Patterns({ onOpenStock }: { onOpenStock: (s: string) => void }) 
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="Research" title="Patterns and links"
-                  description="Candle patterns with their real track record, charts that looked like today's, your own saved chart shapes, and sectors that tend to move one after another."
+                  description="Candle and chart patterns with their real track record, stocks showing the same setup as a past move, charts that looked like today's, your own saved chart shapes, and sectors that move one after another."
                   actions={demo ? <Token label="Synthetic data" size="sm" color="yellow" description="Made-up prices: the numbers mean nothing" /> : undefined} />
-      <PageTabs label="Pattern sections" value={section as 'candles' | 'lookalike' | 'mine' | 'links'} onChange={setSection} tabs={[
-        { id: 'candles', label: 'Candle patterns' }, { id: 'lookalike', label: 'Look-alike charts' },
+      <PageTabs label="Pattern sections" value={section as 'candles' | 'setups' | 'lookalike' | 'mine' | 'links'} onChange={setSection} tabs={[
+        { id: 'candles', label: 'Candle and chart patterns' }, { id: 'setups', label: 'Same setup now' }, { id: 'lookalike', label: 'Look-alike charts' },
         { id: 'mine', label: 'My chart patterns' }, { id: 'links', label: 'Sector links' },
       ]} />
       {section === 'candles' && <Candles demo={demo} onDemo={() => setDemoParam('1')} onLookalike={(s) => { setSymbol(s); setSection('lookalike') }} onOpenStock={onOpenStock} />}
+      {section === 'setups' && <SameSetup demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} />}
       {section === 'lookalike' && <LookalikeSearch demo={demo} symbol={symbol} onSymbol={setSymbol} onOpenStock={onOpenStock} />}
       {section === 'links' && <SectorLinks demo={demo} onDemo={() => setDemoParam('1')} />}
       {section === 'mine' && <MyPatterns demo={demo} onDemo={() => setDemoParam('1')} onOpenStock={onOpenStock} />}
