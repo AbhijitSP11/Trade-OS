@@ -429,9 +429,15 @@ export type PatternMatch = { symbol: string; pattern: string; name: string; date
 export type JournalData = { signals: Signal[]; grades: Grade[]; scorecard: ScoreRow[]; by_author: ScoreRow[]; tampered: string[]
   events: ReviewEvent[]; patterns: PatternCard[]; matches: PatternMatch[] }
 export type NewsItem = { id: string; symbol: string; title: string; url: string; source: string; provider: string; published: string
-  sentiment: number; sentiment_label: 'positive' | 'neutral' | 'negative'; thread_id: string; thread_size: number; sector: string | null }
-export type NewsData = { sector?: string | null; items: NewsItem[]; stocks: { symbol: string; headlines: number; avg_sentiment: number; positive: number; negative: number; latest: string }[]
+  sentiment: number; sentiment_label: 'positive' | 'neutral' | 'negative'; thread_id: string; thread_size: number; sector: string | null; tracked?: boolean }
+export type NewsData = { sector?: string | null; items: NewsItem[]; total?: number; tracked?: string[]; filters?: { sectors: string[]; symbols: string[] }
+  stocks: { symbol: string; headlines: number; avg_sentiment: number; positive: number; negative: number; latest: string; tracked?: boolean; sector?: string | null }[]
   sectors: { sector: string; headlines: number; stocks: number; avg_sentiment: number }[]; related: { symbol: string; headlines: number; avg_sentiment: number; latest_title: string }[] }
+export type NewsQuery = { scope?: 'all' | 'tracked'; sector?: string; sentiment?: string; limit?: number }
+export type NewsPoll = { market_open: boolean; reason: string; every_minutes: number; in_app: boolean; hours: string; running: boolean
+  last: { at?: string; fetched?: number; new?: number; alerts?: number; errors?: string[] } }
+export type NewsLite = { title: string; url: string; source: string; published: string; sentiment_label: 'positive' | 'neutral' | 'negative' }
+export type SignalNews = { signal_id: string; symbol: string; at: string; frozen: boolean; before: NewsLite[]; after: NewsLite[] }
 
 export type GroupStat = { band?: string; verdict?: string; observations: number
   avg_excess_3m: number | null; avg_excess_6m: number | null; avg_excess_1y: number | null
@@ -634,8 +640,11 @@ export const api = {
   journalInsights: () => get<JournalInsights>('/api/journal/insights'),
   provePattern: (id: string) => post<ProveJob>(`/api/patterns/${encodeURIComponent(id)}/prove`, {}),
   proveStatus: () => get<ProveJob>('/api/patterns/prove/status'),
-  news: (symbol = '', days = 7) => get<NewsData>(`/api/news?symbol=${encodeURIComponent(symbol)}&days=${days}`),
-  fetchNews: () => post<{ symbols: number; fetched: number; new: number; errors: string[] }>('/api/news/fetch', {}),
+  news: (symbol = '', days = 7, q: NewsQuery = {}) => get<NewsData>(`/api/news?symbol=${encodeURIComponent(symbol)}&days=${days}`
+    + `&scope=${q.scope ?? 'all'}&sector=${encodeURIComponent(q.sector ?? '')}&sentiment=${q.sentiment ?? ''}&limit=${q.limit ?? 200}`),
+  newsPoll: () => get<NewsPoll>('/api/news/poll'),
+  signalNews: (id: string) => get<SignalNews>(`/api/journal/${encodeURIComponent(id)}/news`),
+  fetchNews: (mode: 'full' | 'quick' = 'full') => post<{ symbols: number; universe?: number; fetched: number; new: number; errors: string[] }>(`/api/news/fetch?mode=${mode}`, {}),
   watchStock: (symbol: string) => get<StockScore>(`/api/watchlist/${encodeURIComponent(symbol)}`),
   watchAdd: (symbol: string, note = '') => post<WatchRow>('/api/watchlist', { symbol, note }),
   watchDrop: (symbol: string) => post<{ ok: boolean }>(`/api/watchlist/${encodeURIComponent(symbol)}/drop`, {}),

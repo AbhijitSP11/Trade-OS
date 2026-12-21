@@ -9,8 +9,9 @@ import { Token } from '@astryxdesign/core/Token'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
-import { api, type Grade, type JournalData, type JournalInsights, type NewsData, type PatternCard, type PatternProof, type ReviewEvent, type ScoreRow, type Signal } from '../api'
+import { api, type Grade, type JournalData, type JournalInsights, type PatternCard, type PatternProof, type ReviewEvent, type ScoreRow, type Signal } from '../api'
 import { Panel } from '../components/Panel'
+import { SignalNewsBlock } from '../components/News'
 import { pct, signClass } from '../format'
 
 const CALL_TOKEN: Record<string, 'green' | 'yellow' | 'red' | 'gray'> = { Buy: 'green', Hold: 'yellow', Avoid: 'red', Sell: 'red' }
@@ -65,7 +66,6 @@ export function Journal({ onOpenStock, onSetup }: { onOpenStock: (s: string) => 
       )}
 
       <Patterns data={data} onOpenStock={onOpenStock} onSetup={onSetup} onProved={() => api.journal().then(setData).catch(() => {})} />
-      <NewsPanel />
 
       <p className="footnote">
         Signals are locked when logged and never change your rule score or verdict. Grading compares each one with the Nifty 50 over the
@@ -147,6 +147,7 @@ function SignalTable({ rows, onOpenStock }: { rows: Row[]; onOpenStock: (s: stri
               )
             })}
           </div>
+          <div className="md:col-span-2"><SignalNewsBlock signalId={sel.signal_id} /></div>
         </div>
       )}
     </>
@@ -283,49 +284,6 @@ function Insights() {
           {dis && <p className="pt-1">When they differed ({dis.graded}): Claude right {rate(dis.claude_right_pct)}, rules right {rate(dis.rules_right_pct)}{few(dis.too_few)}</p>}
         </div>
       </div>
-    </Panel>
-  )
-}
-
-export function NewsList({ news, compact = false }: { news: NewsData; compact?: boolean }) {
-  if (news.items.length === 0) return <p className="text-sm is-muted">No headlines stored for this period.</p>
-  return (
-    <ul className="space-y-1.5 text-sm">
-      {news.items.slice(0, compact ? 8 : 40).map((n) => (
-        <li key={n.id} className="flex gap-2">
-          <Token label={n.sentiment_label} size="sm" color={n.sentiment_label === 'positive' ? 'green' : n.sentiment_label === 'negative' ? 'red' : 'gray'} />
-          <span className="min-w-0">
-            <a href={n.url} target="_blank" rel="noreferrer" className="hover:underline">{n.title}</a>
-            <span className="is-muted text-xs measured"> · {!compact && `${n.symbol} · `}{n.source} · {n.published.slice(0, 16).replace('T', ' ')} UTC{n.thread_size > 1 && ` · ${n.thread_size} in story`}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function NewsPanel() {
-  const [news, setNews] = useState<NewsData | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const load = () => api.news('', 7).then(setNews).catch((e) => setMsg(String(e)))
-  useEffect(() => { load() }, [])
-  const fetchNow = async () => {
-    setBusy(true)
-    try { const r = await api.fetchNews(); setMsg(`${r.new} new headlines for ${r.symbols} watched stocks.${r.errors.length ? ` Problems: ${r.errors.join('; ')}` : ''}`); load() }
-    catch (e) { setMsg(String(e)) } finally { setBusy(false) }
-  }
-  return (
-    <Panel title="News on watched stocks (7 days)" note="GDELT and Business Standard headlines; only headline and link are stored. Sentiment from a finance word list.">
-      {msg && <p className="pb-2 text-sm">{msg}</p>}
-      <div className="pb-3"><Button label={busy ? 'Fetching…' : 'Fetch news now'} size="sm" variant="secondary" isDisabled={busy} onClick={fetchNow} /></div>
-      {news && news.sectors.length > 0 && (
-        <p className="pb-3 text-sm">
-          <span className="is-muted">Sector mood: </span>
-          {news.sectors.map((s, i) => <span key={s.sector}>{i > 0 && ' · '}{s.sector} <span className={`measured ${signClass(s.avg_sentiment)}`}>{s.avg_sentiment >= 0 ? '+' : ''}{s.avg_sentiment.toFixed(2)}</span> ({s.headlines})</span>)}
-        </p>
-      )}
-      {news ? <NewsList news={news} /> : <Skeleton height={120} />}
     </Panel>
   )
 }
