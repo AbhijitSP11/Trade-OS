@@ -67,3 +67,9 @@ def test_project_setup(tmp_path):
     assert (proj / ".claude" / "private-paths.txt").exists()
     inst.main(["--home", str(tmp_path), "--skip-user", "--project", str(proj)])   # no duplicate
     assert (proj / "CLAUDE.md").read_text(encoding="utf-8").count("## Project profile") == 1
+
+
+def test_no_hook_leaves_settings(tmp_path):
+    inst.main(["--home", str(tmp_path), "--no-hook"])
+    assert len(list((tmp_path / ".claude" / "agents").glob("*.md"))) == 17
+    assert not (tmp_path / ".claude" / "settings.json").exists()

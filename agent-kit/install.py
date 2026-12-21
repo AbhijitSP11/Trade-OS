@@ -163,7 +163,7 @@ class Installer:
     def previous_installed(self) -> set[str]:
         return set(self.manifest().get("installed", []))
 
-    def install(self) -> None:
+    def install(self, hook: bool = True) -> None:
         installed: list[str] = []
         for src in sorted((KIT / "agents").glob("*.md")):
             dest = self.claude / "agents" / src.name
@@ -175,7 +175,10 @@ class Installer:
                 dest = self.claude / "agent-kit" / name
                 self.copy(src, dest)
                 installed.append(str(dest.relative_to(self.claude)))
-        self.add_hook()
+        if hook:
+            self.add_hook()
+        else:
+            self.say("skip    settings.json guard hook (--no-hook)")
         if not self.dry:
             replaced = {**self.manifest().get("replaced", {}), **self.replaced}
             self.manifest_path().write_text(json.dumps(
@@ -252,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
     ap.add_argument("--uninstall", action="store_true", help="remove what this installer added")
     ap.add_argument("--project", action="append", default=[], help="project folder to add a profile stub to")
+    ap.add_argument("--no-hook", action="store_true", help="install agents and tools, leave settings.json alone")
     ap.add_argument("--skip-user", action="store_true", help="only set up --project folders")
     ap.add_argument("--home", help=argparse.SUPPRESS)  # tests
     a = ap.parse_args(argv)
@@ -260,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         inst.uninstall()
         return 0
     if not a.skip_user:
-        inst.install()
+        inst.install(hook=not a.no_hook)
     for p in a.project:
         inst.setup_project(Path(p).expanduser().resolve())
     return 0

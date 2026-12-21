@@ -28,7 +28,8 @@ What lands where:
 | `~/.claude/agent-kit/*.md` | HANDOFF.md, PROJECT-TEMPLATE.md, PROJECTS.md |
 
 Anything it replaces is backed up to `~/.claude/agent-kit-backup/<time>/` first.
-`.\agent-kit\install.ps1 --uninstall` removes exactly what it added.
+`.\agent-kit\install.ps1 --uninstall` removes exactly what it added. Add `--no-hook` to install the
+agents and tools without touching settings.json; re-run without it later to add the hook.
 
 ## Set up each project
 
