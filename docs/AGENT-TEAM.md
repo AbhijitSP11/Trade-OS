@@ -100,9 +100,10 @@ quant-validator pass when numbers changed, no security FAIL, docs updated.
 
 ## Guardrails that run without anyone remembering them
 
-- **`.claude/hooks/guard.py`** (PreToolUse hook in `.claude/settings.json`, Bash and PowerShell):
-  blocks pushes to main, force-pushes, `git add --force`, and commits that stage `data/`, `.env`,
-  holdings or xlsx files, local configs, or lines that look like API keys. Tests: tests/test_guard.py.
+- **`agent-kit/hooks/guard.py`** (PreToolUse hook in `.claude/settings.json`, Bash and PowerShell):
+  blocks pushes to main, force-pushes, `git add --force`, and commits that stage `.env`, keys, or
+  any path in `.claude/private-paths.txt` (here: `data/`, holdings and xlsx files, local configs),
+  or lines that look like API keys. Tests: tests/test_guard.py.
 - **`.claude/settings.json`** also denies reading `.env`, so keys never enter a prompt.
 - **`.github/workflows/ci.yml`**: on every PR, tests on Linux and Windows (Python 3.12) and the UI
   build. Uses synthetic data only; no secrets.
@@ -111,16 +112,16 @@ quant-validator pass when numbers changed, no security FAIL, docs updated.
 
 - **Subagents keep noise out of the lead's context.** Searches, logs and file dumps stay in the
   specialist; the lead sees a summary and the Handoff block.
-- **`scripts/ctx.py`** runs any command and prints a digest: exit code, every error/failure/warning
+- **`agent-kit/tools/ctx.py`** runs any command and prints a digest: exit code, every error/failure/warning
   line with context, the first and last lines, repeated lines folded. The full output is saved to a
   log in your temp folder and the digest prints its path, so nothing is lost. A passing run of the
   full suite comes back as two lines; a failing one shows only the failures and their tracebacks.
 
   ```powershell
-  python scripts/ctx.py -- python -m pytest -q
-  python scripts/ctx.py --keep "FAILED|ERROR" -- python -m pytest -q -x
-  python scripts/ctx.py --shell "git log --oneline -n 200"
-  python scripts/ctx.py --file reports\latest\summary.md
+  python agent-kit/tools/ctx.py -- python -m pytest -q
+  python agent-kit/tools/ctx.py --keep "FAILED|ERROR" -- python -m pytest -q -x
+  python agent-kit/tools/ctx.py --shell "git log --oneline -n 200"
+  python agent-kit/tools/ctx.py --file reports\latest\summary.md
   ```
 - **token-saver on Haiku** reads big outputs and quotes errors, paths and numbers exactly.
 - **Files instead of re-explaining:** CLAUDE.md, docs/backlog.md, docs/plans/ and docs/retro/ carry
@@ -129,12 +130,20 @@ quant-validator pass when numbers changed, no security FAIL, docs updated.
 - **Verifiers are read-only and run in parallel**, so review, quant and security checks cost one
   wave, not three.
 
-## Use it in another repo
+## Use it in your other projects
 
-Copy `.claude/agents/`, `.claude/hooks/guard.py`, `.claude/settings.json` and `scripts/ctx.py`, then
-edit the Trade OS specifics: hard rules in CLAUDE.md, test and build commands, designer's UI rules,
-and drop quant-validator if the project has no numbers to trust. For every project at once, put the
-agents in `~/.claude/agents/` (personal scope); a project's own `.claude/agents/` wins on name clashes.
+`agent-kit/` is a project-agnostic copy of the team (domain-validator in place of quant-validator,
+no Trade OS rules). Install it once and every project on the PC gets it:
+
+```powershell
+.\agent-kit\install.ps1                      # agents to ~/.claude/agents, hook + tools to ~/.claude/agent-kit
+.\agent-kit\install.ps1 --skip-user --project D:\GymOS   # add a Project profile stub to a project
+```
+
+Each project then fills in a **Project profile** in its CLAUDE.md (stack, commands, deploy, private
+data, correctness checks, UI rules) and lists private paths in `.claude/private-paths.txt`. Details
+and per-project starting points: agent-kit/README.md and agent-kit/PROJECTS.md. Trade OS keeps its
+own tailored copies in `.claude/agents/`, which win over the shared ones inside this repo.
 
 ## Sources (read 2026-12-21)
 

@@ -24,5 +24,5 @@ Check, report each as pass / risk / fail with evidence:
    list only high/critical with the fixed version.
 6. Supply chain: new packages are well known and pinned to a sane range; no curl|sh installs.
 
-Run long commands through `python scripts/ctx.py`. Report at most 10 findings, worst first, each
+Run long commands through `python agent-kit/tools/ctx.py`. Report at most 10 findings, worst first, each
 `file:line - risk - fix`. A FAIL blocks the release. End with the Handoff block from CLAUDE.md.

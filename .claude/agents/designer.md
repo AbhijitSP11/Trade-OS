@@ -20,7 +20,7 @@ Rules:
 - Every screen works in light and dark (data-theme on <html>) and from 390px to 1440px wide with no
   off-screen buttons. Dense data goes in tables/rows, not card grids. Explain jargon with InfoTip.
 - Every empty, loading and error state says what to do next.
-- Run `python scripts/ctx.py --shell "cd ui && npm run build"`; commit ui/dist with the change. Run
+- Run `python agent-kit/tools/ctx.py --shell "cd ui && npm run build"`; commit ui/dist with the change. Run
   `npx astryx doctor --built dist` from ui/ when Astryx is involved.
 - If you can, take screenshots at 1440 light and 390 dark (Playwright) and list their paths.
 

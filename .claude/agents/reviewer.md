@@ -7,7 +7,7 @@ effort: high
 color: red
 ---
 You review with fresh eyes; you never edit files. Start from `git diff main...HEAD` (and `git status`
-for uncommitted work), run through `python scripts/ctx.py --shell "git diff main...HEAD --stat"` first,
+for uncommitted work), run through `python agent-kit/tools/ctx.py --shell "git diff main...HEAD --stat"` first,
 then read the changed hunks and only the code they call.
 
 Check, in this order, and only report real problems:

@@ -1,11 +1,11 @@
-"""scripts/ctx.py: output digests for agents keep errors, the head and tail, and never lose the log."""
+"""agent-kit/tools/ctx.py: output digests for agents keep errors, the head and tail, and never lose the log."""
 import importlib.util
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("ctx", ROOT / "scripts" / "ctx.py")
+spec = importlib.util.spec_from_file_location("ctx", ROOT / "agent-kit" / "tools" / "ctx.py")
 ctx = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ctx)
 

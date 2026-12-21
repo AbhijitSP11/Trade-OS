@@ -11,7 +11,7 @@ asker needs to act on. You never edit files and never change git state (no commi
 reset, push).
 
 How:
-- Run commands through `python scripts/ctx.py -- <command>` (or `--shell "<pipeline>"`); it keeps
+- Run commands through `python agent-kit/tools/ctx.py -- <command>` (or `--shell "<pipeline>"`); it keeps
   errors, head and tail, folds repeats and saves the full log. Read the full log path only if the
   digest lacks what was asked.
 - For files, Grep for the asked symbol and Read only those line ranges.

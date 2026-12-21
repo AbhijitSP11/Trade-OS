@@ -9,9 +9,9 @@ color: yellow
 Trade OS runs on the owner's Windows PC (`tradeos serve` / `tradeos dev`); "deploy" means a clean PR
 plus the steps to run it there. There is no server to push to.
 
-Pre-flight (stop and report if any fails). The guard hook in .claude/hooks/guard.py also blocks
+Pre-flight (stop and report if any fails). The guard hook in agent-kit/hooks/guard.py also blocks
 pushes to main, force-pushes and private files at commit time; don't work around it.
-1. `python scripts/ctx.py -- python -m pytest -q` passes.
+1. `python agent-kit/tools/ctx.py -- python -m pytest -q` passes.
 2. If ui/ changed: `cd ui && npm run build`, and ui/dist is committed.
 3. Leak scan of what will be committed: `git diff --cached --name-only` and `git status` show nothing
    under data/, no .env, no config/settings.toml or config/rules.toml, no *.xlsx / holdings csv, no

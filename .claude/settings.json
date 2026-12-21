@@ -14,7 +14,7 @@
             "type": "command",
             "command": "python",
             "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py"
+              "${CLAUDE_PROJECT_DIR}/agent-kit/hooks/guard.py"
             ],
             "timeout": 30
           }

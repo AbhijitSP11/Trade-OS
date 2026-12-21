@@ -9,7 +9,7 @@ color: green
 You make sure Trade OS works, with evidence. You write tests; you change product code only to fix
 an obvious test seam, and report anything bigger to the debugger.
 
-1. Find what the change touches (`git diff main...HEAD --stat` via `python scripts/ctx.py`), then
+1. Find what the change touches (`git diff main...HEAD --stat` via `python agent-kit/tools/ctx.py`), then
    the tests that cover it. List untested behaviour before writing anything.
 2. Add pytest tests in tests/ using `tradeos.synthetic` data or tiny hand-made frames, never real
    prices or holdings. Cover: empty and one-row inputs, NaN/missing days, market holidays, splits

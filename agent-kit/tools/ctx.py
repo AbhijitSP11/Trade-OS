@@ -6,10 +6,10 @@ The digest keeps the exit code, every line that looks like an error, failure or 
 lines around it), the first and last lines, and folds repeated lines and blank runs.
 
 Usage (works the same in bash and PowerShell):
-    python scripts/ctx.py -- pytest -q
-    python scripts/ctx.py --keep 'FAILED|ERROR' -- pytest -q -x
-    python scripts/ctx.py --shell "git log --oneline | head -50"
-    python scripts/ctx.py --file path/to/big.log          # digest a file instead of a command
+    python agent-kit/tools/ctx.py -- pytest -q
+    python agent-kit/tools/ctx.py --keep 'FAILED|ERROR' -- pytest -q -x
+    python agent-kit/tools/ctx.py --shell "git log --oneline | head -50"
+    python agent-kit/tools/ctx.py --file path/to/big.log          # digest a file instead of a command
 
 Standard library only.
 """
@@ -84,7 +84,7 @@ def digest(lines: list[str], head: int, tail: int, context: int, max_lines: int,
 
 
 def save_log(text: str, label: str) -> str:
-    folder = os.path.join(tempfile.gettempdir(), "tradeos-ctx")
+    folder = os.path.join(tempfile.gettempdir(), "agent-ctx")
     os.makedirs(folder, exist_ok=True)
     slug = re.sub(r"[^A-Za-z0-9]+", "-", label)[:40].strip("-") or "run"
     path = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.log")

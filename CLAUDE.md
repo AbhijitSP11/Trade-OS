@@ -17,14 +17,14 @@ Agent team and handoff flow: docs/AGENT-TEAM.md (agents live in .claude/agents/)
 - The owner runs it on Windows (PowerShell): give run steps that work there; open files with
   `encoding="utf-8"`.
 - Work on a feature branch, never push to main; merging needs the owner's explicit OK.
-  `.claude/hooks/guard.py` enforces this and blocks private files or keys at commit time.
+  `agent-kit/hooks/guard.py` enforces this and blocks private files or keys at commit time.
 - Quality gates before a PR: tests pass (CI runs them on Linux and Windows), reviewer pass,
   quant-validator pass when numbers change, no security-auditor FAIL, docs updated.
 
 ## Commands
 - Tests: `python -m pytest -q` (one file: `python -m pytest -q tests/test_x.py`)
 - UI build: `cd ui && npm run build` · Dev app: `tradeos dev` · Served app: `tradeos serve`
-- Short output for agents: `python scripts/ctx.py -- <command>` (keeps errors/head/tail, saves full log)
+- Short output for agents: `python agent-kit/tools/ctx.py -- <command>` (keeps errors/head/tail, saves full log)
 
 ## Handoff block (every agent ends its reply with this)
 ```

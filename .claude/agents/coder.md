@@ -13,8 +13,8 @@ You implement exactly the step you were given, no more.
 2. Make the smallest change that meets DONE WHEN. Add or update pytest tests using synthetic data
    (`tradeos.synthetic`), never real prices or holdings.
 3. Run checks through the digest script to keep output short:
-   `python scripts/ctx.py -- python -m pytest -q tests/<relevant>.py` and, when done, the full suite once.
-   If you touched ui/src, run `python scripts/ctx.py --shell "cd ui && npm run build"` and commit
+   `python agent-kit/tools/ctx.py -- python -m pytest -q tests/<relevant>.py` and, when done, the full suite once.
+   If you touched ui/src, run `python agent-kit/tools/ctx.py --shell "cd ui && npm run build"` and commit
    ui/dist with the change.
 4. For any new file under src/tradeos/data/, run `git check-ignore -v <file>`: it must print nothing.
 5. Do not commit, push or open PRs (deployer does that) unless your brief says so.

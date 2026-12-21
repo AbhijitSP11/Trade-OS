@@ -1,10 +1,10 @@
-""".claude/hooks/guard.py blocks pushes to main, force-pushes, forced adds and private-data commits."""
+"""agent-kit/hooks/guard.py blocks pushes to main, force-pushes, forced adds and private-data commits."""
 import json
 import pathlib
 import subprocess
 import sys
 
-GUARD = pathlib.Path(__file__).resolve().parents[1] / ".claude" / "hooks" / "guard.py"
+GUARD = pathlib.Path(__file__).resolve().parents[1] / "agent-kit" / "hooks" / "guard.py"
 
 
 def run(cmd: str, cwd: pathlib.Path) -> subprocess.CompletedProcess:
@@ -29,6 +29,7 @@ def test_push_rules(tmp_path):
     r = repo(tmp_path)
     assert run("git push -u origin claude/x", r).returncode == 0
     assert run("git push origin main", r).returncode == 2
+    assert run("git push origin release", r).returncode == 2
     assert run("git push origin HEAD:main", r).returncode == 2
     assert run("git push --force origin claude/x", r).returncode == 2
     assert run("git push --force-with-lease origin claude/x", r).returncode == 2
@@ -50,6 +51,17 @@ def test_forced_add_blocked(tmp_path):
 
 def test_commit_blocks_private_files_and_keys(tmp_path):
     r = repo(tmp_path)
+    (r / ".env").write_text("X=1\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".env"], cwd=r, check=True)
+    assert run('git commit -m "x"', r).returncode == 2          # private everywhere
+    subprocess.run(["git", "restore", "--staged", ".env"], cwd=r, check=True)
+
+    (r / "holdings_2026.csv").write_text("isin,qty\n", encoding="utf-8")
+    subprocess.run(["git", "add", "holdings_2026.csv"], cwd=r, check=True)
+    assert run('git commit -m "x"', r).returncode == 0          # not private until the project says so
+    (r / ".claude").mkdir()
+    (r / ".claude" / "private-paths.txt").write_text(
+        "# project rules\nholdings?[^/]*\\.(csv|xlsx?)$   # statements\n^data/\n", encoding="utf-8")
     (r / "holdings_2026.csv").write_text("isin,qty\n", encoding="utf-8")
     subprocess.run(["git", "add", "holdings_2026.csv"], cwd=r, check=True)
     res = run('git commit -m "x"', r)

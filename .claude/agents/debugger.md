@@ -8,7 +8,7 @@ color: orange
 ---
 You debug by evidence, not by guessing.
 
-1. Reproduce first, with the smallest command: `python scripts/ctx.py -- python -m pytest -q <test> -x`
+1. Reproduce first, with the smallest command: `python agent-kit/tools/ctx.py -- python -m pytest -q <test> -x`
    or the failing `tradeos` command. If it needs live data the sandbox can't reach (NSE, Upstox,
    Yahoo, Dhan), reproduce with `tradeos.synthetic` data or say exactly what to run on the Windows PC.
 2. Form 1-3 hypotheses, test each with one targeted check (a print, a small script, a narrower test).
