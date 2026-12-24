@@ -19,7 +19,7 @@ def test_agents_are_generic_and_valid():
         assert fm["name"] == f.stem and fm["description"] and fm["model"] in {"opus", "sonnet", "haiku"}
         assert "tradeos" not in text.lower() and "trade os" not in text.lower(), f.name
         names.add(fm["name"])
-    assert len(names) == 17 and "domain-validator" in names
+    assert len(names) == 18 and "domain-validator" in names
     orch = (KIT / "agents" / "orchestrator.md").read_text(encoding="utf-8")
     allow = orch.split("tools: Agent(")[1].split(")")[0]
     assert {n.strip() for n in allow.split(",")} == names - {"orchestrator"}
@@ -34,7 +34,7 @@ def test_install_rerun_uninstall(tmp_path):
     (claude / "agents" / "coder.md").write_text("my own coder\n", encoding="utf-8")
 
     inst.main(["--home", str(tmp_path)])
-    assert len(list((claude / "agents").glob("*.md"))) == 17
+    assert len(list((claude / "agents").glob("*.md"))) == 18
     assert (claude / "agent-kit" / "guard.py").exists() and (claude / "agent-kit" / "ctx.py").exists()
     s = json.loads((claude / "settings.json").read_text(encoding="utf-8"))
     assert s["theme"] == "dark" and len(s["hooks"]["PreToolUse"]) == 2
@@ -71,5 +71,5 @@ def test_project_setup(tmp_path):
 
 def test_no_hook_leaves_settings(tmp_path):
     inst.main(["--home", str(tmp_path), "--no-hook"])
-    assert len(list((tmp_path / ".claude" / "agents").glob("*.md"))) == 17
+    assert len(list((tmp_path / ".claude" / "agents").glob("*.md"))) == 18
     assert not (tmp_path / ".claude" / "settings.json").exists()

@@ -1,6 +1,6 @@
 # Agent kit: one Claude Code team for every project
 
-A project-agnostic copy of the Trade OS agent team: 17 subagents, a guard hook, and a tool that
+A project-agnostic copy of the Trade OS agent team: 18 subagents, a guard hook, and a tool that
 shrinks command output. Install it once and every project on the PC gets the team. Each project
 then adds a short **Project profile** to its CLAUDE.md so the agents know its stack, commands,
 private data and business rules.
@@ -14,14 +14,14 @@ git pull
 .\agent-kit\install.ps1             # install or update (safe to re-run)
 ```
 
-Then restart Claude Code, open any project, and run `/agents`: the 17 agents are listed under
+Then restart Claude Code, open any project, and run `/agents`: the 18 agents are listed under
 user agents. Start work with `claude --agent orchestrator`.
 
 What lands where:
 
 | Path | What |
 |---|---|
-| `~/.claude/agents/*.md` | orchestrator, product-manager, feature-planner, researcher, coder, designer, performance-engineer, platform-engineer, debugger, qa-tester, reviewer, domain-validator, security-auditor, docs-writer, deployer, retro, token-saver |
+| `~/.claude/agents/*.md` | orchestrator, product-manager, feature-planner, researcher, coder, designer, performance-engineer, platform-engineer, debugger, qa-tester, reviewer, domain-validator, security-auditor, docs-writer, deployer, retro, agent-critic, token-saver |
 | `~/.claude/agent-kit/ctx.py` | command output digests: `python "$HOME/.claude/agent-kit/ctx.py" -- npm test` |
 | `~/.claude/agent-kit/guard.py` | hook: blocks pushes to main/master/production/release, force-pushes, `git add --force`, and commits of `.env`, keys, credentials or any path in the project's `.claude/private-paths.txt` |
 | `~/.claude/settings.json` | one PreToolUse hook entry added; your other settings are kept |
@@ -50,4 +50,4 @@ the generic domain-validator.
 See ../docs/AGENT-TEAM.md in the Trade OS repo for the flow diagram, why each role exists, and
 sources. In short: orchestrator -> (product-manager) -> feature-planner -> coder/designer ->
 qa-tester -> reviewer + domain-validator + security-auditor -> docs-writer -> deployer -> retro,
-with debugger for bugs and token-saver for any long output. Every agent ends with the Handoff block.
+with debugger for bugs, agent-critic to review the agents themselves, and token-saver for any long output. Every agent ends with the Handoff block.

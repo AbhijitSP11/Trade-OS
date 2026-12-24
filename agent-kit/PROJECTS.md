@@ -9,7 +9,7 @@ Install once per PC (see README.md); then in each project do these three steps. 
 2. List private paths in `.claude/private-paths.txt` (one regex per line). The guard hook then
    blocks any commit that includes them.
 3. Optional: put tailored copies of agents in the project's `.claude/agents/`. A project agent with
-   the same name replaces the shared one there (Trade OS does this for all 17, plus quant-validator).
+   the same name replaces the shared one there (Trade OS does this for all 18, with quant-validator in place of domain-validator).
 
 ## Starting points per project
 
@@ -25,5 +25,5 @@ These are guesses from the project names; correct them in each profile.
 | CA Firm OS | client PAN, GST returns, bank statements, ITR files | GST/TDS rates and due dates, financial year April-March, invoice numbering, rounding | security-auditor (very high), domain-validator, researcher (rules change) |
 | REA | property owners' and buyers' contacts, deal terms (check what REA covers) | listing states, prices and areas (sq ft vs sq m), commission, site-visit dates | domain-validator, designer |
 | Cafe Order OS | customer phones, payment refs | cart totals, taxes, discounts, order states, idempotent payment callbacks | domain-validator, security-auditor (payments), qa-tester |
-| Trade OS | data/, holdings, .env, local configs | look-ahead, holdout, survivorship, costs (quant-validator) | already set up with its own 17 agents |
+| Trade OS | data/, holdings, .env, local configs | look-ahead, holdout, survivorship, costs (quant-validator) | already set up with its own 18 agents |
 | Abhijit Workspace OS | personal notes, tokens for connected apps | sync conflicts, dates and reminders, nothing deleted silently | security-auditor, platform-engineer, docs-writer |

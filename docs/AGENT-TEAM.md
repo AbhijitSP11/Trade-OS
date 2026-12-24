@@ -1,6 +1,6 @@
 # Trade OS agent team
 
-Seventeen Claude Code subagents in `.claude/agents/`. One lead (orchestrator) hands work to sixteen
+Eighteen Claude Code subagents in `.claude/agents/`. One lead (orchestrator) hands work to seventeen
 specialists, grouped by stage: decide, plan, build, verify, ship, learn. Each has only the tools it
 needs and a model sized to the job. Guardrails (a hook and CI) back up the rules the agents follow.
 
@@ -34,6 +34,7 @@ directly ("use the quant-validator on the last backtest") or type `@` and pick i
 | Ship | docs-writer | README, ARCHITECTURE status, CHANGELOG, in-app help | docs | sonnet |
 | Ship | deployer | Pre-flight, commit, push, PR, CI result, Windows run steps | git only | sonnet |
 | Learn | retro | Proposes small fixes to the team after a task (owner approves) | proposals only | sonnet |
+| Learn | agent-critic | Reviews the agents' prompts and way of working; returns exact rewrites | no (read-only) | opus |
 | Any | token-saver | Runs commands, returns exact short digests | no | haiku |
 
 Models: judgement-heavy roles where a miss is expensive (deciding, planning, reviewing, validating
@@ -55,6 +56,8 @@ Haiku. Change any `model:` line to `inherit` to use whatever your session runs o
   measured and must not change results.
 - **docs-writer**: the owner operates the app; docs that drift from the code cost him the most.
 - **retro**: the team improves itself, but only through small proposals a human approves.
+- **agent-critic**: retro looks back at one task; agent-critic reviews the agents themselves, before or
+  after they run, and also works on one-off briefs. It can't edit files, so the owner decides.
 
 ## Handoff flow
 

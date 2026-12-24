@@ -7,7 +7,7 @@
     python agent-kit/install.py --project D:\\GymOS   # also add a profile stub to one project
 
 What it does:
-  ~/.claude/agents/*.md           the 17 agents (a project's own .claude/agents/ still wins there)
+  ~/.claude/agents/*.md           the 18 agents (a project's own .claude/agents/ still wins there)
   ~/.claude/agent-kit/            ctx.py, guard.py, HANDOFF.md, PROJECT-TEMPLATE.md, PROJECTS.md
   ~/.claude/settings.json         adds one PreToolUse hook that runs guard.py (other settings kept)
 Anything it would overwrite that differs is first copied to ~/.claude/agent-kit-backup/<time>/.
