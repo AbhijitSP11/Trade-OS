@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import rebase_factor
 from ..data.store import Store
 
 MIN_TRADED_CR = 10.0     # same liquidity floor as the screener presets
@@ -160,6 +161,9 @@ def history(store: Store, bars: pd.DataFrame, latest: str) -> pd.DataFrame:
     for s in past.to_dict("records"):
         g = by_sym.get(s["symbol"])
         after = pd.DataFrame() if g is None else g[g["date"] > pd.Timestamp(s["date"])]
+        f = rebase_factor(g, s["date"], s.get("close"))
+        if f != 1:                              # split or bonus since: move the levels with the prices
+            s = {**s, **{k: round(s[k] * f, 2) for k in ("trigger", "stop", "target")}}
         res = follow_up(s, after) if not after.empty else {"status": "Waiting", "sessions": 0, "result_pct": None}
         rows.append({**{k: s[k] for k in ("date", "symbol", "company", "setup", "setup_label", "trigger", "stop", "target")}, **res})
     return pd.DataFrame(rows).sort_values(["date", "symbol"], ascending=[False, True]).reset_index(drop=True)

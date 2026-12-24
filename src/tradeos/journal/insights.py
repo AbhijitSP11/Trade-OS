@@ -166,6 +166,10 @@ def latest_signals(st: Settings, source: str = "claude") -> dict[str, dict]:
                 r = pick.iloc[0 if not open_.empty else -1]
                 hit = mine["first_hit"].dropna() if "first_hit" in mine else pd.Series(dtype=object)
                 hit = [h for h in hit if h in ("target", "stop")]
+                f = r.get("price_factor")
+                if pd.notna(f) and f != 1:          # split or bonus since the signal: show today's scale
+                    row.update({k: None if row[k] is None else round(row[k] * float(f), 2)
+                                for k in ("price", "entry", "stop", "target")})
                 row.update({"status": r["status"], "horizon": r["horizon"],
                             "return_pct": None if pd.isna(r.get("return_pct")) else float(r["return_pct"]),
                             "excess_pct": None if pd.isna(r.get("excess_pct")) else float(r["excess_pct"]),

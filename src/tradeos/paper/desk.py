@@ -10,6 +10,10 @@ Same rules as the backtester, so paper results and backtests can be compared:
     (risk.rules.check_exit), or your own sell order, filled at the next open
 Every order is kept, including rejected ones with the reason, so the desk is an audit trail.
 
+A split or bonus re-adjusts the stored prices, so open positions are restated to match (more
+shares at a lower price, same value) before any exit is checked. A fraction of a share is paid
+into cash.
+
 The ledger is data/store/paper/desk.json (private, git-ignored). Nothing here can reach a broker.
 """
 from __future__ import annotations
@@ -24,7 +28,7 @@ import pandas as pd
 
 from ..backtest.costs import CostModel
 from ..config import Settings
-from ..data.bars import adjusted_bars, company_of, sector_of
+from ..data.bars import adjusted_bars, company_of, rebase_factor, sector_of
 from ..data.pipeline import EOD
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
@@ -237,26 +241,66 @@ def cancel(st: Settings, order_id: str) -> dict:
     return o
 
 
+# ---- corporate actions --------------------------------------------------------------------
+
+def _rebase(st: Settings, led: dict) -> bool:
+    """Restate open positions whose stored prices were re-adjusted by a split or bonus."""
+    held = _open(led)
+    if not held:
+        return False
+    day = led["processed_through"]
+    since = min(pd.Timestamp(p.get("last_close_date") or p["entry_date"]) for p in held)
+    bars = adjusted_bars(st, symbols=sorted({p["symbol"] for p in held}), start=since - pd.Timedelta(days=10), end=day)
+    changed = False
+    for p in held:
+        b = bars[bars["symbol"] == p["symbol"]]
+        if b.empty:
+            continue
+        # ledgers written before last_close_date: last_close came from the latest bar processed
+        ref = p.get("last_close_date") or str(b["date"].iloc[-1].date())
+        f = rebase_factor(b, ref, p["last_close"])
+        if f == 1.0:
+            continue
+        old_qty, exact = p["qty"], p["qty"] / f
+        whole = int(exact + 1e-6)
+        fraction = max(exact - whole, 0.0) if whole else 0.0
+        p["qty"] = whole or exact
+        for k in ("entry_price", "stop", "target", "last_close"):
+            p[k] = round(p[k] * f, 4)
+        p["last_close_date"] = ref
+        if fraction:
+            led["cash"] += fraction * p["last_close"]
+            p["adjust_pnl"] = round(p.get("adjust_pnl", 0.0) + fraction * (p["last_close"] - p["entry_price"]), 2)
+        _event(led, day, "corporate_action", p["symbol"],
+               f"{p['symbol']}: prices re-adjusted x{f:.4g} (split or bonus). Paper position restated from "
+               f"{old_qty} to {p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}", f"{p['id']}-{day}")
+        changed = True
+    return changed
+
+
 # ---- the daily step -----------------------------------------------------------------------
 
 def update(st: Settings) -> dict:
     """Walk every stored session after the last processed one: fill orders, check exits, mark to market."""
     led = load(st)
+    n_events = len(led["events"])
+    rebased = _rebase(st, led)
     days = _all_dates(st, after=led["processed_through"])
     if not days:
-        return {"ledger": led, "processed": 0, "events": []}
+        if rebased:
+            save(st, led)
+        return {"ledger": led, "processed": 0, "events": led["events"][n_events:]}
     cfg = DeskConfig.from_settings(st)
     syms = sorted({p["symbol"] for p in _open(led)} | {o["symbol"] for o in _pending(led)})
     bars = adjusted_bars(st, symbols=syms, start=days[0], end=days[-1]) if syms else pd.DataFrame()
     by = {(r.symbol, pd.Timestamp(r.date)): r for r in bars.itertuples()} if not bars.empty else {}
-    n_events = len(led["events"])
     names = company_of(st)
 
     def sell(p: dict, day: str, raw: float, reason: str) -> None:
         fill = raw * (1 - cfg.slip)
         gross = p["qty"] * fill
         cost = cfg.costs.sell(gross)
-        pnl = gross - cost - p["qty"] * p["entry_price"] - p["buy_cost"]
+        pnl = gross - cost - p["qty"] * p["entry_price"] - p["buy_cost"] + p.get("adjust_pnl", 0.0)
         led["cash"] += gross - cost
         p.update({"status": "closed", "exit_date": day, "exit_price": round(fill, 4), "exit_reason": reason,
                   "sell_cost": round(cost, 2), "pnl": round(pnl, 2),
@@ -297,7 +341,7 @@ def update(st: Settings) -> dict:
                 "id": pid, "symbol": o["symbol"], "company": names.get(o["symbol"], ""), "sector": o["sector"],
                 "order_id": o["id"], "source": o["source"], "note": o["note"], "qty": int(qty),
                 "entry_date": day, "entry_price": round(fill, 4), "buy_cost": round(cost, 2),
-                "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close),
+                "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close), "last_close_date": day,
                 "status": "open"})
             o.update({"status": "filled", "fill_date": day, "fill_price": round(fill, 4), "qty": int(qty), "position_id": pid})
             entered.add(o["symbol"])
@@ -322,7 +366,7 @@ def update(st: Settings) -> dict:
             dec = check_exit(float(b.open), float(b.high), float(b.low), float(b.close), p["stop"], p["target"],
                              p["days_held"], cfg.risk, entered_today=p["symbol"] in entered,
                              same_bar_priority=cfg.same_bar_priority, gap_fill_at_open=cfg.gap_fill_at_open)
-            p["last_close"] = float(b.close)
+            p["last_close"], p["last_close_date"] = float(b.close), day
             if dec is not None:
                 sell(p, day, dec.price, dec.reason)
             elif p["days_held"] == cfg.risk.time_exit_days - 5:

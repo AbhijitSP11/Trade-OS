@@ -6,6 +6,8 @@ marked INVALID are dropped. Rows not yet validated are kept as they are.
 """
 from __future__ import annotations
 
+from fractions import Fraction
+
 import pandas as pd
 
 from ..config import Settings
@@ -13,6 +15,28 @@ from .pipeline import EOD, VALIDATED
 from .store import Store
 
 COLS = ["date", "symbol", "open", "high", "low", "close", "volume"]
+REBASE_TOLERANCE = 0.005     # a stored close that moved by more than this was re-adjusted
+
+
+def rebase_factor(bars: pd.DataFrame, day, recorded_close: float | None) -> float:
+    """Multiply a price written down on `day` by this to put it on today's adjusted series.
+
+    Splits, bonuses and rights issues re-adjust past prices, so a price saved before one (a signal,
+    a paper position, a radar trigger) is on the old scale. The close stored for that same day shows
+    by how much. 1.0 when it has not moved, or when there is no bar for that day to compare with.
+    `bars` holds one symbol.
+    """
+    if not recorded_close or bars is None or bars.empty:
+        return 1.0
+    on = bars.loc[bars["date"] == pd.Timestamp(day), "close"]
+    if on.empty or not on.iloc[-1] > 0:
+        return 1.0
+    f = float(on.iloc[-1]) / float(recorded_close)
+    if abs(f - 1) <= REBASE_TOLERANCE:
+        return 1.0
+    # prices are rounded to paise: snap to the split or bonus ratio (1:2, 2:3 ...) when this is one
+    ratio = float(Fraction(f).limit_denominator(20))
+    return ratio if ratio and abs(ratio / f - 1) < 0.001 else f
 
 
 def adjusted_bars(st: Settings, symbols: list[str] | None = None, start=None, end=None,

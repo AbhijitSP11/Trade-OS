@@ -11,6 +11,9 @@ For each signal and horizon (63 / 126 / 252 trading days after the signal's clos
   first_hit       target or stop, whichever the daily highs and lows touched first (stop if both
                   on one day), or neither, within the horizon
 
+A split or bonus after the signal re-adjusts the stored prices but not the locked entry, so the
+entry, stop and target are moved onto the current scale (price_factor) while grading.
+
 Until a horizon is reached the row is "open" and shows the return so far. Grades are recomputed
 from the journal and prices each time, so they are never edited by hand.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import rebase_factor
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .store import HORIZONS, signals
@@ -58,6 +62,9 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
     """Grade rows for one signal (one per horizon). bars: that symbol's bars from the signal date."""
     d0 = pd.Timestamp(sig["date"])
     after = bars[bars["date"] > d0].reset_index(drop=True)
+    factor = rebase_factor(bars, d0, sig["price"])
+    price = sig["price"] * factor
+    stop, target = (None if sig.get(k) is None else sig[k] * factor for k in ("stop", "target"))
     out = []
     for h in sig["horizons"]:
         n = HORIZONS[h]
@@ -67,19 +74,19 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
         row = {"signal_id": sig["signal_id"], "source": sig["source"], "author": sig.get("author", ""),
                "symbol": sig["symbol"], "call": sig["call"], "date": sig["date"], "horizon": h,
                "sessions": int(len(path)), "sessions_needed": n, "status": "graded" if done else "open",
-               "price": sig["price"], "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict"),
+               "price": sig["price"], "price_factor": factor, "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict"),
                "rulebook": sig.get("rulebook"), "confidence": f.get("confidence"), "beat_forecast": f.get("beat_benchmark")}
         if path.empty:
             out.append(row)
             continue
         end = path.iloc[-1]
-        ret = (end["close"] / sig["price"] - 1) * 100
+        ret = (end["close"] / price - 1) * 100
         b = None
         if bench is not None and not bench.empty:
             b0, b1 = bench[bench.index <= d0], bench[bench.index <= end["date"]]
             if not b0.empty and not b1.empty:
                 b = (b1.iloc[-1] / b0.iloc[-1] - 1) * 100
-        hit, hit_date = _first_hit(path, sig.get("stop"), sig.get("target"))
+        hit, hit_date = _first_hit(path, stop, target)
         rng = f.get("return_range")
         beat = f.get("beat_benchmark")
         conf = f.get("confidence")
