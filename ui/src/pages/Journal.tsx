@@ -270,6 +270,7 @@ function Insights() {
         </div>
         <div>
           <h3 className="font-medium pb-1">Did higher rule scores do better?</h3>
+          <p className="is-muted text-xs pb-1">Includes a monthly reading of every watched stock.</p>
           {bands.length === 0 ? <p className="is-muted">No graded results at {hz} yet.</p> : bands.map((b) => (
             <p key={b.band} className="measured">Score {b.band}: {signed(b.avg_excess_pct)} vs Nifty, beat {rate(b.beat_pct)} of {b.graded}{few(b.too_few)}</p>
           ))}

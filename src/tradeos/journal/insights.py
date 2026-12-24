@@ -89,6 +89,13 @@ def _outcome_stats(x: pd.DataFrame) -> dict:
             "too_few": len(x) < MIN_SAMPLE}
 
 
+def with_rule_verdicts(st: Settings, grades: pd.DataFrame) -> pd.DataFrame:
+    """Journal grades plus the graded monthly rule verdicts of watched stocks, for the score bands."""
+    from .grading import grade_rule_verdicts
+    both = [x for x in (grades, grade_rule_verdicts(st)) if x is not None and not x.empty]
+    return pd.concat(both, ignore_index=True) if both else pd.DataFrame()
+
+
 def score_bands(grades: pd.DataFrame, source: str | None = None) -> dict:
     """Graded results grouped by the rule score and verdict each signal had on its day.
     One signal counts once per horizon. Default: every source, since the rule score is the same
@@ -187,7 +194,7 @@ def quarterly_review(st: Settings) -> dict:
     graded = 0 if g.empty else int((g["status"] == "graded").sum())
     return {"signals": 0 if g.empty else int(g["signal_id"].nunique()), "graded": graded,
             "scorecard": scorecard(g, "source") if not g.empty else [],
-            "calibration": calibration(g), "score_bands": score_bands(g), "agreement": agreement(g),
+            "calibration": calibration(g), "score_bands": score_bands(with_rule_verdicts(st, g)), "agreement": agreement(g),
             "events": review_events(st) if not g.empty else [],
             "cards": cards(st), "matches_today": match_patterns(st),
             "note": "Under 10 graded forecasts in a group is too few to trust; the rulebook backtest "

@@ -28,6 +28,8 @@ from ..data.store import Store
 from .store import HORIZONS, signals
 
 TABLE = "grades"
+DAILY = "watchlist_daily"
+RULE_CALL = {"Buy candidate": "Buy", "Watch": "Hold", "Not worth it": "Avoid"}
 
 
 def bars_since(st: Settings, symbols: list[str], start: str) -> pd.DataFrame:
@@ -109,10 +111,7 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
     return out
 
 
-def grade_all(st: Settings) -> pd.DataFrame:
-    """Grade every signal in the journal and save the table. Returns it."""
-    sigs = signals(st)
-    store = Store(st.data_dir)
+def _grade(st: Settings, sigs: list[dict]) -> pd.DataFrame:
     if not sigs:
         return pd.DataFrame()
     from ..screener.sectors import BENCH_ETF, benchmark_series
@@ -124,9 +123,31 @@ def grade_all(st: Settings) -> pd.DataFrame:
     for s in sigs:
         b = bars[bars["symbol"] == s["symbol"]] if not bars.empty else bars
         rows += grade_one(s, b, bench)
-    df = pd.DataFrame(rows)
-    store.write_table(TABLE, df)
+    return pd.DataFrame(rows)
+
+
+def grade_all(st: Settings) -> pd.DataFrame:
+    """Grade every signal in the journal and save the table. Returns it."""
+    df = _grade(st, signals(st))
+    if not df.empty:
+        Store(st.data_dir).write_table(TABLE, df)
     return df
+
+
+def grade_rule_verdicts(st: Settings) -> pd.DataFrame:
+    """What the rules said about watched stocks, graded like any signal. One reading per stock per
+    month (its first stored day), so a verdict that stands for weeks is not counted every day.
+    Without this only stocks Claude or a channel picked are graded, which is a biased sample."""
+    daily = Store(st.data_dir).read_partitioned(DAILY, columns=["date", "symbol", "close", "score", "verdict", "rulebook"])
+    if daily.empty:
+        return pd.DataFrame()
+    daily = daily.sort_values("date")
+    daily = daily[~daily.assign(month=daily["date"].dt.to_period("M")).duplicated(["symbol", "month"])]
+    sigs = [{"signal_id": f"rules-{r.symbol}-{r.date.date()}", "source": "rules", "symbol": r.symbol,
+             "call": RULE_CALL.get(r.verdict, "Hold"), "date": str(r.date.date()), "price": float(r.close),
+             "horizons": list(HORIZONS), "rule_score": float(r.score), "rule_verdict": r.verdict, "rulebook": r.rulebook}
+            for r in daily.itertuples() if r.close > 0]
+    return _grade(st, sigs)
 
 
 def scorecard(grades: pd.DataFrame, by: str = "source") -> list[dict]:

@@ -327,9 +327,9 @@ def create_app(st: Settings) -> FastAPI:
     def journal_insights():
         """Claude's calibration, live score bands and Claude vs rules, from the graded journal."""
         from .journal.grading import grade_all
-        from .journal.insights import agreement, calibration, score_bands
+        from .journal.insights import agreement, calibration, score_bands, with_rule_verdicts
         g = grade_all(st)
-        return {"calibration": calibration(g), "score_bands": score_bands(g), "agreement": agreement(g)}
+        return {"calibration": calibration(g), "score_bands": score_bands(with_rule_verdicts(st, g)), "agreement": agreement(g)}
 
     pjob: dict = {"running": False, "message": "", "card": None, "result": None, "error": None}
 
