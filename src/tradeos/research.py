@@ -91,6 +91,16 @@ def _item(id_, label, status, detail):
     return {"id": id_, "label": label, "status": status, "detail": detail}
 
 
+def _expected_reviews(params: dict) -> int:
+    """Index reviews that must have happened between the run's dates (NSE: two a year), less one."""
+    days = (pd.Timestamp(params["end"]) - pd.Timestamp(params["start"])).days
+    return max(1, int(days / 182.6) - 1)
+
+
+def index_changes_between(universe, start, end) -> int:
+    return sum(pd.Timestamp(start) <= d <= pd.Timestamp(end) for d in universe.change_dates())
+
+
 def checklist(st: Settings, summary: dict, trades: pd.DataFrame, meta: dict) -> list[dict]:
     """Sanity checks shown with every backtest. status: pass, warn, fail or info."""
     rs = research_settings(st)
@@ -133,6 +143,14 @@ def checklist(st: Settings, summary: dict, trades: pd.DataFrame, meta: dict) -> 
     uni = params.get("universe", "pit")
     if synthetic:
         items.append(_item("universe", "Index members as they were", "info", "Synthetic data with its own made-up index changes."))
+    elif uni == "pit" and params.get("index_changes") == 0:
+        items.append(_item("universe", "Index members as they were", "fail",
+                           "No index changes are recorded for these dates, so today's list stands in for the past. "
+                           "Fill data/manual/nifty500_changes.csv."))
+    elif uni == "pit" and params.get("index_changes") is not None and params["index_changes"] < _expected_reviews(params):
+        items.append(_item("universe", "Index members as they were", "warn",
+                           f"Index changes are recorded on only {params['index_changes']} dates; NSE reviews the index "
+                           "twice a year, so the history looks incomplete."))
     elif uni == "pit":
         items.append(_item("universe", "Index members as they were", "pass",
                            "Each day uses that day's Nifty 500 members, so stocks that later left still count."))
@@ -149,13 +167,14 @@ def checklist(st: Settings, summary: dict, trades: pd.DataFrame, meta: dict) -> 
     items.append(_item("sample", "Enough trades", "pass" if n >= mt else "warn",
                        f"{n} trades (at least {mt} wanted)." if n >= mt else f"Only {n} trades; one or two can swing the result."))
 
-    t = summary.get("t_stat")
+    t = summary.get("excess_t_stat")
     if t is None:
-        items.append(_item("t_stat", "Distinguishable from luck", "info", "Not enough daily returns."))
+        items.append(_item("t_stat", "Distinguishable from luck", "warn",
+                           "No Nifty 50 TRI to compare with, so a rising market cannot be told apart from skill."))
     else:
         items.append(_item("t_stat", "Distinguishable from luck", "pass" if t >= 2 else "warn",
-                           f"t-stat {t:.2f} on daily returns" + (" (2 or more is the usual bar)." if t >= 2
-                                                                  else ": below 2, this could easily be luck.")))
+                           f"t-stat {t:.2f} on daily returns minus the Nifty's" + (" (2 or more is the usual bar)." if t >= 2
+                                                                  else ": below 2, the lead over the Nifty could easily be luck.")))
 
     if n >= 5:
         from .backtest.montecarlo import monte_carlo
@@ -311,7 +330,7 @@ def run_compare(st: Settings, prices, universe, divs, bench, start, end, univers
         entry = {"id": sid, "label": sp.label, "description": sp.description, "defaults": sp.defaults,
                  "in_sample": {k: default["summary"].get(k) for k in
                                ("cagr_pct", "total_return_pct", "gross_total_return_pct", "max_drawdown_pct", "sharpe",
-                                "t_stat", "trades", "win_rate_pct", "expectancy_pct", "max_dd_days", "avg_exposure_pct",
+                                "t_stat", "excess_t_stat", "trades", "win_rate_pct", "expectancy_pct", "max_dd_days", "avg_exposure_pct",
                                 "benchmark_cagr_pct", "half_kelly_fraction")},
                  "variants": [{"params": params_label(r["params"]), "cagr_pct": r["summary"].get("cagr_pct"),
                                "sharpe": r["summary"].get("sharpe"), "max_drawdown_pct": r["summary"].get("max_drawdown_pct"),
@@ -342,6 +361,9 @@ def run_compare(st: Settings, prices, universe, divs, bench, start, end, univers
     notes = []
     if synthetic:
         notes.append("SYNTHETIC DATA. Random walks, not real stocks. This only shows the engine works.")
+    if universe_mode == "pit" and not synthetic and not index_changes_between(universe, start, pre_end):
+        notes.append("WARNING: no index changes are recorded for these dates, so today's list stands in for the past. "
+                     "Results carry survivorship bias.")
     if universe_mode == "current":
         notes.append("WARNING: today's index list applied to the past. Results carry survivorship bias.")
     notes.append(f"In-sample runs and walk-forward stop at {pre_end.date()}; {h.date()} onward is held back"
@@ -365,12 +387,12 @@ def _fmt(v, d=1, sign=False):
 def _write_compare_md(out_dir: Path, s: dict) -> None:
     lines = ["# Strategy comparison", "", *[f"> {n}" for n in s["notes"]], "",
              f"In-sample: {s['start']} to {s['end']}. Walk-forward: {s['windows']} windows, train {s['train_years']}y, test {s['test_months']}m.", "",
-             "| Strategy | CAGR % | Sharpe | Max DD % | t-stat | Trades | OOS CAGR % | OOS Sharpe | WF efficiency |",
+             "| Strategy | CAGR % | Sharpe | Max DD % | t-stat vs Nifty | Trades | OOS CAGR % | OOS Sharpe | WF efficiency |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for r in s["strategies"]:
         i, o = r["in_sample"], r["walk_forward"]["oos"] or {}
         lines.append(f"| {r['label']} | {_fmt(i['cagr_pct'])} | {_fmt(i['sharpe'], 2)} | {_fmt(i['max_drawdown_pct'])} | "
-                     f"{_fmt(i['t_stat'], 2)} | {i['trades']} | {_fmt(o.get('cagr_pct'))} | {_fmt(o.get('sharpe'), 2)} | {_fmt(o.get('efficiency'), 2)} |")
+                     f"{_fmt(i['excess_t_stat'], 2)} | {i['trades']} | {_fmt(o.get('cagr_pct'))} | {_fmt(o.get('sharpe'), 2)} | {_fmt(o.get('efficiency'), 2)} |")
     if any("holdout" in r for r in s["strategies"]):
         lines += ["", f"## Held-back period ({s['holdout_start']} onward)", "", "| Strategy | Settings | Return % | Sharpe | Trades |", "|---|---|---:|---:|---:|"]
         for r in s["strategies"]:

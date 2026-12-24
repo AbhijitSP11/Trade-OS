@@ -46,7 +46,7 @@ export function Compare({ id }: { id: string }) {
       { key: 'is_cagr', header: 'CAGR', width: pixel(80), align: 'end', renderCell: (r) => signed(r.in_sample.cagr_pct) },
       { key: 'is_sharpe', header: 'Sharpe', width: pixel(72), align: 'end', renderCell: (r) => plain(r.in_sample.sharpe) },
       { key: 'is_dd', header: 'Worst fall', width: pixel(92), align: 'end', renderCell: (r) => <span className="measured is-bad">{pct(n(r.in_sample.max_drawdown_pct))}</span> },
-      { key: 'is_t', header: 't-stat', width: pixel(70), align: 'end', renderCell: (r) => <span className={`measured ${(n(r.in_sample.t_stat) ?? 0) < 2 ? 'is-bad' : ''}`}>{num(n(r.in_sample.t_stat))}</span> },
+      { key: 'is_t', header: 't vs Nifty', width: pixel(90), align: 'end', renderCell: (r) => <span className={`measured ${(n(r.in_sample.excess_t_stat) ?? 0) < 2 ? 'is-bad' : ''}`}>{num(n(r.in_sample.excess_t_stat))}</span> },
       { key: 'is_trades', header: 'Trades', width: pixel(70), align: 'end', renderCell: (r) => plain(r.in_sample.trades, 0) },
       { key: 'oos_cagr', header: 'Walk-fwd CAGR', width: pixel(116), align: 'end', renderCell: (r) => signed(r.walk_forward.oos?.cagr_pct) },
       { key: 'oos_sharpe', header: 'Walk-fwd Sharpe', width: pixel(124), align: 'end', renderCell: (r) => plain(r.walk_forward.oos?.sharpe) },

@@ -46,6 +46,7 @@ export type Summary = {
   annual_vol_pct?: number | null
   sortino?: number | null
   t_stat?: number | null
+  excess_t_stat?: number | null
   trade_t_stat?: number | null
   max_dd_sessions?: number
   max_dd_days?: number

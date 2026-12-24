@@ -140,11 +140,17 @@ def _group_stats(df: pd.DataFrame, key: str) -> list[dict]:
     return out
 
 
-def _tstat(a: pd.Series, b: pd.Series) -> float | None:
-    if len(a) < 2 or len(b) < 2:
+def _tstat(dates: pd.Series, values: pd.Series, when_true: pd.Series, when_false: pd.Series, sessions: int) -> float | None:
+    """How sure the gap between the two groups is, counted as in journal.prove: stocks in one month
+    move together, so each month gives one difference; and a result spanning several months overlaps
+    its neighbours, so the t-stat across months is shrunk by sqrt(months each result spans)."""
+    month = pd.to_datetime(dates).dt.to_period("M")
+    a, b = values[when_true].dropna(), values[when_false].dropna()
+    d = (a.groupby(month.loc[a.index]).mean() - b.groupby(month.loc[b.index]).mean()).dropna()
+    if len(d) < 3 or not d.std(ddof=1) > 0:
         return None
-    se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
-    return None if se == 0 or np.isnan(se) else float((a.mean() - b.mean()) / se)
+    t = d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))
+    return float(t / np.sqrt(max(1.0, sessions / 21)))
 
 
 def rule_stats(df: pd.DataFrame, rb: Rulebook, horizon: str = "3m") -> list[dict]:
@@ -159,7 +165,7 @@ def rule_stats(df: pd.DataFrame, rb: Rulebook, horizon: str = "3m") -> list[dict
         out.append({"id": r.id, "kind": r.kind, "label": r.label, "points": r.points, "measure": col,
                     "n_true": int(len(a)), "n_false": int(len(b)), "missing_pct": float((s == "missing").mean() * 100),
                     "avg_when_true": None if a.empty else float(a.mean()), "avg_when_false": None if b.empty else float(b.mean()),
-                    "difference": None if a.empty or b.empty else float(a.mean() - b.mean()), "t_stat": _tstat(a, b)})
+                    "difference": None if a.empty or b.empty else float(a.mean() - b.mean()), "t_stat": None if col not in df else _tstat(df["date"], y, s == ok, s == no, HORIZONS[horizon])})
     return out
 
 

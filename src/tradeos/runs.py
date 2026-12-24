@@ -127,7 +127,7 @@ def _real_inputs(st: Settings, universe_mode: str):
 
 def run_backtest(st: Settings, start: str, end: str, universe_mode: str = "pit", strategy: str = "breakout",
                  strategy_params: dict | None = None, use_holdout: bool = False) -> Path:
-    from .research import clip_to_holdout
+    from .research import clip_to_holdout, index_changes_between
     try:
         s0, e0, clip_note = clip_to_holdout(st, start, end, use_holdout)
     except ValueError as e:
@@ -142,6 +142,7 @@ def run_backtest(st: Settings, start: str, end: str, universe_mode: str = "pit",
     result = build_backtester(st, have, universe, divs, signals=signals, entry_block=block).run(s0, e0)
     return _save(st, result, bench, notes, f"{strategy}-{universe_mode}" if strategy != "breakout" else universe_mode,
                  {"start": str(s0.date()), "end": str(e0.date()), "universe": universe_mode, "strategy": strategy,
+                  "index_changes": index_changes_between(universe, s0, e0),
                   "strategy_params": params, "used_holdout": bool(use_holdout and clip_note is None and e0 >= _h(st))})
 
 

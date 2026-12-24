@@ -185,7 +185,8 @@ const STRATEGY_NAMES: Record<string, string> = {
 function RiskTable({ s, maxWeight }: { s: Summary; maxWeight: number }) {
   const rows: [string, string, string?][] = [
     ['Sharpe / Sortino', `${num(s.sharpe)} / ${num(s.sortino ?? null)}`, 'Return per unit of risk, a year'],
-    ['t-stat (daily returns)', num(s.t_stat ?? null), 'Below 2: could easily be luck'],
+    ['t-stat vs Nifty', num(s.excess_t_stat ?? null), 'Daily returns minus the Nifty. Below 2: could easily be luck'],
+    ['t-stat (daily returns)', num(s.t_stat ?? null), 'Tests against zero, so a rising market helps it'],
     ['t-stat (trades)', num(s.trade_t_stat ?? null)],
     ['Volatility', pct(s.annual_vol_pct ?? null), 'A year'],
     ['Longest drawdown', s.max_dd_sessions == null ? '–' : `${s.max_dd_sessions} sessions (${Math.round((s.max_dd_days ?? 0) / 30.4)} months)`,

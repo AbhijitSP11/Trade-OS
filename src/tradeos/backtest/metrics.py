@@ -141,6 +141,11 @@ def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFram
             out["benchmark_max_drawdown_pct"] = round(_max_dd(b["tri"]) * 100, 2)
             if out.get("cagr_pct") is not None:
                 out["excess_cagr_pct"] = round(out["cagr_pct"] - out["benchmark_cagr_pct"], 2)
+            # Is the lead over the Nifty more than luck? t_stat above only tests against zero,
+            # which a rising market passes on its own.
+            both = pd.merge(eq[["date", "equity"]], b[["date", "tri"]], on="date")
+            excess = (both["equity"].pct_change() - both["tri"].pct_change()).dropna()
+            out["excess_t_stat"] = risk_stats(excess)["t_stat"]
     return out
 
 
