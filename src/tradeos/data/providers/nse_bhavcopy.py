@@ -16,6 +16,7 @@ import pandas as pd
 import requests
 
 from ..nse import NseSession, parse_bhavcopy_full
+from ..sessions import Sessions, load as load_sessions, today_ist
 from .base import MarketDataProvider, ProviderInfo, empty_bars
 from ...files import write_text
 
@@ -28,12 +29,17 @@ class NSEBhavcopyProvider(MarketDataProvider):
     name = "NSE"
 
     def __init__(self, raw_dir: Path, url_template: str = DEFAULT_URL, min_seconds: float = 1.5,
-                 session: NseSession | None = None, today: date | None = None) -> None:
+                 session: NseSession | None = None, today: date | None = None,
+                 calendar: Sessions | None = None) -> None:
         self.raw_dir = Path(raw_dir) / "nse" / "bhavcopy"
         self.url_template = url_template
         self._session = session
         self._min_seconds = min_seconds
         self._today = today
+        self._calendar = calendar or load_sessions()
+
+    def _open(self, day: date) -> bool:
+        return self._calendar.is_session(day)
 
     def info(self) -> ProviderInfo:
         return ProviderInfo("NSE", "NSE Bhavcopy", True, "Free", "primary", True,
@@ -57,10 +63,10 @@ class NSEBhavcopyProvider(MarketDataProvider):
         path = self.raw_path(day)
         if path.exists():
             return path.read_text()
-        if self._missing_marker(day).exists() or day.weekday() >= 5:
+        if self._missing_marker(day).exists() or not self._open(day):
             return None
         resp = self.session.get(self.url_template.format(ddmmyyyy=day.strftime("%d%m%Y")))
-        today = self._today or date.today()
+        today = self._today or today_ist()
         if resp.status_code == 404:
             if day < today:
                 self._missing_marker(day).parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +86,7 @@ class NSEBhavcopyProvider(MarketDataProvider):
         frames, failures = [], []
         d = start
         while d <= end:
-            if d.weekday() < 5:
+            if self._open(d):
                 try:
                     text = self.fetch_day(d)
                     if text is not None:

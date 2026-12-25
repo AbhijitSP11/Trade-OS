@@ -170,7 +170,27 @@ export type MonteCarlo = {
   histogram?: { from: number; to: number; count: number }[]; notes?: string[]
 }
 
+// ---- is it working ----------------------------------------------------------------------------
+export type HealthState = 'ok' | 'warn' | 'bad' | 'unknown'
+export type HealthCheck = { key: string; label: string; state: HealthState; detail: string; fix: string }
+export type PriceChange = { changed_at: string; symbol: string; date: string; kind: string; field: string; old: number; new: number; days: number }
+export type SystemStatus = { checked_at: string; state: HealthState; bad: number; warn: number; checks: HealthCheck[]; price_changes: PriceChange[] }
+
+// ---- what data is here --------------------------------------------------------------------------
+export type SetupItem = { key: string; label: string; state: 'have' | 'partial' | 'missing'; detail: string; without: string; how: string }
+export type SetupFile = { file: string; kind: string | null; label: string; ok: boolean; text: string }
+
 export const api2 = {
+  setup: () => get<{ items: SetupItem[] }>('/api/setup'),
+  setupFiles: async (files: File[]) => {
+    const body = new FormData()
+    files.forEach((f) => body.append('files', f))
+    const r = await fetch('/api/setup/files', { method: 'POST', body })
+    const data = await r.json()
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+    return data as { files: SetupFile[] }
+  },
+  system: () => get<SystemStatus>('/api/system'),
   desk: () => get<Desk>('/api/paper'),
   regime: () => get<Mood>('/api/regime'),
   levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),

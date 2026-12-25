@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..data.sessions import today_ist
+
 COLUMNS = {
     "stock name": "name", "isin": "isin", "quantity": "qty", "average buy price": "avg_price",
     "buy value": "buy_value", "closing price": "close", "closing value": "value", "unrealised p&l": "pnl",
@@ -136,4 +138,4 @@ def parse_statement(data: bytes, filename: str) -> Statement:
               .agg(name=("name", "first"), qty=("qty", "sum"), buy_value=("buy_value", "sum"), close=("close", "last"),
                    value=("value", "sum"), pnl=("pnl", "sum"), cost_known=("cost_known", "all")))
         h["avg_price"] = (h["buy_value"] / h["qty"]).where(h["qty"] > 0)
-    return Statement(as_of=as_of or date.today(), holdings=h, summary=summary, warnings=warnings)
+    return Statement(as_of=as_of or today_ist(), holdings=h, summary=summary, warnings=warnings)

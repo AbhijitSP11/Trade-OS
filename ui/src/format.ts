@@ -39,15 +39,6 @@ export const fmtDate = (v: string | null | undefined, short = false) => {
   return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}${short ? '' : ` ${m[1]}`}`
 }
 
-/** Weekdays between a stored close date and today: 0-1 is current, more means the data is behind. */
-export const sessionsBehind = (v: string | null | undefined, now = new Date()) => {
-  if (!v) return null
-  const d = new Date(`${v.slice(0, 10)}T00:00:00`)
-  let n = 0
-  for (const t = new Date(d); t < now; t.setDate(t.getDate() + 1)) { const w = t.getDay(); if (w !== 0 && w !== 6) n++ }
-  return Math.max(0, n - 1)
-}
-
 /** Compact Indian number: 1,23,456 · 12.3 L · 4.56 Cr */
 export const compactIN = (v: number | null | undefined) => {
   if (v == null) return '–'

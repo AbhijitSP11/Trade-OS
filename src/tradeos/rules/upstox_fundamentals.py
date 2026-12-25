@@ -32,6 +32,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data import instruments
+from ..data.sessions import today_ist
 from ..data.store import Store
 from ..files import guarded
 
@@ -311,7 +312,7 @@ def fields_known(f: pd.DataFrame, day: pd.Timestamp) -> dict[str, float]:
 def pit_rows(facts: pd.DataFrame, symbols: list[str] | None = None, today: date | None = None) -> pd.DataFrame:
     """One row per stock and public date (and on the day ratios expire, if that has passed), each
     with every field."""
-    now = pd.Timestamp(today or date.today())
+    now = pd.Timestamp(today or today_ist())
     cols = ["symbol", "fund_as_of", *UPSTOX_FIELDS]
     if facts.empty:
         return pd.DataFrame(columns=cols)
@@ -404,7 +405,7 @@ def plan(st: Settings, symbols: list[str] | None, limit: int | None, max_age_day
          today: date | None = None) -> tuple[list[tuple[str, str]], list[str]]:
     """(symbol, isin) pairs to fetch now, stalest first, and symbols with no ISIN."""
     store = Store(st.data_dir)
-    today = today or date.today()
+    today = today or today_ist()
     imap = isin_map(st)
     want = [s.strip().upper() for s in symbols] if symbols else default_targets(st)
     missing = [s for s in want if s not in imap]

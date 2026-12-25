@@ -4,8 +4,9 @@
        data/upstox_eod.py, already split/bonus adjusted), or NSE bhavcopy days (NSE; raw files
        in data/raw/nse/bhavcopy/). Without an Upstox token the run falls back to NSE and says so.
     2. Store normalized rows in store/eod/<year>.parquet (IST trading dates, `source` column).
-    3. Fetch Yahoo rows for tracked symbols (secondary), raw kept in data/raw/yahoo/,
-       normalized in store/yahoo/<year>.parquet with the day they were fetched.
+       After the close, stocks whose history does not reach today yet get today's provisional candle.
+    3. Ask Yahoo (secondary) for every stored day it has not confirmed yet (data/crosscheck.py), raw
+       kept in data/raw/yahoo/, normalized in store/yahoo/<year>.parquet with the day they were fetched.
     4. Validate every tracked NSE row -> store/eod_validated/<year>.parquet with status and reasons.
     5. Publish split-adjusted OHLCV from usable rows (VERIFIED by default) to store/ohlcv/,
        which the backtester reads.
@@ -20,13 +21,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from ..config import Settings
+from . import crosscheck, sessions
 from .providers import ProviderDisabled, build_providers
 from . import instruments
 from .store import Store
@@ -37,6 +38,8 @@ from ..files import guarded
 log = logging.getLogger(__name__)
 
 EOD, YAHOO, VALIDATED = "eod", "yahoo", "eod_validated"
+LOOK_BACK_DAYS = 45      # how far back a normal run looks for days it missed
+NO_YAHOO_DATA = "no data from Yahoo"
 
 
 def parse_range(text: str, end: date) -> date:
@@ -49,7 +52,7 @@ def parse_range(text: str, end: date) -> date:
 
 
 def market_today(st: Settings) -> date:
-    return datetime.now(ZoneInfo(st.data("MARKET_TIMEZONE"))).date()
+    return sessions.today_ist()
 
 
 def tracked_symbols(st: Settings, store: Store) -> list[str] | None:
@@ -65,15 +68,15 @@ def tracked_symbols(st: Settings, store: Store) -> list[str] | None:
 
 class RunLog:
     def __init__(self, store: Store, kind: str) -> None:
-        self.path = store.data_dir / "logs" / f"{kind}-{datetime.now():%Y%m%d-%H%M%S}.json"
-        self.data: dict = {"kind": kind, "started": datetime.now().isoformat(timespec="seconds"), "steps": []}
+        self.path = store.data_dir / "logs" / f"{kind}-{sessions.now_ist():%Y%m%d-%H%M%S}.json"
+        self.data: dict = {"kind": kind, "started": sessions.now_ist().isoformat(timespec="seconds"), "steps": []}
 
     def step(self, name: str, **info) -> None:
         log.info("%s: %s", name, info)
         self.data["steps"].append({"step": name, **info})
 
     def save(self, **extra) -> Path:
-        self.data.update(extra, finished=datetime.now().isoformat(timespec="seconds"))
+        self.data.update(extra, finished=sessions.now_ist().isoformat(timespec="seconds"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_text(self.path, json.dumps(self.data, indent=2, default=str))
         return self.path
@@ -94,8 +97,7 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
     if backfill:
         start = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
     elif start is None:
-        last = store.read_partitioned(EOD, columns=["date"])
-        start = (last["date"].max().date() + timedelta(days=1)) if not last.empty else end - timedelta(days=10)
+        start = first_needed(st, end)
     runlog = RunLog(store, "eod")
     tracked = [s.upper() for s in symbols] if symbols else tracked_symbols(st, store)
 
@@ -109,8 +111,7 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
     if primary == "UPSTOX":
         from .upstox import UpstoxError
         from .upstox_eod import fetch_eod, targets
-        if end == market_today(st) and datetime.now(ZoneInfo(st.data("MARKET_TIMEZONE"))).hour < 16:
-            end = end - timedelta(days=1)  # today's candle is not final before the close
+        end = min(end, sessions.load(st).last_closed(sessions.now_ist()))  # an open day's candle still moves
         listed = instruments.refresh(st)
         runlog.step("instruments", result=listed)
         echo(f"Upstox list of shares: {listed}")
@@ -123,7 +124,8 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
         except UpstoxError as e:
             echo(f"  Upstox stopped: {e}")
             runlog.step("upstox_fetch", error=str(e))
-            r = {"rows": 0, "fetched": [], "full_history": [], "readjusted": [], "failures": {}, "no_isin": []}
+            r = {"rows": 0, "fetched": [], "full_history": [], "readjusted": [], "failures": {}, "no_isin": [],
+                 "gaps_asked": 0, "gaps_left": 0}
         readjusted = r["readjusted"]
         runlog.step("upstox_fetch", end=end, rows=r["rows"], stocks=len(r["fetched"]), full_history=len(r["full_history"]),
                     readjusted=readjusted, failures=[f"{k}: {v}" for k, v in r["failures"].items()][:50],
@@ -133,29 +135,20 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
              + (f"; re-adjusted after a split or bonus: {', '.join(readjusted)}" if readjusted else "")
              + (f"; {len(r['failures'])} failed" if r["failures"] else "")
              + (f"; {len(r['no_isin'])} without an ISIN (tradeos nse-masters)" if r["no_isin"] else ""))
+        if r["gaps_asked"]:
+            echo(f"  asked again for {r['gaps_asked']} missing prices inside stored histories; {r['gaps_left']} still missing")
+        runlog.data["steps"][-1].update(gaps_asked=r["gaps_asked"], gaps_left=r["gaps_left"])
+        if end == sessions.today_ist() and st.section("upstox").get("same_evening", True):
+            _today_prices(st, store, syms, end, runlog, echo)
         if not symbols:
             tracked = sorted(set(tracked or []) | set(syms))
-        if r["full_history"]:
-            start = min(start, full_start)  # the cross-check below must cover the new history too
     else:
         _nse_fetch(st, store, providers, start, end, runlog, echo)
 
     # 3. Yahoo secondary
     yahoo = providers["YAHOO"]
     if use_yahoo and yahoo.enabled and tracked:
-        echo(f"Yahoo cross-check data for {len(tracked)} symbols, {start} to {end}")
-        try:
-            y = yahoo.daily_bars(tracked, start, end, progress=lambda n, total: echo(f"  batch {n}/{total}"))
-            if readjusted:  # a split or bonus re-adjusted the whole Upstox history: refresh Yahoo's too
-                full = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
-                y = pd.concat([y, yahoo.daily_bars(readjusted, full, end)], ignore_index=True)
-            y["fetched_at"] = pd.Timestamp(market_today(st))
-            yw = store.upsert_partitioned(YAHOO, y, ["symbol", "date"])
-            runlog.step("yahoo_fetch", rows=yw, failures=[f"{b}: {e}" for b, e in yahoo.failures][:50])
-            echo(f"  stored {yw} Yahoo rows ({len(yahoo.failures)} batches or symbols with problems)")
-        except ProviderDisabled as e:
-            runlog.step("yahoo_fetch", skipped=str(e))
-            echo(f"  skipped: {e}")
+        _cross_check(st, store, yahoo, tracked, readjusted, end, runlog, echo)
     else:
         why = ("switched off" if not yahoo.enabled else "--no-yahoo" if not use_yahoo
                else "no symbol list: import the Nifty 500 list or pass --symbols")
@@ -166,6 +159,69 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
     path = runlog.save(summary={k: summary[k] for k in ("rows", "symbols", "counts", "last_date")})
     echo(f"log: {path}")
     return summary
+
+
+def first_needed(st: Settings, end: date) -> date:
+    """Where a normal run starts: the earliest recent session without a full market of prices, else the
+    day after the last one stored. "Track daily" can store today for a few stocks; that is not a full day."""
+    seen = sessions.check(st, start=end - timedelta(days=LOOK_BACK_DAYS))
+    if seen["last"] is None:
+        return end - timedelta(days=10)
+    short = seen["missing"] + [p["date"] for p in seen["partial"]]
+    return min([date.fromisoformat(d) for d in short] + [date.fromisoformat(seen["last"]) + timedelta(days=1)])
+
+
+def _today_prices(st: Settings, store: Store, syms: list[str], day: date, runlog: "RunLog", echo) -> None:
+    """The evening's provisional prices, so tonight's screens and orders use today's close."""
+    from .upstox import UpstoxError
+    from .upstox_eod import fetch_today
+    try:
+        t = fetch_today(st, store, syms, day, eod_table=EOD, echo=echo)
+    except UpstoxError as e:
+        runlog.step("upstox_today", error=str(e))
+        echo(f"  today's prices stopped: {e}")
+        return
+    runlog.step("upstox_today", rows=t["rows"], asked=t["asked"], no_candle=len(t["no_candle"]),
+                failures=[f"{k}: {v}" for k, v in t["failures"].items()][:50])
+    if t["asked"]:
+        echo(f"  today's provisional prices for {t['rows']} stocks (the official ones replace them tomorrow)")
+
+
+def _cross_check(st: Settings, store: Store, yahoo, tracked: list[str], readjusted: list[str], end: date,
+                 runlog: "RunLog", echo) -> None:
+    """Ask Yahoo for every stored day it has not confirmed, then note what that achieved."""
+    today, tol = market_today(st), float(st.validation()["close_tolerance_pct"])
+    before = crosscheck.open_days(store, tracked, tol)
+    want = crosscheck.plan(before, crosscheck.asks(store), today)
+    if readjusted:  # a split or bonus re-adjusted the whole Upstox history: refresh Yahoo's too
+        want.append((readjusted, parse_range(st.data("HISTORICAL_DATA_RANGE"), end), end))
+    if not want:
+        runlog.step("yahoo_fetch", rows=0, unconfirmed_before=len(before), unconfirmed_after=len(before))
+        echo("Yahoo cross-check: nothing new to ask for")
+        return
+    echo(f"Yahoo cross-check for {len(before)} unconfirmed prices in {before['symbol'].nunique()} stocks")
+    rows, failures, answered, reach = 0, [], [], {}
+    for syms, lo, hi in want:
+        try:
+            y = yahoo.daily_bars(syms, lo, hi, progress=lambda n, total: echo(f"  batch {n}/{total}"))
+        except ProviderDisabled as e:
+            runlog.step("yahoo_fetch", skipped=str(e))
+            echo(f"  skipped: {e}")
+            return
+        broken = {s for batch, why in yahoo.failures if why != NO_YAHOO_DATA for s in batch}
+        failures += [f"{b}: {e}" for b, e in yahoo.failures]
+        if not y.empty:
+            y["fetched_at"] = pd.Timestamp(today)
+            rows += store.upsert_partitioned(YAHOO, y, ["symbol", "date"])
+        for s in syms:
+            if s not in broken:
+                answered.append(s)
+                reach[s] = max(hi, reach.get(s, hi))
+    after = crosscheck.open_days(store, tracked, tol)
+    crosscheck.record(store, before, after, sorted(set(answered)), reach, today)
+    runlog.step("yahoo_fetch", rows=rows, failures=failures[:50], unconfirmed_before=len(before), unconfirmed_after=len(after))
+    echo(f"  stored {rows} Yahoo rows ({len(failures)} batches or symbols with problems); "
+         f"{len(after)} prices still unconfirmed")
 
 
 def _nse_fetch(st: Settings, store: Store, providers: dict, start: date, end: date, runlog: "RunLog", echo) -> None:

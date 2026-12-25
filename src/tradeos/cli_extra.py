@@ -757,8 +757,15 @@ def register(sub) -> dict:
     s.add_argument("symbol"); s.add_argument("--out", help="file name (default SYMBOL-research-pack-DATE.md)")
     s = sub.add_parser("track", help="daily close tracking of portfolio stocks: list, or SYMBOL to start (--off to stop)")
     s.add_argument("symbol", nargs="?"); s.add_argument("--off", action="store_true")
-    s = sub.add_parser("track-run", help="record today's Upstox close for tracked stocks (after 15:30 IST; --force to run now)")
+    s = sub.add_parser("track-run", help="record today's Upstox close for tracked stocks (after 15:35 IST; --force to run now)")
     s.add_argument("--force", action="store_true")
+    s = sub.add_parser("health", help="is everything working: prices, nightly run, second source, backup, keys")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("calendar", help="NSE trading days, and which stored days are missing")
+    s.add_argument("--year", type=int)
+    s.add_argument("--add", nargs="+", metavar="DATE closed|open NAME", help="record a change NSE announced, e.g. --add 2027-02-18 closed State election")
+    s = sub.add_parser("daily-schedule", help="show (or --install) the Windows task that runs tradeos daily every evening")
+    s.add_argument("--install", action="store_true"); s.add_argument("--at", help="HH:MM, default [nightly] run_at (19:30)")
     s = sub.add_parser("track-schedule", help="show (or --install) the Windows Task Scheduler task for track-run on weekdays")
     s.add_argument("--install", action="store_true")
     return {
@@ -766,6 +773,7 @@ def register(sub) -> dict:
         "paper-resolve": cmd_paper_resolve, "paper-no-trade": cmd_paper_no_trade, "paper-settle": cmd_paper_settle,
         "reconcile": cmd_reconcile, "paper-dividend": cmd_paper_dividend, "actions": cmd_actions, "action-add": cmd_action_add, "action-drop": cmd_action_drop,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
+        "health": cmd_health, "calendar": cmd_calendar, "daily-schedule": cmd_daily_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
         "paper": cmd_paper, "paper-buy": cmd_paper_buy, "paper-sell": cmd_paper_sell, "paper-cancel": cmd_paper_cancel,
@@ -824,11 +832,13 @@ def cmd_track_schedule(st: Settings, args) -> None:
     print((r.stdout or r.stderr).strip())
 
 
-def daily_hook(st: Settings) -> None:
-    """Run after the rest of tradeos daily: advance the paper desk, then collect alerts."""
+def tracking_daily(st: Settings) -> None:
     from .portfolio import tracking
     if tracking.due(st)[0]:
         tracking.run(st)
+
+
+def desk_daily(st: Settings) -> None:
     from .paper import desk
     if desk._path(st).exists():
         r = desk.update(st)
@@ -836,8 +846,92 @@ def daily_hook(st: Settings) -> None:
             print(f"paper: {e['text']}")
         if not r["events"]:
             print(f"paper desk: {r['processed']} new session(s), no fills or exits")
+
+
+def inbox_daily(st: Settings) -> None:
     from .alerts import inbox
     r = inbox.run(st)
     print(f"inbox: {len(r['new'])} new alert(s), {r['unread']} unread" + (f", {r['telegram_sent']} sent to Telegram" if r["telegram_sent"] else ""))
     for i in r["new"][:15]:
         print(f"  {i['title']}")
+
+
+BACKUP_EVERY_DAYS, BACKUPS_KEPT = 7, 4
+
+
+def backup_weekly(st: Settings) -> None:
+    """A backup when the newest is a week old. Only its own older "weekly" archives are removed."""
+    import time
+    from .backup import backup
+    folder = st.root / "backups"
+    newest = max((p.stat().st_mtime for p in folder.glob("tradeos-*.zip")), default=0) if folder.exists() else 0
+    if time.time() - newest < BACKUP_EVERY_DAYS * 86400:
+        return
+    print(f"backup: {backup(st, tag='weekly')}")
+    for old in sorted(folder.glob("tradeos-*-weekly*.zip"))[:-BACKUPS_KEPT]:
+        old.unlink()
+
+
+# ---- health, calendar and the nightly schedule --------------------------------------------------
+
+def cmd_health(st: Settings, args) -> None:
+    from .health import check
+    h = check(st)
+    if args.json:
+        print(json.dumps(h, indent=1))
+    else:
+        mark = {"ok": "ok  ", "warn": "WARN", "bad": "BAD ", "unknown": " ?  "}
+        for c in h["checks"]:
+            print(f"[{mark[c['state']]}] {c['label']}: {c['detail']}" + (f"\n        fix: {c['fix']}" if c["fix"] else ""))
+    if h["state"] == "bad":
+        sys.exit(1)
+
+
+def cmd_calendar(st: Settings, args) -> None:
+    from .data import sessions
+    if args.add:
+        day, kind, *name = args.add
+        try:
+            sessions.add(st, day, kind, " ".join(name))
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"{day} is now {kind}")
+    cal = sessions.load(st)
+    now = sessions.now_ist()
+    year = args.year or now.year
+    print(f"Next session: {cal.next_open(now):%a %d %b %Y}. Last closed session: {cal.last_closed(now):%a %d %b %Y}.")
+    if year not in cal.years:
+        print(f"{year}: no NSE holiday list, so every weekday counts as open.")
+    for d, (kind, name) in sorted(cal.days.items()):
+        if d.year == year:
+            print(f"  {d:%a %d %b}  {kind:<6}  {name}")
+    c = sessions.check(st)
+    if c["first"]:
+        print(f"Stored prices {c['first']} to {c['last']}: {c['sessions']} sessions, {len(c['missing'])} missing, "
+              f"{len(c['partial'])} partial, {len(c['conflicts'])} that disagree with the list.")
+        for d in c["missing"][-10:]:
+            print(f"  missing {d}")
+        for x in c["partial"][-10:]:
+            print(f"  partial {x['date']}: {x['stocks']} of about {x['expected']} stocks")
+        for x in c["conflicts"][-10:]:
+            print(f"  check   {x['date']}: {x['why']}")
+
+
+def cmd_daily_schedule(st: Settings, args) -> None:
+    import subprocess
+    from . import jobs
+    try:
+        script = jobs.schedule_script(st, at=args.at)
+    except ValueError as e:
+        sys.exit(str(e))
+    print("Nightly `tradeos daily` task (this PC's clock, so set it to India time; a run missed while the PC was off starts when it is next on):")
+    print("  " + script)
+    if not args.install:
+        print("Run with --install to add it, or paste the line above into PowerShell.")
+        return
+    if sys.platform != "win32":
+        sys.exit("--install only works on Windows")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    print((r.stdout or r.stderr).strip())
+    if r.returncode:
+        sys.exit(1)

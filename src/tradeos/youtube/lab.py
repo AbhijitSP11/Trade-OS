@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data.sessions import today_ist
 from ..data.store import Store
 from ..screener.custom import FIELDS as SCREEN_FIELDS, TODAY_ONLY
 from ..screener.indicators import crossed_above, macd, rsi, sma
@@ -387,7 +388,7 @@ def run_test(st: Settings, sid: str, start: str = "2017-01-01", end: str | None 
     stx = st if not rules.get("exits") else replace(st, raw={**st.raw, "exits": {**st.section("exits"), **rules["exits"]}})
     base = ScreenConfig.from_settings(st.section("screen"), st.section("universe"))
     h = holdout_start(st)
-    end_ts = pd.Timestamp(end) if end else pd.Timestamp(datetime.now().date())
+    end_ts = pd.Timestamp(end) if end else pd.Timestamp(today_ist())
     pre_end = min(end_ts, h - pd.Timedelta(days=1))
     s0 = pd.Timestamp(start)
     if pre_end <= s0:

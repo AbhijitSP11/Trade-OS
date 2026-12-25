@@ -15,6 +15,9 @@ import { api, type Provider, type Providers, type Quality as QualityData, type Q
 import { Panel } from '../components/Panel'
 import { num, pct } from '../format'
 import { axis } from '../components/Bits'
+import { api2, type SystemStatus } from '../api2'
+import { HealthPanel, PriceChanges } from '../components/HealthPanel'
+import { SetupPanel } from '../components/SetupPanel'
 
 const FILL: Record<QualityStatus, string> = {
   VERIFIED: 'var(--color-ok)',
@@ -44,7 +47,7 @@ const rowColumns: TableColumn<QualityRow>[] = [
   { key: 'date', header: 'Date', width: pixel(116), renderCell: (r) => <span className="measured">{fmtDate(r.date)}</span> },
   { key: 'symbol', header: 'Symbol', width: pixel(130), renderCell: (r) => <span className="font-medium">{r.symbol}</span> },
   { key: 'status', header: 'Status', width: pixel(120), renderCell: (r) => <Token label={LABEL[r.status]} color={TOKEN[r.status]} size="sm" /> },
-  { key: 'close', header: 'NSE close', width: pixel(104), align: 'end', renderCell: (r) => <span className="measured">{num(r.close)}</span> },
+  { key: 'close', header: 'Close', width: pixel(104), align: 'end', renderCell: (r) => <span className="measured">{num(r.close)}</span> },
   { key: 'yahoo_close', header: 'Yahoo', width: pixel(104), align: 'end', renderCell: (r) => <span className="measured">{num(r.yahoo_close)}</span> },
   { key: 'diff_pct', header: 'Diff', width: pixel(80), align: 'end', renderCell: (r) => <span className="measured">{r.diff_pct == null ? '–' : pct(r.diff_pct, 2)}</span> },
   { key: 'reasons', header: 'Why', width: proportional(3, { minWidth: 260 }), renderCell: (r) => <span className="text-sm">{r.reasons}</span> },
@@ -74,7 +77,7 @@ function stepLine(s: Record<string, unknown>): string {
   return parts.join(', ') || 'done'
 }
 
-const STEP_LABEL: Record<string, string> = { nse_fetch: 'NSE bhavcopy', yahoo_fetch: 'Yahoo cross-check', validate: 'Validate' }
+const STEP_LABEL: Record<string, string> = { nse_fetch: 'NSE bhavcopy', upstox_fetch: 'Upstox prices', upstox_today: 'Today, provisional', yahoo_fetch: 'Yahoo cross-check', validate: 'Validate' }
 
 export function Quality() {
   const [q, setQ] = useState<QualityData | null>(null)
@@ -84,6 +87,10 @@ export function Quality() {
   const [symbol, setSymbol] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [shown, setShown] = useState(50)
+  const [system, setSystem] = useState<SystemStatus | null>(null)
+  const [systemError, setSystemError] = useState<string | null>(null)
+
+  useEffect(() => { api2.system().then(setSystem).catch((e) => setSystemError(String(e))) }, [])
 
   useEffect(() => {
     Promise.all([api.quality(), api.providers()])
@@ -125,16 +132,19 @@ export function Quality() {
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="Sources" title="Data quality"
-                  description="Every daily price is cross-checked against a second source. Only verified rows feed backtests, screens and the paper desk."
+                  description="Every daily price is cross-checked against a second source. Backtests use the rows named below; screens and the paper desk also use prices no second source has confirmed yet, never invalid ones."
                   meta={[q.rows ? `${q.symbols} stocks` : 'no end-of-day data yet', q.rows ? `${fmtDate(q.first_date)} to ${fmtDate(q.last_date)}` : null]} />
 
       {prov.config_error && <Banner status="error" title="Data settings conflict" description={prov.config_error} collapsible={false} />}
+
+      <HealthPanel system={system} error={systemError} />
+      <SetupPanel />
 
       {q.rows === 0 ? (
         <div className="panel py-10">
           <EmptyState
             title="No end-of-day data yet"
-            description="Fetch free NSE data and the Yahoo cross-check, then come back. First run: tradeos eod --backfill (about 30 minutes for 5 years, resumable)."
+            description="Fetch prices and the Yahoo cross-check, then come back. First run: tradeos eod --backfill. An interrupted run continues where it stopped."
           />
         </div>
       ) : null}
@@ -188,6 +198,7 @@ export function Quality() {
           </div>
 
           {sources}
+          {system && <PriceChanges system={system} />}
 
           <Panel title="Rows to review" note={`Backtests use ${q.usable_statuses.map((s) => LABEL[s].toLowerCase()).join(' and ')} rows only · Yahoo tolerance ${q.tolerance_pct}%`} bodyClassName="p-2">
             <div className="flex flex-wrap items-center gap-3 px-2 pb-3 pt-1">

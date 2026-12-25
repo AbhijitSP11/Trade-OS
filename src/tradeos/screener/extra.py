@@ -30,15 +30,15 @@ def _wilder(s: pd.Series, n: int) -> pd.Series:
 
 def atr(h: pd.Series, l: pd.Series, c: pd.Series, n: int = 14) -> pd.Series:
     pc = c.shift()
-    tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
+    tr = pd.Series(np.fmax.reduce([(h - l).to_numpy(float), (h - pc).abs().to_numpy(float), (l - pc).abs().to_numpy(float)]), index=c.index)
     return _wilder(tr, n)
 
 
-def adx(h: pd.Series, l: pd.Series, c: pd.Series, n: int = 14) -> tuple[pd.Series, pd.Series, pd.Series]:
+def adx(h: pd.Series, l: pd.Series, c: pd.Series, n: int = 14, a: pd.Series | None = None) -> tuple[pd.Series, pd.Series, pd.Series]:
     up, dn = h.diff(), -l.diff()
     plus_dm = up.where((up > dn) & (up > 0), 0.0)
     minus_dm = dn.where((dn > up) & (dn > 0), 0.0)
-    a = atr(h, l, c, n)
+    a = atr(h, l, c, n) if a is None else a
     pdi = 100 * _wilder(plus_dm, n) / a
     mdi = 100 * _wilder(minus_dm, n) / a
     dx = 100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan)
@@ -50,15 +50,16 @@ def supertrend(h: pd.Series, l: pd.Series, c: pd.Series, n: int = 10, mult: floa
     a = atr(h, l, c, n).to_numpy()
     hl2 = ((h + l) / 2).to_numpy()
     cl = c.to_numpy()
-    ub, lb = hl2 + mult * a, hl2 - mult * a
+    ub, lb = (hl2 + mult * a).tolist(), (hl2 - mult * a).tolist()
+    known, above_mid, cl = (~np.isnan(a)).tolist(), (cl >= hl2).tolist(), cl.tolist()    # plain lists: this loop is per day
     line = np.full(len(cl), np.nan)
     up = np.zeros(len(cl), dtype=bool)
-    fu, fl = np.nan, np.nan
+    fu = fl = None
     for i in range(len(cl)):
-        if np.isnan(a[i]):
+        if not known[i]:
             continue
-        if np.isnan(fu):
-            fu, fl, up[i] = ub[i], lb[i], cl[i] >= hl2[i]
+        if fu is None:
+            fu, fl, up[i] = ub[i], lb[i], above_mid[i]
         else:
             fu = ub[i] if (ub[i] < fu or cl[i - 1] > fu) else fu
             fl = lb[i] if (lb[i] > fl or cl[i - 1] < fl) else fl
@@ -92,8 +93,8 @@ def extra_fields(bars: pd.DataFrame) -> dict:
     def at(s: pd.Series, i: int = last):
         if i < 0 or i >= len(s):
             return None
-        x = s.iloc[i]
-        return None if pd.isna(x) else float(x)
+        x = s.to_numpy()[i]
+        return None if x != x else float(x)
 
     series: dict[str, pd.Series] = {"close": c}
     for k in MA_LENGTHS:
@@ -102,7 +103,7 @@ def extra_fields(bars: pd.DataFrame) -> dict:
     st_line, st_up = supertrend(h, l, c)
     series["supertrend"] = st_line
     a14 = atr(h, l, c)
-    adx14, pdi, mdi = adx(h, l, c)
+    adx14, pdi, mdi = adx(h, l, c, a=a14)
     series["plus_di"], series["minus_di"] = pdi, mdi
     ll14, hh14 = l.rolling(14, min_periods=14).min(), h.rolling(14, min_periods=14).max()
     raw_k = 100 * (c - ll14) / (hh14 - ll14).replace(0, np.nan)
@@ -144,12 +145,13 @@ def extra_fields(bars: pd.DataFrame) -> dict:
     out["cci20"], out["williams_r"], out["mfi14"] = at(cci), at(willr), at(mfi)
     out["bb_pctb"] = None if at(bu) is None or at(bu) == at(bl) else (float(c.iloc[last]) - at(bl)) / (at(bu) - at(bl))
     out["bb_width_pct"] = at(width)
-    wmin = width.rolling(120, min_periods=60).min()
-    out["bb_squeeze"] = None if at(width) is None or at(wmin) is None else bool(at(width) <= at(wmin) * 1.05)
+    recent = width.iloc[-120:].dropna()
+    out["bb_squeeze"] = None if at(width) is None or len(recent) < 60 else bool(at(width) <= float(recent.min()) * 1.05)
     obv_avg = sma(obv, 20)
     out["obv_rising"] = None if at(obv_avg) is None else bool(obv.iloc[last] > obv_avg.iloc[last])
-    out["donchian_high_20"] = at(h.shift(1).rolling(20, min_periods=20).max())
-    out["donchian_low_20"] = at(l.shift(1).rolling(20, min_periods=20).min())
+    before_h, before_l = h.iloc[-21:-1].dropna(), l.iloc[-21:-1].dropna()
+    out["donchian_high_20"] = float(before_h.max()) if len(before_h) == 20 else None
+    out["donchian_low_20"] = float(before_l.min()) if len(before_l) == 20 else None
 
     close = float(c.iloc[last])
     fc, fh = full["close"].astype(float), full["high"].astype(float)

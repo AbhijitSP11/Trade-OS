@@ -88,11 +88,11 @@ def _clean(v):
 
 
 def scoring_frame(st: Settings, screen: pd.DataFrame) -> pd.DataFrame:
-    """The screener table with the fundamentals columns joined on."""
+    """The screener table with the fundamentals columns joined on, in place of the ones the screen was stored with."""
     if screen.empty:
         return screen
     fund = load_fundamentals(st)
-    return screen.merge(fund, on="symbol", how="left")
+    return screen.drop(columns=[c for c in fund.columns if c != "symbol" and c in screen]).merge(fund, on="symbol", how="left")
 
 
 def score_all(st: Settings, rb: Rulebook, screen: pd.DataFrame | None = None) -> pd.DataFrame:

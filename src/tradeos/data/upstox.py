@@ -28,6 +28,7 @@ from pathlib import Path
 import requests
 
 from .ratelimit import MinInterval
+from .sessions import today_ist
 from ..files import write_text
 
 log = logging.getLogger(__name__)
@@ -140,7 +141,7 @@ def fetch_snapshot(client: UpstoxClient, symbol: str, isin: str, raw_root: Path,
                    today: date | None = None) -> Snapshot:
     """Call each endpoint for one stock and save the raw JSON. Statement endpoints fall back to
     standalone numbers when the consolidated call comes back empty."""
-    day = (today or date.today()).isoformat()
+    day = (today or today_ist()).isoformat()
     folder = raw_root / _safe(symbol) / day
     folder.mkdir(parents=True, exist_ok=True)
     snap = Snapshot(symbol, isin, day, folder)
@@ -198,6 +199,22 @@ def daily_candles(client: UpstoxClient, isin: str, start: date, end: date) -> tu
         hi = lo - timedelta(days=1)
     out.sort(key=lambda c: str(c[0]))
     return out, None
+
+
+INTRADAY_URL = "https://api.upstox.com/v3/historical-candle/intraday/NSE_EQ%7C{isin}/days/1"
+NO_CANDLE = "no candle for today"
+
+
+def today_candle(client, isin: str, day: date) -> tuple[list | None, str | None]:
+    """Today's daily candle from the intraday endpoint, or (None, reason)."""
+    status, body = client.request(INTRADAY_URL.format(isin=isin), label=f"today's candle for {isin}")
+    if status != 200:
+        return None, f"HTTP {status}: {str(body)[:160]}"
+    candles = ((body.get("data") if isinstance(body, dict) else None) or {}).get("candles") or []
+    for c in candles:
+        if isinstance(c, list) and len(c) >= 6 and str(c[0])[:10] == str(day):
+            return c, None
+    return None, NO_CANDLE
 
 
 # ---- news ---------------------------------------------------------------------------------------

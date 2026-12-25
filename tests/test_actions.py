@@ -262,12 +262,12 @@ def test_price_alert_moves_with_a_split(st):
     rule.update(ref_date="2024-12-31", ref_close=c)
     inbox._write(inbox._rules_path(st), [rule])
     nse(st, ("BANKA", "2025-01-01", "bonus", 2))
-    add_days(st, [("BANKA", "2025-01-01", c / 2, c / 2, c / 2, c / 2)])
 
-    def fired(close, day):
-        return inbox.user_alerts(st, pd.DataFrame([{"date": "2025-01-01", "symbol": "BANKA", "close": close, "day_pct": day}]))
-    assert fired(c / 2, 0.0) == []                       # half the price is not a fall
-    hit = fired(c * 0.39, -22.0)
+    def fired(date, close):
+        add_days(st, [("BANKA", date, close, close, close, close)])
+        return inbox.user_alerts(st, pd.DataFrame([{"date": date, "symbol": "BANKA", "close": close, "day_pct": 0.0}]))
+    assert fired("2025-01-01", c / 2) == []              # half the price is not a fall
+    hit = fired("2025-01-02", c * 0.39)
     assert len(hit) == 1 and f"{c * 0.4:,.2f}" in hit[0]["title"]
     assert inbox.rules(st)[0]["level"] == c * 0.8        # what you typed is kept
 

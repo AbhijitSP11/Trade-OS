@@ -2,7 +2,7 @@
 
 While `tradeos dev` / `tradeos serve` is open, a background thread runs a "quick" fetch (Zerodha Pulse,
 NSE filings, Business Standard RSS) every [news] poll_minutes (default 15) on weekdays between
-market_open and market_close IST (09:15-15:30), skipping dates listed in [news] holidays. New
+market_open and market_close IST (09:15-15:30), skipping NSE holidays and any date in [news] holidays. New
 headlines are matched, scored and stored; news alerts for tracked stocks go to the Inbox straight away.
 `tradeos news-watch` does the same from a terminal and stops after the close.
 """
@@ -13,14 +13,14 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from ..config import Settings
+from ..data import sessions
 from ..data.store import Store
 from ..files import write_text
 
 log = logging.getLogger(__name__)
-IST = ZoneInfo("Asia/Kolkata")
+IST = sessions.IST
 DEFAULTS = {"poll_in_app": True, "poll_minutes": 15, "market_open": "09:15", "market_close": "15:30", "holidays": []}
 STATE = "news_poll.json"
 
@@ -37,8 +37,9 @@ def _hm(s: str) -> tuple[int, int]:
 def in_market_hours(st: Settings, now: datetime | None = None) -> tuple[bool, str]:
     cfg = settings(st)
     t = (now or datetime.now(timezone.utc)).astimezone(IST)
-    if t.weekday() >= 5:
-        return False, "weekend"
+    shut = sessions.load(st).why_closed(t.date())
+    if shut:
+        return False, shut if shut == "weekend" else f"market holiday ({shut})"
     if t.date().isoformat() in {str(d) for d in cfg["holidays"]}:
         return False, "market holiday"
     o, c = t.replace(hour=_hm(cfg["market_open"])[0], minute=_hm(cfg["market_open"])[1], second=0, microsecond=0), \

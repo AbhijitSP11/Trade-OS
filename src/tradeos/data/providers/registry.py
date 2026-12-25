@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ...config import Settings
+from ..sessions import load as load_sessions
 from .base import MarketDataProvider
 from .dhan_live import DhanLiveProvider
 from .moneycontrol import MoneycontrolProvider
@@ -29,7 +30,7 @@ def build_providers(st: Settings) -> dict[str, MarketDataProvider]:
     return {
         "UPSTOX": UpstoxCandlesProvider(st.data("PRIMARY_EOD_PROVIDER").upper() == "UPSTOX"),
         "NSE": NSEBhavcopyProvider(raw, nse_cfg.get("delivery_url_template", DEFAULT_URL),
-                                   nse_cfg.get("min_seconds_between_requests", 1.5)),
+                                   nse_cfg.get("min_seconds_between_requests", 1.5), calendar=load_sessions(st)),
         "YAHOO": YahooFinanceProvider(raw, enabled=st.data("SECONDARY_EOD_PROVIDER").upper() == "YAHOO",
                                       batch_size=y["batch_size"], seconds_between_batches=y["seconds_between_batches"],
                                       symbol_suffix=y["symbol_suffix"]),

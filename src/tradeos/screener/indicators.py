@@ -17,11 +17,11 @@ def ema(s: pd.Series, n: int) -> pd.Series:
 def rsi(close: pd.Series, n: int = 14) -> pd.Series:
     """Wilder's RSI."""
     d = close.diff()
-    gain = d.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    loss = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    rs = gain / loss
-    out = 100 - 100 / (1 + rs)
-    return out.where(loss != 0, 100.0).where(gain.notna())
+    both = pd.DataFrame({"gain": np.maximum(d, 0.0), "loss": -np.minimum(d, 0.0)}).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    gain, loss = both["gain"].to_numpy(), both["loss"].to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = np.where(loss != 0, 100 - 100 / (1 + gain / loss), 100.0)
+    return pd.Series(np.where(np.isnan(gain), np.nan, out), index=close.index)
 
 
 def macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -31,7 +31,10 @@ def macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> t
 
 
 def crossed_above(a: pd.Series, b: pd.Series) -> pd.Series:
-    return (a > b) & (a.shift() <= b.shift())
+    x, y = a.to_numpy(float), b.to_numpy(float)
+    out = np.zeros(len(x), dtype=bool)
+    out[1:] = (x[1:] > y[1:]) & (x[:-1] <= y[:-1])
+    return pd.Series(out, index=a.index)
 
 
 def days_since(flag: pd.Series) -> float | None:
