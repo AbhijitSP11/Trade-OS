@@ -1,0 +1,6 @@
+# Trade OS private files (read by agent-kit/hooks/guard.py). One regex per line, repo-relative path.
+^data/                      # prices, logs, portfolio: all local
+holdings?[^/]*\.(csv|xlsx?)$
+\.xlsx?$                    # Groww statements and exports
+^config/settings\.toml$
+^config/rules\.toml$
