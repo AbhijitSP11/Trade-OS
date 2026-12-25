@@ -18,6 +18,18 @@ class PaperBuy(BaseModel):
     ignore_stale: bool = False
 
 
+class ActionEntry(BaseModel):
+    symbol: str = Field(..., max_length=30)
+    kind: str
+    ex_date: str
+    source: str = Field(..., max_length=300)
+    ratio: float | None = None
+    amount: float | None = None
+    cost_pct: float | None = None
+    new_symbol: str | None = Field(None, max_length=30)
+    books: list[str] | None = None
+
+
 class PaperSettle(BaseModel):
     price: float = Field(..., ge=0, le=1_000_000)
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -141,6 +153,32 @@ def register(app: FastAPI, st: Settings, records) -> None:
         try:
             return fn(*a, **k)
         except desk.DeskError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/actions")
+    def actions_list(symbols: str = ""):
+        from .data import actions, entered
+        want = [s for s in symbols.upper().split(",") if s]
+        a = actions.recorded(st, want or None)
+        if not want:
+            a = a[a["problem"] != ""]
+        return {"listed": [{**r, "ex_date": str(r["ex_date"].date()), "value": None if r["value"] != r["value"] else r["value"]}
+                           for r in a.sort_values("ex_date", ascending=False).head(100).to_dict("records")], "entered": entered.load(st)[::-1]}
+
+    @app.post("/api/actions")
+    def actions_add(req: ActionEntry):
+        from .data import entered
+        try:
+            return entered.add(st, req.model_dump())
+        except entered.ActionError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/actions/{entry_id}/drop")
+    def actions_drop(entry_id: str):
+        from .data import entered
+        try:
+            return entered.drop(st, entry_id)
+        except entered.ActionError as e:
             raise HTTPException(400, str(e)) from None
 
     @app.get("/api/paper")

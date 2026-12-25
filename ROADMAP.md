@@ -20,7 +20,7 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P0 | 16 One accounting record | Built | every paper buy, sale and split is also written to a list that is only ever added to; the desk's own sums still run beside it until feature 20 switches over |
 | P0 | 17 Splits, bonuses, dividends once | Built | applied without asking only when NSE's or Upstox's list and the prices agree; otherwise held or flagged. Portfolio, tracking, watchlist, price alerts, journal and backtest dividends all use the same list. No list has been downloaded on the PC yet |
 | P0 | 18 Renamed/suspended/delisted | Built | Upstox's daily list of shares keeps symbols and ISINs current; a stock with no price for 20 sessions frees its slot and is only closed with a price you enter |
-| P0 | 19 Rights/mergers/demergers | Not started | |
+| P0 | 19 Rights/mergers/demergers | Built | entered on the Portfolio page or with `tradeos action-add`; used by the paper desk and the portfolio. A fall of 10% or more at the open with nothing listed is flagged and sent to the inbox |
 | P0 | 20 Shadow reconciliation | Not started | |
 | P1 | 7–11 | Half done | on a side branch until P0 passes its gate |
 | P1 | 12–14 | Not started | |

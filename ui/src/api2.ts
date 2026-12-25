@@ -59,6 +59,9 @@ export type PaperOrder = {
   position_id?: string; est_qty?: number; fills_on?: string; waiting_for?: string
 }
 export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number; kind?: 'jump' }
+export type ActionListed = { symbol: string; ex_date: string; kind: string; value: number | null; source: string; problem: string }
+export type ActionEntry = { id: string; symbol: string; kind: string; ex_date: string; books: string[]; source: string; ratio?: number; amount?: number; cost_pct?: number; new_symbol?: string }
+export type ActionsData = { listed: ActionListed[]; entered: ActionEntry[] }
 export type PaperPosition = {
   id: string; symbol: string; company: string; sector: string; source: string; note: string; qty: number
   entry_date: string; entry_price: number; buy_cost: number; stop: number; target: number; days_held: number; last_close: number
@@ -174,6 +177,9 @@ export const api2 = {
   paperBuy: (symbol: string, source = 'manual', note = '', ignore_stale = false) => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note, ignore_stale }),
   paperResolve: (id: string, body: { action: 'split' | 'correction' | 'real'; shares_per_share?: number; ex_date?: string }) =>
     post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/resolve`, body),
+  actions: (symbols: string[]) => get<ActionsData>(`/api/actions?symbols=${encodeURIComponent(symbols.join(','))}`),
+  addAction: (body: Record<string, unknown>) => post<ActionEntry>('/api/actions', body),
+  dropAction: (id: string) => post<ActionEntry>(`/api/actions/${encodeURIComponent(id)}/drop`, {}),
   paperSettle: (id: string, body: { price: number; date: string; why: string }) =>
     post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/settle`, body),
   paperNoTrade: (id: string) => post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/no-trade`, {}),

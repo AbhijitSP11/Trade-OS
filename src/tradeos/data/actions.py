@@ -6,7 +6,8 @@
   problem  why a row is not used: the two sources differ, or the ratio cannot be read. Such a row is
            shown, never applied.
 
-The same event from both sources counts once, also when their dates are a few days apart.
+The same event from both sources counts once, also when their dates are a few days apart. What you
+entered yourself (entered.py) wins over both.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import re
 import pandas as pd
 
 from ..config import Settings
+from . import entered
 from .instruments import renames
 from .store import Store
 
@@ -103,6 +105,11 @@ def recorded(st: Settings, symbols: list[str] | None = None) -> pd.DataFrame:
                     r["problem"] = f"NSE says {r['value']:g}, Upstox says {u['value']:g}"
         out.append(r)
     out += b[~b.index.isin(used)].to_dict("records")
+    yours = [{"symbol": s, "ex_date": pd.Timestamp(e["ex_date"]), "kind": e["kind"], "value": e.get("ratio") or e.get("amount"),
+              "source": "you", "problem": ""} for e in entered.load(st) if e["kind"] in ("shares", "dividend")
+             for s in ([e["symbol"]] if symbols is None else [x for x in symbols if x == e["symbol"]])]
+    out = [r for r in out if not any((r["symbol"], r["kind"]) == (y["symbol"], y["kind"])
+                                     and abs((r["ex_date"] - y["ex_date"]).days) <= SAME_EVENT_DAYS for y in yours)] + yours
     return pd.DataFrame(out, columns=COLUMNS).sort_values(["symbol", "ex_date", "kind"]).reset_index(drop=True)
 
 

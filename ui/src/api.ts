@@ -273,7 +273,7 @@ export type Portfolio = {
     market_date: string | null
   }
   sectors?: { sector: string; value: number; weight_pct: number }[]
-  changes?: { isin: string; name: string; kind: 'new' | 'sold' | 'added' | 'reduced'; qty_before: number; qty_after: number }[]
+  changes?: { isin: string; name: string; kind: 'new' | 'sold' | 'added' | 'reduced' | 'new ISIN'; qty_before: number; qty_after: number }[]
   holdings?: Holding[]
 }
 

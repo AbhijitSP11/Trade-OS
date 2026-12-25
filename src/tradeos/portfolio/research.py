@@ -21,6 +21,7 @@ import pandas as pd
 
 from ..accounting.portfolio import since_statement
 from ..config import Settings
+from ..data import entered
 from ..data.actions import recorded
 from ..data.bars import adjusted_bars
 from ..data.instruments import issuer
@@ -208,7 +209,9 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
     i = snaps.index(as_of)
     prev = load_snapshot(store, snaps[i - 1])[0] if i > 0 else None
 
+    yours = entered.load(st, "portfolio")
     syms = [s for s in h["symbol"].dropna().unique() if isinstance(s, str)]
+    syms += sorted({e["new_symbol"] for e in yours if e.get("new_symbol")} - set(syms)) if syms else []
     bars = store.read_partitioned(EOD, symbols=syms) if syms else pd.DataFrame()
     val = store.read_partitioned(VALIDATED, symbols=syms, columns=["date", "symbol", "status", "split_factor"]) if syms else pd.DataFrame()
     sectors = {}
@@ -220,10 +223,12 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
         sectors = dict(zip(c["symbol"], c["industry"]))
     latest_market = None if bars.empty else pd.Timestamp(bars["date"].max())
     adjusted, listed = (adjusted_bars(st, symbols=syms), recorded(st, syms)) if syms else (pd.DataFrame(), None)
+    drops: dict[str, list[str]] = {}
+    for d in entered.unexplained_drops(st, adjusted, listed, as_of) if syms else []:
+        drops.setdefault(d["symbol"], []).append(f"Opened {-d['pct']:.0f}% lower on {d['date']} with nothing listed. If it was a rights issue, merger or "
+                                                 "demerger, enter it; if it was a real fall, say so")
 
-    rows = []
-    for _, r in h.iterrows():
-        sym = r["symbol"]
+    def look(sym) -> dict:
         res = {"has_data": False}
         if isinstance(sym, str) and not bars.empty:
             bsym = bars[bars["symbol"] == sym]
@@ -232,30 +237,40 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
                 bsym = bsym.merge(vsym[["date", "symbol", "split_factor"]], on=["date", "symbol"], how="left")
                 vsym = vsym[["date", "symbol", "status"]]
             res = research_symbol(bsym, vsym)
-        qty = float(r["qty"] or 0)
+        if res.get("has_data"):   # on one price scale, also on the evening of a split
+            res["day_pct"] = _ret(adjusted.loc[adjusted["symbol"] == sym, "close"], 1)
+        return res
+
+    rows = []
+    for _, r in h.iterrows():
+        sym, qty = r["symbol"], float(r["qty"] or 0)
         cost = float(r["buy_value"] or 0) if r["cost_known"] else None
-        now = {"qty": qty, "dividends": 0.0, "ratio": 1.0, "notes": [], "unsure": False}
-        if res.get("has_data"):
-            mine = adjusted[adjusted["symbol"] == sym]
-            now = since_statement(sym, qty, cost, r["close"], as_of, mine, listed)
-            res["day_pct"] = _ret(mine["close"], 1)   # on one price scale, also on the evening of a split
-        if now["unsure"]:   # the old quantity at a new price would be a false loss
-            res = {**res, "last_close": r["close"] or None, "last_date": str(as_of), "day_pct": None}
-        qty = now["qty"]
-        price = res.get("last_close") if res.get("has_data") else (r["close"] or None)
-        live_value = qty * price if price else 0.0
-        row = {
-            "name": r["name"], "isin": r["isin"], "symbol": sym, "match": r["match"], "sector": sectors.get(sym),
-            "qty": qty, "avg_price": r["avg_price"] / now["ratio"] if r["cost_known"] and r["avg_price"] else None, "cost": cost,
-            "statement_qty": float(r["qty"] or 0), "dividends_since": now["dividends"], "notes": now["notes"],
-            "statement_close": r["close"], "statement_value": r["value"],
-            "price": price, "price_date": res.get("last_date") or str(as_of), "value": live_value,
-            "pnl": None if cost is None else live_value - cost,
-            "pnl_pct": None if not cost else (live_value / cost - 1) * 100,
-            "day_change": None if res.get("day_pct") is None else live_value - live_value / (1 + res["day_pct"] / 100),
-            "trend": trend_label(res), **{k: v for k, v in res.items() if k not in ("last_close", "last_date")},
-        }
-        rows.append(row)
+        now = {"lots": [{"symbol": sym, "qty": qty, "cost": cost, "dividends": 0.0}], "notes": [], "unsure": False}
+        if isinstance(sym, str) and not bars.empty:
+            now = since_statement(sym, qty, cost, r["close"], as_of, adjusted[adjusted["symbol"] == sym], listed, yours, latest_market)
+        for k, lot in enumerate(now["lots"]):
+            res = look(lot["symbol"])
+            if now["unsure"]:     # the old quantity at a new price would be a false loss
+                res = {**res, "last_close": r["close"] or None, "last_date": str(as_of), "day_pct": None}
+            moved = lot["symbol"] != sym
+            qty, cost = lot["qty"], lot["cost"]
+            price = res.get("last_close") if res.get("has_data") else None if moved else (r["close"] or None)
+            live_value = qty * price if price else 0.0
+            row = {
+                "name": f"{lot['symbol']}, from {r['name']}" if moved else r["name"], "isin": f"{r['isin']}-{k}" if k else r["isin"],
+                "symbol": lot["symbol"], "match": r["match"], "sector": sectors.get(lot["symbol"]),
+                "qty": qty, "avg_price": cost / qty if cost and qty else None, "cost": cost,
+                "statement_qty": 0.0 if k else float(r["qty"] or 0), "dividends_since": lot["dividends"],
+                "notes": now["notes"] + (["Not priced yet, so its value and loss are not real"] if moved and price is None else [])
+                + drops.get(lot["symbol"], []),
+                "statement_close": r["close"], "statement_value": 0.0 if k else r["value"],
+                "price": price, "price_date": res.get("last_date") or str(as_of), "value": live_value,
+                "pnl": None if cost is None or price is None else live_value - cost,
+                "pnl_pct": None if not cost or price is None else (live_value / cost - 1) * 100,
+                "day_change": None if res.get("day_pct") is None else live_value - live_value / (1 + res["day_pct"] / 100),
+                "trend": trend_label(res), **{k_: v for k_, v in res.items() if k_ not in ("last_close", "last_date")},
+            }
+            rows.append(row)
     df = pd.DataFrame(rows)
     total = float(df["value"].sum())
     df["weight_pct"] = df["value"] / total * 100 if total else 0.0

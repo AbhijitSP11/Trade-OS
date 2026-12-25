@@ -100,6 +100,39 @@ def cmd_paper_resolve(st: Settings, args) -> None:
     print(f"{p['symbol']}: resolved. Now {p['qty']:g} shares, stop {p['stop']:,.2f}, target {p['target']:,.2f}, {p['status']}.")
 
 
+def cmd_actions(st: Settings, args) -> None:
+    import pandas as pd
+    from .data import actions, entered
+    a = actions.recorded(st, [args.symbol.upper()] if args.symbol else None)
+    rows = a if args.all or args.symbol else a[(a["problem"] != "") & (a["ex_date"] >= pd.Timestamp.now() - pd.Timedelta(days=365))]
+    for r in rows.itertuples():
+        what = r.problem or (f"{r.value:g} shares for 1" if r.kind == "shares" else f"Rs {r.value:g} a share")
+        print(f"{r.ex_date.date()}  {r.symbol:<12} {r.kind:<9} {what} ({r.source})")
+    if rows.empty:
+        print("Nothing listed is unclear." if not (args.all or args.symbol) else "Nothing listed.")
+    for e in entered.load(st):
+        print(f"{e['ex_date']}  {e['symbol']:<12} {e['kind']:<9} entered by you, {e['id']}: " + ", ".join(
+            f"{k} {e[k]}" for k in ("ratio", "amount", "cost_pct", "new_symbol") if k in e) + f" ({e['source']})")
+
+
+def cmd_action_add(st: Settings, args) -> None:
+    from .data import entered
+    try:
+        r = entered.add(st, {k: getattr(args, k) for k in ("symbol", "kind", "ex_date", "ratio", "amount", "cost_pct", "new_symbol", "source", "books")})
+    except entered.ActionError as e:
+        sys.exit(str(e))
+    print(f"Saved {r['kind']} for {r['symbol']} on {r['ex_date']} ({r['id']}).")
+
+
+def cmd_action_drop(st: Settings, args) -> None:
+    from .data import entered
+    try:
+        r = entered.drop(st, args.id)
+    except entered.ActionError as e:
+        sys.exit(str(e))
+    print(f"Dropped {r['kind']} for {r['symbol']} on {r['ex_date']}.")
+
+
 def cmd_paper_settle(st: Settings, args) -> None:
     from .paper import desk
     try:
@@ -604,6 +637,17 @@ def register(sub) -> dict:
     r.add_argument("position"); r.add_argument("action", choices=["split", "correction", "real"])
     r.add_argument("--new-per-old", type=float, help="shares you now have for each old share (2 for a 1:1 bonus)")
     r.add_argument("--ex-date")
+    r = sub.add_parser("actions", help="splits, bonuses and dividends: what is listed, what is unclear, what you entered")
+    r.add_argument("symbol", nargs="?"); r.add_argument("--all", action="store_true")
+    r = sub.add_parser("action-add", help="enter a rights issue, merger or demerger, or correct a split or dividend")
+    r.add_argument("symbol"); r.add_argument("kind", choices=["rights", "merger", "demerger", "shares", "dividend", "real"])
+    r.add_argument("--ex-date", required=True); r.add_argument("--source", required=True, help="where you know it from")
+    r.add_argument("--ratio", type=float, help="new shares for each share held (shares: shares after for each before)")
+    r.add_argument("--amount", type=float, help="rights: price of a new share; dividend or merger: rupees a share")
+    r.add_argument("--cost-pct", type=float, help="demerger: percent of your cost that goes to the new share")
+    r.add_argument("--new-symbol"); r.add_argument("--books", nargs="+", choices=["paper", "portfolio"])
+    r = sub.add_parser("action-drop", help="take back an entry that was not used yet")
+    r.add_argument("id")
     r = sub.add_parser("paper-settle", help="close a stock that stopped trading with what was paid for it (0 writes it off)")
     r.add_argument("position"); r.add_argument("price", type=float)
     r.add_argument("--date", required=True); r.add_argument("--why", required=True, help="where you know it from")
@@ -684,6 +728,7 @@ def register(sub) -> dict:
     return {
         "backup": cmd_backup, "restore": cmd_restore,
         "paper-resolve": cmd_paper_resolve, "paper-no-trade": cmd_paper_no_trade, "paper-settle": cmd_paper_settle,
+        "actions": cmd_actions, "action-add": cmd_action_add, "action-drop": cmd_action_drop,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,

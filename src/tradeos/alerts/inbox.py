@@ -248,6 +248,26 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     return out
 
 
+def _unexplained_drops(st: Settings) -> list[dict]:
+    """A stock you hold or follow that opened 10% or more lower this week with nothing listed for it."""
+    from ..data.actions import recorded
+    from ..data.entered import unexplained_drops
+    from ..paper import desk
+    from ..portfolio.tracking import _holdings
+    store = Store(st.data_dir)
+    wl = store.read_table("watchlist")
+    syms = {p["symbol"] for p in (desk.load(st, create=False) or {"positions": []})["positions"] if p["status"] == "open"} | set(_holdings(st))
+    syms |= set() if wl is None or wl.empty else set(wl.loc[wl["status"] == "active", "symbol"])
+    if not syms:
+        return []
+    bars = adjusted_bars(st, symbols=sorted(syms), start=pd.Timestamp.today() - pd.Timedelta(days=20))
+    if bars.empty:
+        return []
+    drops = unexplained_drops(st, bars, recorded(st, sorted(syms)), bars["date"].max() - pd.Timedelta(days=7))
+    return [_item(d["date"], "unexplained_drop", d["symbol"], f"{d['symbol']} opened {-d['pct']:.0f}% lower and nothing is listed for it",
+                  "It may be a rights issue, merger or demerger. Enter it on the Portfolio page, or say it was a real fall", "watchlist") for d in drops]
+
+
 def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     cfg = settings(st)
     out: list[dict] = []
@@ -258,6 +278,7 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
         for e in (led or {}).get("events", [])[-200:]:
             out.append({"id": e["id"], "date": e["date"], "kind": f"paper_{e['kind']}", "symbol": e["symbol"],
                         "title": e["text"], "detail": "", "source": "paper"})
+    out += _unexplained_drops(st)
     if cfg["watchlist"]:
         from ..rules.watchlist import DAILY
         store = Store(st.data_dir)

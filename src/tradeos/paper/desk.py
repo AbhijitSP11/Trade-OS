@@ -40,7 +40,7 @@ from ..accounting import desk as accounts
 from ..accounting.ledger import LedgerError
 from ..backtest.costs import CostModel
 from ..config import Settings
-from ..data import actions, sessions
+from ..data import actions, entered, sessions
 from ..data.actions import shares_ratio
 from ..data.bars import company_of, rebase_factor, sector_of
 from ..data import bars as stored_bars
@@ -519,10 +519,126 @@ def _restate(led: dict, p: dict, ratio: float, ex: str, stored: float, who: str)
             f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
 
 
+def _ready(st: Settings, p: dict, ex: str) -> bool:
+    """Every session before that day has been checked for this position."""
+    return not [d for d in _sessions(st, after=p["checked_through"]) if str(d.date()) < ex]
+
+
+def _apply_entered(st: Settings, led: dict, rows: list[dict]) -> dict[str, str]:
+    """Carry out the rights, mergers and demergers you entered, each on its own day. Returns the positions
+    that first need their earlier days checked, with the day they must wait at."""
+    limit: dict[str, str] = {}
+    now = led["processed_through"]
+    newest = _all_dates(st, after=now)
+    upto = max([now] + [str(d.date()) for d in newest[-1:]])
+    for r in rows:
+        ex = r["ex_date"]
+        for p in list(_open(led)):
+            if r["kind"] not in ("rights", "merger", "demerger", "real") or p["symbol"] != r["symbol"] or ex <= p.get("since", p["entry_date"]):
+                continue
+            if ex > upto or p["id"] in limit or r["id"] in p.get("entered", []):
+                continue
+            if not _ready(st, p, ex):
+                limit[p["id"]] = ex
+                continue
+            p.setdefault("entered", []).append(r["id"])
+            p.setdefault("real_moves", []).append(ex)
+            h = p.pop("hold", None)
+            if h and h.get("kind") != "jump":      # the history was restated for it: go on from the price it had before
+                p["last_close"], p["last_close_date"] = h["recorded_close"], h["price_date"]
+            if p["checked_through"] >= ex:
+                _event(led, now, "review", p["symbol"], f"{p['symbol']}: what you entered for {ex} came after that day was checked. Its stop "
+                       "was checked at unadjusted prices since then, so please look at those days yourself", f"{p['id']}-{r['id']}-late")
+            text = {"rights": _rights, "merger": _merger, "demerger": _demerger, "real": lambda *a: "the fall was real"}[r["kind"]](led, p, r)
+            p["rescaled"] = max(ex, p.get("rescaled", ""))
+            _event(led, now, "resolved", p["symbol"], f"{r['symbol']}: {text} ({ex}, from {r['source']})", f"{p['id']}-{r['id']}")
+    return limit
+
+
+def _rights(led: dict, p: dict, r: dict) -> str:
+    n, late = int(p["qty"] * r["ratio"] + 1e-6), p["checked_through"] >= r["ex_date"]
+    close = p["last_close"]
+    f = 1.0 if late else min((close + r["ratio"] * r["amount"]) / (1 + r["ratio"]) / close, 1.0)   # the price after the offer, by the usual sum
+    paid = round(n * r["amount"], 2)
+    if n < 1 or paid > led["cash"]:
+        n, paid = 0, 0.0
+    else:
+        led["cash"] -= paid
+        p["entry_price"] = (p["qty"] * p["entry_price"] + paid) / (p["qty"] + n)
+        p["qty"] += n
+        p.setdefault("actions", []).append({"kind": "rights", "ex_date": r["ex_date"], "shares": n, "cash": paid, "entry": r["id"]})
+    for k in ("stop", "target", "last_close"):
+        p[k] = round(p[k] * f, 4)
+    p.pop("last_bar", None)
+    return f"{n} new shares taken at {r['amount']:,.2f}" if n else "no new shares taken, because the paper cash or your holding is too small"
+
+
+def _merger(led: dict, p: dict, r: dict) -> str:
+    old, ratio, each = p["qty"], r["ratio"], r["amount"]
+    exact = old * ratio
+    whole = int(exact + 1e-6)
+    close = max((p["last_close"] - each) / ratio, 0.01)
+    paid = round(old * each + (exact - whole) * close, 2) if exact - whole > 1e-6 or each else 0.0
+    led["cash"] += paid
+    for k in ("stop", "target"):
+        p[k] = round(max((p[k] - each) / ratio, 0.01), 4)
+    entry = p["entry_price"] / ratio
+    lost = max(exact - whole, 0.0)
+    if whole:
+        p["adjust_pnl"] = p.get("adjust_pnl", 0.0) + paid - lost * (entry + p["buy_cost"] / exact)
+        p["buy_cost"] -= p["buy_cost"] * lost / exact
+    p.setdefault("bought_symbol", p["symbol"])
+    p.setdefault("actions", []).append({"kind": "merger", "ex_date": r["ex_date"], "ratio": ratio, "new_symbol": r["new_symbol"], "cash": paid, "entry": r["id"]})
+    p.update({"symbol": r["new_symbol"], "entry_price": entry, "last_close": round(close, 4), "qty": whole})
+    p.pop("last_bar", None)
+    p.pop("renamed_to", None)
+    for o in _pending(led, "sell"):
+        if o["position_id"] == p["id"]:
+            o["symbol"] = r["new_symbol"]
+    if not whole:      # too few shares for even one new one: all of it was paid in money
+        pnl = paid - exact * entry - p["buy_cost"] + p.get("adjust_pnl", 0.0)
+        p.update({"status": "closed", "exit_date": r["ex_date"], "exit_price": round(close, 4), "exit_reason": "merger", "sell_cost": 0.0,
+                  "sell_value": paid, "pnl": round(pnl, 2), "pnl_pct": round(pnl / (exact * entry + p["buy_cost"]) * 100, 3)})
+    return f"{old:g} shares became {whole} of {r['new_symbol']}" + (f" and Rs {paid:,.2f}" if paid else "")
+
+
+def _demerger(led: dict, p: dict, r: dict) -> str:
+    part, exact = r["cost_pct"] / 100, p["qty"] * r["ratio"]
+    whole, late = int(exact + 1e-6), p["checked_through"] >= r["ex_date"]
+    lost = max(exact - whole, 0.0)
+    basis, fee = p["qty"] * p["entry_price"] * part, p["buy_cost"] * part
+    close = p["last_close"] * (1.0 if not late else 1 / (1 - part)) * part / r["ratio"]     # until it trades: its part of the old price
+    paid = round(lost * close, 2) if lost > 1e-6 else 0.0
+    led["cash"] += paid
+    pid = _new_id(led, "P")
+    if whole:
+        child = {k: p[k] for k in ("company", "sector", "order_id", "source", "note", "entry_date", "days_held")}
+        entry = basis / exact
+        child.update({"id": pid, "child_of": p["id"], "since": r["ex_date"], "symbol": r["new_symbol"], "bought_symbol": r["new_symbol"],
+                      "qty": whole, "entry_price": entry, "buy_cost": fee * whole / exact, "buy_cost_paid": 0.0, "bought_qty": whole, "buy_value": 0.0,
+                      "stop": round(p["stop"] * part / r["ratio"], 4), "target": round(p["target"] * part / r["ratio"], 4),
+                      "adjust_pnl": paid - lost * (entry + fee / exact), "last_close": round(close, 4), "last_close_date": p["last_close_date"],
+                      "checked_through": str((pd.Timestamp(r["ex_date"]) - pd.Timedelta(days=1)).date()), "status": "open",
+                      "company": r["new_symbol"], "rescaled": r["ex_date"], "note": f"from the demerger of {p['symbol']}"})
+        led["positions"].append(child)
+        p["entry_price"] *= 1 - part
+        p["buy_cost"] -= fee
+        for k in ("stop", "target") if late else ("stop", "target", "last_close"):
+            p[k] = round(p[k] * (1 - part), 4)
+        p.pop("last_bar", None)
+        p.setdefault("actions", []).append({"kind": "demerger", "ex_date": r["ex_date"], "ratio": r["ratio"], "new_symbol": r["new_symbol"],
+                                            "part": part, "child": pid, "cash": paid, "entry": r["id"]})
+    else:
+        led["cash"] -= paid
+        return f"your holding is too small for one share of {r['new_symbol']}; nothing was changed"
+    return f"{whole} shares of {r['new_symbol']} received, with {r['cost_pct']:g}% of the cost"
+
+
 def _due(p: dict, recorded: pd.DataFrame, upto) -> tuple[float, str | None]:
     """Recorded splits and bonuses of this position, up to a day, that it has not had yet."""
     had = p.get("actions", [])
-    after = max([p["entry_date"]] + [a["ex_date"] for a in had] + p.get("real_moves", []))
+    had = [a for a in had if a.get("kind", "split") == "split"]
+    after = max([p.get("since", p["entry_date"])] + [a["ex_date"] for a in had] + p.get("real_moves", []))
     ratio, ex = shares_ratio(recorded, p["symbol"], after, upto)
     if ex and had and abs(had[-1]["shares_per_share"] / ratio - 1) < 0.01 and (pd.Timestamp(ex) - pd.Timestamp(had[-1]["ex_date"])).days <= 7:
         return 1.0, None   # the one you confirmed yourself, listed a few days off
@@ -608,6 +724,7 @@ def update(st: Settings) -> dict:
     n_events = len(led["events"])
     _start_tracking_checks(st, led)
     listed = actions.recorded(st, sorted({p["symbol"] for p in led["positions"]}))
+    limit = _apply_entered(st, led, entered.load(st, "paper"))
     newest = _hold_changed_prices(st, led, listed)
     if newest is not None:
         _apply_recorded(led, listed, newest)
@@ -679,6 +796,8 @@ def update(st: Settings) -> dict:
             b = by.get((p["symbol"], d))
             if b is None or day <= p["checked_through"] or p.get("hold") or p.get("waiting_for") or day in p.get("real_moves", []):
                 continue
+            if day >= limit.get(p["id"], "9") or (p.get("child_of") and not p.get("last_bar")):   # nothing to compare a first price with
+                continue
             seen = _last_checked(p)
             ratio, ex = _due(p, listed, d)
             if seen and (_is_jump(seen[1], b.open) or (ex is not None and ex > seen[0] and abs(ratio - 1) > stored_bars.REBASE_TOLERANCE)):
@@ -712,7 +831,7 @@ def update(st: Settings) -> dict:
                 "id": pid, "symbol": o["symbol"], "company": names.get(o["symbol"], ""), "sector": o["sector"],
                 "order_id": o["id"], "source": o["source"], "note": o["note"], "qty": int(qty),
                 "entry_date": day, "entry_price": round(fill, 8), "buy_cost": round(cost, 2),
-                "bought_qty": int(qty), "buy_value": round(qty * fill, 2),   # never restated
+                "bought_qty": int(qty), "buy_cost_paid": round(cost, 2), "buy_value": round(qty * fill, 2),   # never restated
                 "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close),
                 "last_close_date": day, "checked_through": str((d - pd.Timedelta(days=1)).date()), "status": "open"})
             if not new:
@@ -728,6 +847,8 @@ def update(st: Settings) -> dict:
             if p is None:
                 o["status"], o["reason"] = "cancelled", "position already closed"
                 continue
+            if day >= limit.get(p["id"], "9"):
+                continue
             if p.get("hold") or p.get("waiting_for"):   # a stop may already have closed it on an unchecked day
                 o["reason"] = ("waits until you say why its price changed" if p.get("hold")
                                else f"waits for the price of {p['waiting_for']}")
@@ -739,7 +860,7 @@ def update(st: Settings) -> dict:
             sell(p, day, float(b.open), "manual")
             o.update({"status": "filled", "reason": "", "fill_date": day, "fill_price": p["exit_price"], "qty": p["qty"]})
         for p in _open(led):
-            if p.get("hold") or p.get("waiting_for") or day <= p["checked_through"]:
+            if p.get("hold") or p.get("waiting_for") or day <= p["checked_through"] or day >= limit.get(p["id"], "9"):
                 continue
             b = by.get((p["symbol"], d))
             if b is None:
@@ -759,6 +880,11 @@ def update(st: Settings) -> dict:
                 led["equity"].append({"date": day, **_totals(led)})
             led["processed_through"] = day
             processed += 1
+
+    if any(_ready(st, p, limit[p["id"]]) for p in _open(led) if p["id"] in limit):
+        save(st, led)      # every day before it is checked now: apply what you entered, then go on from that day
+        again = update(st)
+        return {**again, "processed": processed + again["processed"], "events": again["ledger"]["events"][n_events:]}
 
     for o in _pending(led, "buy"):
         gone = [d for d in days if d >= fill_day[o["id"]] and d not in shut]
@@ -879,7 +1005,7 @@ def _totals(led: dict) -> dict:
 
 REASONS = {"stop": "stop hit", "stop_gap": "opened below the stop", "target": "target hit",
            "target_gap": "opened above the target", "time": "time exit", "manual": "your sell order",
-           "settlement": "settled or written off"}
+           "settlement": "settled or written off", "merger": "paid out in a merger"}
 
 
 # ---- views --------------------------------------------------------------------------------

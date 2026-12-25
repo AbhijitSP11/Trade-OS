@@ -40,6 +40,7 @@ import pandas as pd
 
 from ..accounting.portfolio import since_statement
 from ..config import Settings
+from ..data import entered
 from ..data.actions import recorded
 from ..data.bars import adjusted_bars, rebase_factor
 from ..data.instruments import issuer
@@ -214,14 +215,17 @@ def _holdings(st: Settings) -> dict[str, dict]:
     syms = [s for s in h["symbol"] if isinstance(s, str)]
     if not syms:
         return {}
+    yours = entered.load(st, "portfolio")
     bars, listed = adjusted_bars(st, symbols=syms, start=pd.Timestamp(snaps[-1]) - pd.Timedelta(days=10)), recorded(st, syms)
     out = {}
     for _, r in h.iterrows():
         if isinstance(r["symbol"], str):
-            now = since_statement(r["symbol"], float(r["qty"] or 0), None, r["close"], snaps[-1], bars[bars["symbol"] == r["symbol"]], listed)
-            known = r.get("cost_known") and r["avg_price"] and not now["unsure"]
-            out[r["symbol"]] = {"qty": None if now["unsure"] else now["qty"],
-                                "avg_price": float(r["avg_price"]) / now["ratio"] if known else None}
+            cost = float(r["buy_value"] or 0) if r.get("cost_known") else None
+            now = since_statement(r["symbol"], float(r["qty"] or 0), cost, r["close"], snaps[-1], bars[bars["symbol"] == r["symbol"]],
+                                  listed, yours, None if bars.empty else bars["date"].max())
+            for x in now["lots"]:
+                out[x["symbol"]] = {"qty": None if now["unsure"] else x["qty"],
+                                    "avg_price": x["cost"] / x["qty"] if x["cost"] and x["qty"] and not now["unsure"] else None}
     return out
 
 

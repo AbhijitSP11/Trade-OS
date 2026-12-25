@@ -16,7 +16,7 @@ from decimal import Decimal
 
 from .ledger import Event, LedgerError
 
-ORDER = {"deposit": 0, "opening": 0, "dividend": 1, "split": 2, "correction": 3, "dividend_paid": 3, "buy": 4, "sell": 5, "settlement": 5}
+ORDER = {"deposit": 0, "opening": 0, "dividend": 1, "split": 2, "rights": 2, "merger": 2, "demerger": 2, "correction": 3, "dividend_paid": 3, "buy": 4, "sell": 5, "settlement": 5}
 ZERO, PAISA = Decimal(0), Decimal("0.01")
 
 
@@ -118,19 +118,33 @@ def _apply(b: Book, e: Event, accrued: dict[str, dict[str, Decimal]]) -> None:
             x.qty, x.cost, left = x.qty - take, x.cost - cost, left - take
             if x.qty == 0:
                 x.closed = e.day
-    elif e.type == "split":
-        ratio = _d(e.ratio)
-        if ratio <= 0:
-            raise LedgerError(f"{e.key}: a split needs the shares after for each share before")
+    elif e.type in ("split", "merger"):
+        if _d(e.ratio) <= 0:
+            raise LedgerError(f"{e.key}: the shares after for each share before are missing")
+        lots = _lots(b, e)
+        if amount and len(lots) != 1:
+            raise LedgerError(f"{e.key}: money for a part of a share belongs to one holding")
         b.cash += amount
-        for x in _lots(b, e):
-            exact = x.qty * ratio
-            whole = Decimal(int(exact + Decimal("0.000001")))
-            if amount and whole:         # the part of a share that was paid out in money
-                cost = x.cost * (exact - whole) / exact
-                x.realised += amount - cost
-                x.cost -= cost
-            x.qty = whole or exact
+        for x in lots:
+            _whole(x, x.qty * _d(e.ratio), amount)
+            x.closed = "" if x.qty else e.day
+            x.symbol = e.new_symbol or x.symbol
+    elif e.type == "rights":             # new shares join the holding at the price paid for them
+        lots = _lots(b, e)
+        if len(lots) != 1 or qty <= 0:
+            raise LedgerError(f"{e.key}: rights need one holding and the shares taken")
+        b.cash -= amount + fee
+        lots[0].qty += qty
+        lots[0].cost += amount + fee
+    elif e.type == "demerger":           # the old shares stay; a part of their cost moves to the new ones
+        lots, part = _lots(b, e), _d(e.per_share)
+        if len(lots) != 1 or not 0 < part < 1 or not e.new_symbol or not e.new_lot or e.new_lot in b.lots or _d(e.ratio) <= 0:
+            raise LedgerError(f"{e.key}: a demerger needs one holding, the new share, its ratio and its part of the cost")
+        b.cash += amount
+        x, moved = lots[0], lots[0].cost * part
+        x.cost -= moved
+        new = b.lots[e.new_lot] = Lot(e.new_lot, e.new_symbol, x.opened, ZERO, moved)
+        _whole(new, x.qty * _d(e.ratio), amount)
     elif e.type == "dividend":
         accrued[e.id] = {x.id: (x.qty * _d(e.per_share)).quantize(PAISA) for x in _lots(b, e)}
         for lot, due in accrued[e.id].items():
@@ -155,6 +169,17 @@ def _apply(b: Book, e: Event, accrued: dict[str, dict[str, Decimal]]) -> None:
             x.realised += amount
         else:
             b.deposits += amount
+
+
+def _whole(x: Lot, exact: Decimal, amount: Decimal) -> None:
+    """Only whole shares are given out; the rest is paid in money, as if that part was sold. Less than one
+    share with no money paid stays a part, so nothing disappears."""
+    whole = Decimal(int(exact + Decimal("0.000001")))
+    if amount:
+        cost = x.cost * max(exact - whole, ZERO) / exact
+        x.realised += amount - cost
+        x.cost -= cost
+    x.qty = whole if whole or amount else exact
 
 
 def _lots(b: Book, e: Event) -> list[Lot]:

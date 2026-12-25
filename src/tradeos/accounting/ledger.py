@@ -23,8 +23,9 @@ from ..config import Settings
 from ..data.store import Store
 from ..files import locked, write_text
 
-TYPES = ("deposit", "opening", "buy", "sell", "dividend", "dividend_paid", "split", "correction", "settlement", "reversal")
-CONTENT = ("type", "day", "symbol", "lot", "qty", "amount", "fee", "ratio", "per_share", "refers_to", "note")
+TYPES = ("deposit", "opening", "buy", "sell", "dividend", "dividend_paid", "split", "rights", "merger", "demerger", "correction", "settlement",
+         "reversal")
+CONTENT = ("type", "day", "symbol", "lot", "qty", "amount", "fee", "ratio", "per_share", "refers_to", "new_symbol", "new_lot", "note")
 
 
 class LedgerError(ValueError):
@@ -47,6 +48,8 @@ class Event:
     fee: str = ""              # rupees of costs, never included in amount
     ratio: str = ""            # split or bonus: shares after for each share before
     per_share: str = ""        # dividend, rupees a share
+    new_symbol: str = ""       # merger, demerger: the share received
+    new_lot: str = ""          # demerger: the holding it goes into; per_share is then the part of the cost, 0 to 1
     refers_to: str = ""        # reversal or dividend_paid: the event's id
     note: str = ""
     source: str = ""           # who says so: desk, statement, upstox, you
