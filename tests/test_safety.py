@@ -131,3 +131,16 @@ def test_damaged_archive_is_refused_before_anything_changes(st, tmp_path):
     with pytest.raises(backup.BackupError):
         backup.restore_replace(st, archive)
     assert desk._path(st).read_bytes() == ledger
+
+
+def test_checking_one_stock_keeps_the_others(st):
+    from tradeos.data.pipeline import EOD, VALIDATED, run_validate
+    store = Store(st.data_dir)
+    assert not store.read_partitioned(EOD, symbols=["BANKA"]).empty
+    run_validate(st, ["BANKA", "ITA"], echo=lambda *a: None)
+    before = store.read_partitioned(VALIDATED, symbols=["BANKA"])
+    run_validate(st, ["ITA"], echo=lambda *a: None)
+    after = store.read_partitioned(VALIDATED, symbols=["BANKA"])
+    assert len(before) > 0
+    pd.testing.assert_frame_equal(before.reset_index(drop=True), after.reset_index(drop=True))
+    assert set(store.read_partitioned(VALIDATED)["symbol"]) == {"BANKA", "ITA"}

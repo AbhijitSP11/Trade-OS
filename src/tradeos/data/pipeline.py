@@ -198,7 +198,12 @@ def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog 
     yahoo_on = build_providers(st)["YAHOO"].enabled
     cfg = ValidationConfig.from_settings(st.validation(), secondary_enabled=yahoo_on)
     v = validate(nse, yahoo, actions, cfg)
-    store.write_partitioned(VALIDATED, v)
+    # Replace only the stocks checked in this run; everyone else's rows stay as they were.
+    before = store.read_partitioned(VALIDATED)
+    if not before.empty and not v.empty:
+        before = before[~before["symbol"].isin(set(v["symbol"]))]
+    if not v.empty:
+        store.write_partitioned(VALIDATED, v if before.empty else pd.concat([before, v], ignore_index=True))
     usable = st.validation()["usable_statuses"]
     published = usable_ohlcv(v, usable)
     for sym, df in published.items():
