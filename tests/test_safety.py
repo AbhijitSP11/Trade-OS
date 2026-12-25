@@ -9,7 +9,7 @@ from tradeos import files
 from tradeos.data.store import Store
 from tradeos.paper import desk
 
-from test_borrowed import st  # noqa: F401  (fixture: a small synthetic market)
+from test_borrowed import add_days, st  # noqa: F401  (fixture: a small synthetic market)
 
 
 def frame(symbol, dates, close=10.0):
@@ -144,3 +144,71 @@ def test_checking_one_stock_keeps_the_others(st):
     assert len(before) > 0
     pd.testing.assert_frame_equal(before.reset_index(drop=True), after.reset_index(drop=True))
     assert set(store.read_partitioned(VALIDATED)["symbol"]) == {"BANKA", "ITA"}
+
+
+def holding(st, symbol="BANKA"):
+    """A desk that bought `symbol` at 100 on 1 Jan 2025."""
+    desk.place_buy(st, symbol)
+    add_days(st, [(symbol, "2025-01-01", 100, 101, 99.5, 100)])
+    desk.update(st)
+    return desk.load(st)["positions"][0]
+
+
+def test_a_late_price_still_triggers_the_stop(st):
+    holding(st)
+    add_days(st, [("NIFTYBEES", "2025-01-02", 130, 130, 130, 130)])   # the day exists, the stock does not yet
+    led = desk.update(st)["ledger"]
+    pos = led["positions"][0]
+    assert pos["status"] == "open" and pos["waiting_for"] == "2025-01-02" and pos["days_held"] == 1
+    assert any(e["kind"] == "waiting" for e in led["events"])
+    assert desk.update(st)["events"] == []
+
+    add_days(st, [("BANKA", "2025-01-02", 99, 99, 79, 80)])           # arrives after the day was processed
+    r = desk.update(st)
+    pos = r["ledger"]["positions"][0]
+    assert r["processed"] == 0 and pos["status"] == "closed" and pos["exit_date"] == "2025-01-02"
+    assert pos["exit_reason"] == "stop" and pos["recorded_late"] and pos["days_held"] == 2
+    row = r["ledger"]["equity"][-1]
+    assert row["positions"] == 0 and row["equity"] == pytest.approx(r["ledger"]["cash"], abs=0.01)
+    assert any(e["kind"] == "correction" for e in r["events"])
+
+
+def test_a_gap_is_not_jumped_over_by_a_later_price(st):
+    holding(st)
+    add_days(st, [("NIFTYBEES", "2025-01-02", 130, 130, 130, 130)])
+    desk.update(st)
+    add_days(st, [("BANKA", "2025-01-03", 101, 102, 100, 101), ("NIFTYBEES", "2025-01-03", 130, 130, 130, 130)])
+    pos = desk.update(st)["ledger"]["positions"][0]
+    assert pos["waiting_for"] == "2025-01-02" and pos["days_held"] == 1
+    assert pos["last_close"] == 101 and pos["last_close_date"] == "2025-01-03"   # valued at the newest price
+    add_days(st, [("BANKA", "2025-01-02", 99, 99, 90, 95)])            # the missing day breached the stop
+    pos = desk.update(st)["ledger"]["positions"][0]
+    assert pos["status"] == "closed" and pos["exit_date"] == "2025-01-02"
+
+
+def test_new_buys_wait_until_held_stocks_are_checked(st):
+    holding(st)
+    add_days(st, [("ITA", "2025-01-02", 50, 50, 50, 50)])
+    blocked = desk.place_buy(st, "ITA")
+    assert blocked["status"] == "rejected" and "priced and checked" in blocked["reason"]
+    assert desk.place_buy(st, "ITA", ignore_stale=True)["status"] == "pending"
+
+
+def test_confirming_no_trade_lets_the_checks_continue(st):
+    holding(st)
+    add_days(st, [("NIFTYBEES", "2025-01-02", 130, 130, 130, 130),
+                  ("NIFTYBEES", "2025-01-03", 130, 130, 130, 130), ("BANKA", "2025-01-03", 101, 102, 100, 101)])
+    desk.update(st)
+    pos = desk.confirm_no_trade(st, "BANKA")
+    assert "waiting_for" not in pos and pos["no_trade"] == ["2025-01-02"]
+    assert pos["checked_through"] == "2025-01-03" and pos["days_held"] == 2
+
+
+def test_you_can_still_sell_a_held_position(st):
+    pos = holding(st)
+    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50, 50, 50)])
+    assert desk.update(st)["ledger"]["positions"][0]["hold"]
+    desk.place_sell(st, pos["id"])
+    add_days(st, [("BANKA", "2025-01-02", 51, 51, 51, 51)])
+    sold = desk.update(st)["ledger"]["positions"][0]
+    assert sold["status"] == "closed" and sold["exit_reason"] == "manual" and sold["qty"] == pos["qty"]

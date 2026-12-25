@@ -162,7 +162,7 @@ def _mood_check(st: Settings) -> dict | None:
             "detail": f"mood {m['mood']} on {m['date']}, gate '{cfg['gate']}'"}
 
 
-def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
+def preview_buy(st: Settings, symbol: str, led: dict | None = None, ignore_stale: bool = False) -> dict:
     """What a buy would look like if placed now: estimated size, stop, target and every gate."""
     led = led or update(st)["ledger"]
     cfg = DeskConfig.from_settings(st)
@@ -178,6 +178,10 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     checks.append({"check": "Not already held or ordered", "ok": symbol not in held, "detail": ""})
     checks.append({"check": f"At most {cfg.risk.max_positions} positions", "ok": slots < cfg.risk.max_positions,
                    "detail": f"{slots} open or pending"})
+    stale = [p["symbol"] for p in _open(led) if p.get("waiting_for") or p.get("hold")]
+    checks.append({"check": "Every held stock is priced and checked", "ok": not stale or ignore_stale,
+                   "detail": "" if not stale else
+                   f"{', '.join(stale)} waiting for a price or on hold" + (" (you chose to buy anyway)" if ignore_stale else "")})
     mood = _mood_check(st)
     if mood:
         checks.append(mood)
@@ -211,10 +215,10 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
 
 
 @guarded('desk')
-def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "") -> dict:
+def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "", ignore_stale: bool = False) -> dict:
     """Queue a paper buy for the next session's open. A failed gate records a rejected order."""
     led = update(st)["ledger"]
-    pv = preview_buy(st, symbol, led)
+    pv = preview_buy(st, symbol, led, ignore_stale)
     failed = [c["check"] for c in pv["checks"] if not c["ok"]]
     order = {"id": _new_id(led, "O"), "side": "buy", "symbol": pv["symbol"], "placed": led["processed_through"],
              "placed_at": datetime.now().isoformat(timespec="seconds"), "source": source if source in SOURCES else "manual",
@@ -252,61 +256,182 @@ def cancel(st: Settings, order_id: str) -> dict:
     return o
 
 
-# ---- corporate actions --------------------------------------------------------------------
+# ---- prices that changed after the fact ----------------------------------------------------
 
-def _rebase(st: Settings, led: dict) -> bool:
-    """Restate open positions whose stored prices were re-adjusted by a split or bonus."""
+HOLD_RATIO_TOLERANCE = 0.02   # how far your split ratio may be from the change seen in stored prices
+
+
+def _stored_close(st: Settings, symbol: str, day: str) -> float | None:
+    bar = _last_bar(st, symbol, day)
+    return None if bar is None else float(bar["close"])
+
+
+def _hold_changed_prices(st: Settings, led: dict) -> None:
+    """A stored close that moved may be a split, a bonus or just a correction. Prices alone cannot
+    tell, so nothing is rewritten: the position is held, with its automatic exits paused, until you
+    say which it was."""
     held = _open(led)
     if not held:
-        return False
+        return
     day = led["processed_through"]
     since = min(pd.Timestamp(p.get("last_close_date") or p["entry_date"]) for p in held)
-    bars = adjusted_bars(st, symbols=sorted({p["symbol"] for p in held}), start=since - pd.Timedelta(days=10), end=day)
-    changed = False
+    bars = adjusted_bars(st, symbols=sorted({p["symbol"] for p in held}), start=since - pd.Timedelta(days=10))
     for p in held:
         b = bars[bars["symbol"] == p["symbol"]]
         if b.empty:
             continue
         # ledgers written before last_close_date: last_close came from the latest bar processed
-        ref = p.get("last_close_date") or str(b["date"].iloc[-1].date())
+        upto = b[b["date"] <= pd.Timestamp(day)]
+        ref = p.get("last_close_date") or (day if upto.empty else str(upto["date"].iloc[-1].date()))
         f = rebase_factor(b, ref, p["last_close"])
-        if f == 1.0:
+        if f == 1.0 and not p.get("hold"):
             continue
+        stored = float(p["last_close"]) * f
+        if p.get("hold"):
+            p["hold"]["stored_close"] = round(stored, 4)
+        else:
+            p["last_close_date"] = ref
+            p["hold"] = {"date": day, "price_date": ref, "recorded_close": p["last_close"],
+                         "stored_close": round(stored, 4), "factor": f}
+            _event(led, day, "hold", p["symbol"],
+                   f"{p['symbol']} is on hold: the stored close for {ref} changed from {p['last_close']:,.2f} to "
+                   f"{stored:,.2f}. Its stop and target are paused until you say whether this was a split or bonus, "
+                   "or a price correction", f"{p['id']}-{day}")
+        p["hold"]["unadjusted_pct"] = round((stored / p["entry_price"] - 1) * 100, 2)
+
+
+@guarded('desk')
+def resolve(st: Settings, position_id: str, action: str, shares_per_share: float | None = None,
+            ex_date: str | None = None) -> dict:
+    """Clear a hold. action "split": a split or bonus, with how many shares one old share became
+    (2 for a 1:1 bonus, 5 for a 1:5 split) and its ex-date. action "correction": the old stored
+    price was wrong and the position keeps its quantity, stop and target."""
+    led = update(st)["ledger"]
+    p = _find_open(led, position_id)
+    hold = p.get("hold")
+    if not hold:
+        raise DeskError(f"{p['symbol']} is not on hold")
+    ref = hold["price_date"]
+    stored = _stored_close(st, p["symbol"], ref)
+    if stored is None:
+        raise DeskError(f"No stored price for {p['symbol']} on {ref}. Fetch prices again first.")
+    day = led["processed_through"]
+    if action == "correction":
+        text = f"{p['symbol']}: you confirmed a price correction. Quantity, stop and target are unchanged"
+    elif action == "split":
+        if not shares_per_share or shares_per_share <= 0 or not ex_date:
+            raise DeskError("A split or bonus needs the shares you got for each old share, and the ex-date")
+        try:
+            ex = str(pd.Timestamp(ex_date).date())
+        except ValueError as e:
+            raise DeskError(f"Ex-date {ex_date!r} is not a date") from e
+        if ex <= p["entry_date"]:
+            raise DeskError(f"The ex-date must be after you bought ({p['entry_date']})")
+        f = 1.0 / float(shares_per_share)
+        if abs(hold["factor"] / f - 1) > HOLD_RATIO_TOLERANCE:
+            raise DeskError(f"That ratio moves prices x{f:.4g}, but the stored price moved x{hold['factor']:.4g}. "
+                            "Check the ratio.")
         old_qty, exact = p["qty"], p["qty"] / f
         whole = int(exact + 1e-6)
         fraction = max(exact - whole, 0.0) if whole else 0.0
         p["qty"] = whole or exact
-        for k in ("entry_price", "stop", "target", "last_close"):
+        for k in ("entry_price", "stop", "target"):
             p[k] = round(p[k] * f, 4)
-        p["last_close_date"] = ref
         if fraction:
-            led["cash"] += fraction * p["last_close"]
-            p["adjust_pnl"] = round(p.get("adjust_pnl", 0.0) + fraction * (p["last_close"] - p["entry_price"]), 2)
-        _event(led, day, "corporate_action", p["symbol"],
-               f"{p['symbol']}: prices re-adjusted x{f:.4g} (split or bonus). Paper position restated from "
-               f"{old_qty} to {p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}", f"{p['id']}-{day}")
-        changed = True
-    return changed
+            led["cash"] += fraction * stored
+            p["adjust_pnl"] = round(p.get("adjust_pnl", 0.0) + fraction * (stored - p["entry_price"]), 2)
+        p.setdefault("actions", []).append({"ex_date": ex, "shares_per_share": float(shares_per_share),
+                                            "confirmed_on": day})
+        text = (f"{p['symbol']}: you confirmed a split or bonus (ex-date {ex}). Restated from {old_qty} to "
+                f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
+    else:
+        raise DeskError("action must be split or correction")
+    p["last_close"] = stored
+    del p["hold"]
+    _event(led, day, "resolved", p["symbol"], text, f"{p['id']}-{day}")
+    save(st, led)
+    update(st)   # the sessions missed while on hold are checked now
+    return _find_any(load(st), p["id"])
+
+
+@guarded('desk')
+def confirm_no_trade(st: Settings, position_id: str) -> dict:
+    """You checked: the stock did not trade on the sessions that have no price (suspended, say)."""
+    led = update(st)["ledger"]
+    p = _find_open(led, position_id)
+    first = p.get("waiting_for")
+    if not first:
+        raise DeskError(f"{p['symbol']} is not waiting for a price")
+    have = set(adjusted_bars(st, symbols=[p["symbol"]], start=first)["date"])
+    missing = []
+    for d in _all_dates(st, after=p["checked_through"]):
+        if d in have:
+            break
+        missing.append(str(d.date()))
+    p.setdefault("no_trade", []).extend(missing)
+    span = missing[0] if len(missing) == 1 else f"{missing[0]} to {missing[-1]}"
+    _event(led, led["processed_through"], "no_trade", p["symbol"],
+           f"{p['symbol']}: you confirmed it did not trade on {span}", f"{p['id']}-{missing[-1]}")
+    save(st, led)
+    update(st)
+    return _find_any(load(st), p["id"])
+
+
+def _find_open(led: dict, position_id: str) -> dict:
+    p = next((p for p in _open(led) if p["id"] == position_id or p["symbol"] == position_id.upper()), None)
+    if p is None:
+        raise DeskError(f"No open paper position {position_id!r}")
+    return p
+
+
+def _find_any(led: dict, position_id: str) -> dict:
+    return next(p for p in led["positions"] if p["id"] == position_id)
+
+
+def _start_tracking_checks(st: Settings, led: dict) -> None:
+    """Ledgers written before each position kept its own checked-through date."""
+    for p in _open(led):
+        if p.get("checked_through"):
+            continue
+        day = p["checked_through"] = led["processed_through"]
+        have = set(adjusted_bars(st, symbols=[p["symbol"]], start=p["entry_date"], end=day)["date"])
+        gaps = [str(d.date()) for d in _all_dates(st, after=pd.Timestamp(p["entry_date"]))
+                if str(d.date()) <= day and d not in have]
+        if gaps:
+            _event(led, day, "review", p["symbol"],
+                   f"{p['symbol']}: no price is stored for {', '.join(gaps[:5])}{' and more' if len(gaps) > 5 else ''}, "
+                   "so the stop was never checked on those days. Please check them yourself", p["id"])
 
 
 # ---- the daily step -----------------------------------------------------------------------
 
 @guarded('desk')
 def update(st: Settings) -> dict:
-    """Walk every stored session after the last processed one: fill orders, check exits, mark to market."""
+    """Fill orders, check exits and mark to market.
+
+    Each position keeps its own checked-through date and walks every later session in order. A
+    session with no price for the stock stops the walk there until the price arrives, so a stop is
+    never skipped. Orders and the equity curve move forward with the newest session."""
     led = load(st)
+    before = json.dumps(led, default=str)
     n_events = len(led["events"])
-    rebased = _rebase(st, led)
-    days = _all_dates(st, after=led["processed_through"])
-    if not days:
-        if rebased:
-            save(st, led)
-        return {"ledger": led, "processed": 0, "events": led["events"][n_events:]}
+    _start_tracking_checks(st, led)
+    _hold_changed_prices(st, led)
+    done = led["processed_through"]
+    was_waiting = {p["id"]: p.get("waiting_for") for p in _open(led)}
+    for p in _open(led):
+        p.pop("waiting_for", None)
+        p.pop("waiting_note", None)
+    floor = min([done] + [p["checked_through"] for p in _open(led) if not p.get("hold")]
+                + [o["placed"] for o in _pending(led, "sell")])
+    sessions = _all_dates(st, after=floor)
     cfg = DeskConfig.from_settings(st)
     syms = sorted({p["symbol"] for p in _open(led)} | {o["symbol"] for o in _pending(led)})
-    bars = adjusted_bars(st, symbols=syms, start=days[0], end=days[-1]) if syms else pd.DataFrame()
+    bars = adjusted_bars(st, symbols=syms, start=sessions[0]) if syms and sessions else pd.DataFrame()
     by = {(r.symbol, pd.Timestamp(r.date)): r for r in bars.itertuples()} if not bars.empty else {}
     names = company_of(st)
+    late: list[str] = []
+    processed = 0
 
     def sell(p: dict, day: str, raw: float, reason: str) -> None:
         fill = raw * (1 - cfg.slip)
@@ -317,14 +442,19 @@ def update(st: Settings) -> dict:
         p.update({"status": "closed", "exit_date": day, "exit_price": round(fill, 4), "exit_reason": reason,
                   "sell_cost": round(cost, 2), "pnl": round(pnl, 2),
                   "pnl_pct": round(pnl / (p["qty"] * p["entry_price"] + p["buy_cost"]) * 100, 3)})
+        note = ""
+        if day <= done:
+            p["recorded_late"] = True
+            late.append(p["symbol"])
+            note = ". Recorded late, because the price arrived after that day was processed"
         _event(led, day, "exit", p["symbol"], f"Paper sold {p['qty']} {p['symbol']} at {fill:,.2f} ({REASONS.get(reason, reason)}), "
-               f"P&L Rs {pnl:,.0f} ({p['pnl_pct']:+.1f}%)", p["id"])
+               f"P&L Rs {pnl:,.0f} ({p['pnl_pct']:+.1f}%){note}", p["id"])
 
-    for d in days:
+    for d in sessions:
         day = str(d.date())
+        new = day > done
         prev_equity = led["equity"][-1]["equity"]
-        entered: set[str] = set()
-        for o in _pending(led, "buy"):
+        for o in _pending(led, "buy") if new else []:
             b = by.get((o["symbol"], d))
             if b is None:
                 o["waited"] = o.get("waited", 0) + 1
@@ -353,43 +483,75 @@ def update(st: Settings) -> dict:
                 "id": pid, "symbol": o["symbol"], "company": names.get(o["symbol"], ""), "sector": o["sector"],
                 "order_id": o["id"], "source": o["source"], "note": o["note"], "qty": int(qty),
                 "entry_date": day, "entry_price": round(fill, 4), "buy_cost": round(cost, 2),
-                "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close), "last_close_date": day,
-                "status": "open"})
+                "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close),
+                "last_close_date": day, "checked_through": led["processed_through"], "status": "open"})
             o.update({"status": "filled", "fill_date": day, "fill_price": round(fill, 4), "qty": int(qty), "position_id": pid})
-            entered.add(o["symbol"])
             _event(led, day, "fill", o["symbol"], f"Paper bought {qty} {o['symbol']} at {fill:,.2f}; stop {stop:,.2f}, "
                    f"target {target:,.2f}", o["id"])
+        # your own sell orders fill at the first price after you placed them, held or not
         for o in _pending(led, "sell"):
             p = next((p for p in _open(led) if p["id"] == o["position_id"]), None)
             if p is None:
                 o["status"], o["reason"] = "cancelled", "position already closed"
                 continue
             b = by.get((o["symbol"], d))
-            if b is None:
+            if b is None or day <= o["placed"]:
                 continue
             p["days_held"] += 1
             sell(p, day, float(b.open), "manual")
             o.update({"status": "filled", "fill_date": day, "fill_price": p["exit_price"], "qty": p["qty"]})
         for p in _open(led):
+            if p.get("hold") or p.get("waiting_for") or day <= p["checked_through"]:
+                continue
             b = by.get((p["symbol"], d))
             if b is None:
+                if day in p.get("no_trade", []):
+                    p["checked_through"] = day
+                else:
+                    p["waiting_for"] = day
                 continue
             p["days_held"] += 1
             dec = check_exit(float(b.open), float(b.high), float(b.low), float(b.close), p["stop"], p["target"],
-                             p["days_held"], cfg.risk, entered_today=p["symbol"] in entered,
+                             p["days_held"], cfg.risk, entered_today=day == p["entry_date"],
                              same_bar_priority=cfg.same_bar_priority, gap_fill_at_open=cfg.gap_fill_at_open)
-            p["last_close"], p["last_close_date"] = float(b.close), day
+            p["last_close"], p["last_close_date"], p["checked_through"] = float(b.close), day, day
             if dec is not None:
                 sell(p, day, dec.price, dec.reason)
             elif p["days_held"] == cfg.risk.time_exit_days - 5:
                 _event(led, day, "time_warning", p["symbol"], f"{p['symbol']}: 5 sessions left before the "
                        f"{cfg.risk.time_exit_days}-session time exit", p["id"])
+        if new:
+            mv = sum(p["qty"] * p["last_close"] for p in _open(led))
+            led["equity"].append({"date": day, "cash": round(led["cash"], 2), "invested": round(mv, 2),
+                                  "equity": round(led["cash"] + mv, 2), "positions": len(_open(led))})
+            led["processed_through"] = day
+            processed += 1
+
+    for p in _open(led):
+        missing = p.get("waiting_for")
+        if not missing:
+            continue
+        later = bars[(bars["symbol"] == p["symbol"]) & (bars["date"] > pd.Timestamp(missing))] if not bars.empty else bars
+        if not later.empty:   # value it at the newest price, even though the stop is not checked yet
+            p["last_close"] = float(later["close"].iloc[-1])
+            p["last_close_date"] = str(later["date"].iloc[-1].date())
+            below = later[later["low"] <= p["stop"]]
+            if not below.empty:
+                p["waiting_note"] = f"The price on {below['date'].iloc[0].date()} was at or below your stop"
+        if was_waiting.get(p["id"]) != missing:
+            _event(led, led["processed_through"], "waiting", p["symbol"],
+                   f"{p['symbol']}: no price for {missing}. Its stop is not checked past that day until the price "
+                   f"arrives. {p.get('waiting_note', 'Fetch prices again')}", f"{p['id']}-{missing}")
+    if late and not processed:
+        row = led["equity"][-1]
         mv = sum(p["qty"] * p["last_close"] for p in _open(led))
-        led["equity"].append({"date": day, "cash": round(led["cash"], 2), "invested": round(mv, 2),
-                              "equity": round(led["cash"] + mv, 2), "positions": len(_open(led))})
-        led["processed_through"] = day
-    save(st, led)
-    return {"ledger": led, "processed": len(days), "events": led["events"][n_events:]}
+        row.update({"cash": round(led["cash"], 2), "invested": round(mv, 2), "equity": round(led["cash"] + mv, 2),
+                    "positions": len(_open(led))})
+        _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late exit in "
+               f"{', '.join(late)}", row["date"])
+    if json.dumps(led, default=str) != before:
+        save(st, led)
+    return {"ledger": led, "processed": processed, "events": led["events"][n_events:]}
 
 
 REASONS = {"stop": "stop hit", "stop_gap": "opened below the stop", "target": "target hit",

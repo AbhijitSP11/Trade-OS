@@ -61,42 +61,62 @@ def bought(st):
 
 
 @pytest.mark.parametrize("factor", [0.5, 0.2, 10.0])
-def test_desk_restates_position_after_split(st, factor):
+def test_desk_holds_then_restates_after_a_confirmed_split(st, factor):
     led, before = bought(st)
     equity = led["equity"][-1]["equity"]
     put(st, "ABC", [100 * factor] * 3)   # history re-adjusted, plus one new flat day
     r = desk.update(st)
     pos = r["ledger"]["positions"][0]
-    assert pos["status"] == "open" and r["processed"] == 1
+    assert pos["status"] == "open" and r["processed"] == 1 and pos["hold"]["factor"] == pytest.approx(factor)
+    assert (pos["qty"], pos["stop"], pos["entry_price"]) == (before["qty"], before["stop"], before["entry_price"])
+    assert r["ledger"]["equity"][-1]["equity"] == pytest.approx(equity, abs=1)
+    assert [e["kind"] for e in r["events"]] == ["hold"]
+    assert desk.update(st)["events"] == []                    # one alert, not one a run
+
+    with pytest.raises(desk.DeskError):
+        desk.resolve(st, "ABC", "split", 3.0, "2026-01-06")   # not the change seen in the prices
+    pos = desk.resolve(st, "ABC", "split", 1 / factor, "2026-01-06")
+    assert pos["status"] == "open" and "hold" not in pos
     assert pos["qty"] == pytest.approx(before["qty"] / factor, abs=1)
     assert pos["stop"] == pytest.approx(before["stop"] * factor, rel=1e-4)
     assert pos["entry_price"] == pytest.approx(before["entry_price"] * factor, rel=1e-4)
-    assert r["ledger"]["equity"][-1]["equity"] == pytest.approx(equity, abs=1)
-    assert [e["kind"] for e in r["events"]] == ["corporate_action"]
-    assert desk.update(st)["events"] == [] and desk.load(st)["positions"][0]["qty"] == pos["qty"]
+    assert pos["checked_through"] == desk.load(st)["processed_through"]   # missed sessions were checked
+    assert desk.update(st)["events"] == []
 
 
-def test_desk_restates_without_a_new_day_and_from_an_old_ledger(st):
+def test_a_small_price_correction_holds_and_changes_nothing(st):
     led, before = bought(st)
-    del led["positions"][0]["last_close_date"]           # a ledger written before this field
+    put(st, "ABC", [99.2, 99.2])                              # 0.8% restatement
+    pos = desk.update(st)["ledger"]["positions"][0]
+    assert pos["hold"] and (pos["qty"], pos["stop"]) == (before["qty"], before["stop"])
+    pos = desk.resolve(st, "ABC", "correction")
+    assert "hold" not in pos and (pos["qty"], pos["stop"]) == (before["qty"], before["stop"])
+    assert pos["last_close"] == pytest.approx(99.2) and desk.update(st)["events"] == []
+
+
+def test_desk_holds_an_old_ledger_without_a_new_day(st):
+    led, before = bought(st)
+    del led["positions"][0]["last_close_date"]           # a ledger written before these fields
+    del led["positions"][0]["checked_through"]
     desk.save(st, led)
     put(st, "ABC", [50.0, 50.0])
     assert desk.update(st)["processed"] == 0
-    assert desk.load(st)["positions"][0]["qty"] == before["qty"] * 2
+    pos = desk.load(st)["positions"][0]
+    assert pos["hold"] and pos["qty"] == before["qty"]
 
 
 def test_desk_pays_a_fraction_of_a_share_in_cash(st):
     led, before = bought(st)
     f = 0.75                                             # 1:3 bonus
     put(st, "ABC", [75.0, 75.0])
-    after = desk.update(st)["ledger"]
-    pos = after["positions"][0]
-    exact = before["qty"] / f
-    assert pos["qty"] == int(exact) and pos["adjust_pnl"] is not None
+    desk.update(st)
+    pos = desk.resolve(st, "ABC", "split", 4 / 3, "2026-01-06")
+    after = desk.load(st)
+    assert pos["qty"] == int(before["qty"] / f) and pos["adjust_pnl"] is not None
     assert after["cash"] + pos["qty"] * pos["last_close"] == pytest.approx(led["cash"] + before["qty"] * 100, abs=1)
 
 
-def test_desk_uses_the_validation_split_factor(st):
+def test_desk_holds_when_the_validation_split_factor_changes(st):
     """NSE prices are stored raw; validation records the factor instead of rewriting them."""
     _, before = bought(st)
     days = pd.bdate_range(start=D0, periods=3)
@@ -104,6 +124,8 @@ def test_desk_uses_the_validation_split_factor(st):
     Store(st.data_dir).upsert_partitioned("eod_validated", pd.DataFrame(
         {"date": days, "symbol": "ABC", "status": "VERIFIED", "split_factor": [2.0, 2.0, 1.0]}), ["symbol", "date"])
     pos = desk.update(st)["ledger"]["positions"][0]
+    assert pos["status"] == "open" and pos["hold"] and pos["qty"] == before["qty"]
+    pos = desk.resolve(st, "ABC", "split", 2, str(days[2].date()))
     assert pos["status"] == "open" and pos["qty"] == before["qty"] * 2
 
 
