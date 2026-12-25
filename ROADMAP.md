@@ -27,7 +27,9 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P1 | 9 Same-evening close + change log | Built | tonight's Upstox price is used the same evening and replaced by the official one; every later change of a stored price is logged. Not tried on the live endpoint |
 | P1 | 10 Health check + clearer alerts | Built | `tradeos health`, the Data quality page and the Inbox: late prices, failed parts, an expiring key, no backup, failed Telegram messages, sums that disagree |
 | P1 | 11 Nightly self-start + catch-up | Built | `tradeos daily-schedule --install`; one failing part no longer stops the rest; a run missed while the PC was off starts later. Not yet run by Windows itself |
-| P1 | 12–14 | Not started | |
+| P1 | 12 One-step data setup | Not started | |
+| P1 | 13 Faster screener | Built | same numbers in a fifth of the time: 36 s instead of about 170 s for a made-up market the size of the PC's. Under 30 s still has to be measured there |
+| P1 | 14 Data report for PC | Not started | |
 | P2 | 21–29 | Not started | |
 | P3 | 30–34 | Not started | |
 | P4 | 35–42 | Not started | |

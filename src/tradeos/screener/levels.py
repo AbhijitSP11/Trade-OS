@@ -25,14 +25,14 @@ MAX_LEVELS = 8
 def swings(bars: pd.DataFrame, pivot: int = PIVOT) -> pd.DataFrame:
     """Confirmed swing highs and lows: date, price, kind (high/low). bars sorted by date."""
     h, l = bars["high"].to_numpy(float), bars["low"].to_numpy(float)
-    n = len(h)
-    out = []
-    for i in range(pivot, n - pivot):
-        win_h, win_l = h[i - pivot:i + pivot + 1], l[i - pivot:i + pivot + 1]
-        if np.isfinite(h[i]) and h[i] >= np.nanmax(win_h) and (win_h == h[i]).sum() == 1:
-            out.append((bars["date"].iloc[i], float(h[i]), "high", i))
-        if np.isfinite(l[i]) and l[i] <= np.nanmin(win_l) and (win_l == l[i]).sum() == 1:
-            out.append((bars["date"].iloc[i], float(l[i]), "low", i))
+    if len(h) < 2 * pivot + 1:
+        return pd.DataFrame([], columns=["date", "price", "kind", "pos"])
+
+    def alone_on_top(x: np.ndarray) -> np.ndarray:     # the only highest of the sessions around it; gaps are skipped
+        mid, around = x[pivot:len(x) - pivot], np.lib.stride_tricks.sliding_window_view(np.where(np.isnan(x), -np.inf, x), 2 * pivot + 1)
+        return np.flatnonzero(np.isfinite(mid) & (mid >= around.max(axis=1)) & ((around == mid[:, None]).sum(axis=1) == 1)) + pivot
+    found = sorted([(int(i), 0) for i in alone_on_top(h)] + [(int(i), 1) for i in alone_on_top(-l)])
+    out = [(bars["date"].iloc[i], float((l if low else h)[i]), "low" if low else "high", i) for i, low in found]
     return pd.DataFrame(out, columns=["date", "price", "kind", "pos"])
 
 
@@ -49,24 +49,24 @@ def find_levels(bars: pd.DataFrame, lookback: int = LOOKBACK, pivot: int = PIVOT
     if sw.empty:
         return {**empty, "close": close}
     sw = sw.sort_values("price").reset_index(drop=True)
+    prices, pos = sw["price"].to_numpy(float), sw["pos"].to_numpy(int)
     zones: list[list[int]] = []
-    for i, p in enumerate(sw["price"]):
-        if zones and p <= sw["price"].iloc[zones[-1][0]] * (1 + tolerance_pct / 100):
+    for i, p in enumerate(prices):
+        if zones and p <= prices[zones[-1][0]] * (1 + tolerance_pct / 100):
             zones[-1].append(i)
         else:
             zones.append([i])
     n = len(bars)
     levels = []
     for z in zones:
-        g = sw.iloc[z]
-        price = float(g["price"].mean())
-        last_pos = int(g["pos"].max())
+        price = float(prices[z].mean())
+        last_pos = int(pos[z].max())
         recency = 1 - (n - 1 - last_pos) / max(n, 1)          # 1 = touched at the end, 0 = at the start
-        levels.append({"price": round(price, 2), "touches": int(len(g)),
+        levels.append({"price": round(price, 2), "touches": len(z),
                        "last_touch": str(pd.Timestamp(bars["date"].iloc[last_pos]).date()),
                        "kind": "support" if price < close else "resistance",
                        "distance_pct": round((price / close - 1) * 100, 2),
-                       "strength": round(len(g) + recency, 2)})
+                       "strength": round(len(z) + recency, 2)})
     # the nearest level on each side is always kept; the rest by strength, then closeness
     below = [x for x in levels if x["price"] < close]
     above = [x for x in levels if x["price"] >= close]

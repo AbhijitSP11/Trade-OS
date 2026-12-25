@@ -28,9 +28,10 @@ def weekly_fields(bars: pd.DataFrame) -> dict:
     out: dict = dict.fromkeys(keys)
     if len(bars) < 10:
         return out
-    d = bars.set_index(pd.to_datetime(bars["date"]))
-    w = d.resample("W-FRI").agg({"close": "last", "high": "max"}).dropna(subset=["close"])
-    c = w["close"].astype(float)
+    d = bars[["date", "close"]].dropna(subset=["close"])
+    day = pd.to_datetime(d["date"]).to_numpy().astype("datetime64[D]").astype("int64")
+    week = (day + 5) // 7                                   # weeks end on Friday (day 0 was a Thursday)
+    c = d["close"].astype(float)[np.append(week[1:] != week[:-1], True)].reset_index(drop=True)
     if len(c) < 2:
         return out
     out["w_close"] = float(c.iloc[-1])

@@ -6,7 +6,12 @@ starting point for research, not a buy signal. No AI/LLM, no orders.
 """
 from __future__ import annotations
 
+import logging
+import os
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
+from multiprocessing import get_context
 
 import numpy as np
 import pandas as pd
@@ -21,6 +26,8 @@ from .levels import level_fields
 from .more import add_fundamentals, candle_fields, delivery_fields, weekly_fields
 from ..files import read_parquet, write_parquet, write_text
 
+log = logging.getLogger(__name__)
+MAX_WORKERS, STOCKS_PER_WORKER = 8, 100     # each extra process takes 1-3 s to start and about 200 MB
 LOOKBACK_CALENDAR_DAYS = 1900     # 5 years: 3y/5y returns and the stored all-time high (indicators use the last 500 bars)
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
 SCHEMA = "5"                      # bump when the snapshot gains fields, so old caches are rebuilt
@@ -55,8 +62,8 @@ def snapshots_at(bars: pd.DataFrame, positions: list[int]) -> list[dict | None]:
             continue
 
         def at(s, i=last):
-            x = s.iloc[i]
-            return None if pd.isna(x) else float(x)
+            x = s.to_numpy()[i]
+            return None if x != x else float(x)
 
         def ret(n):
             return None if last < n else float((c.iloc[last] / c.iloc[last - n] - 1) * 100)
@@ -131,16 +138,9 @@ def _bench_returns(st: Settings, bars: pd.DataFrame) -> dict[str, float | None]:
     return {"ret_3m": r(63), "ret_6m": r(126), "ret_1y": r(252)}
 
 
-def run_screen(st: Settings) -> pd.DataFrame:
-    """Indicator table for every stored symbol that traded on the latest trading day."""
-    bars = load_bars(st)
-    if bars.empty:
-        return pd.DataFrame()
-    latest = bars["date"].max()
+def _rows(bars: pd.DataFrame) -> list[dict]:
     rows = []
     for sym, g in bars.groupby("symbol", sort=False):
-        if g["date"].iloc[-1] != latest:
-            continue  # did not trade on the latest day (suspended, delisted, renamed)
         snap = latest_snapshot(g.reset_index(drop=True))
         if snap is None:
             continue
@@ -152,7 +152,36 @@ def run_screen(st: Settings) -> pd.DataFrame:
         snap.update(candle_fields(g))
         snap.update(delivery_fields(g))
         rows.append(snap)
-    df = pd.DataFrame(rows)
+    return rows
+
+
+def _all_rows(bars: pd.DataFrame) -> list[dict]:
+    """Every stock's indicators. A whole market is shared out over the processor's cores; each stock is
+    worked out by the same code either way, and in one process if the others cannot start."""
+    syms = bars["symbol"].drop_duplicates().tolist()
+    workers = min(MAX_WORKERS, (os.cpu_count() or 1), len(syms) // STOCKS_PER_WORKER)
+    if workers < 2:
+        return _rows(bars)
+    bars = bars[[c for c in ("date", "symbol", "open", "high", "low", "close", "volume", "deliv_pct") if c in bars]]
+    code = pd.factorize(bars["symbol"])[0]                   # stocks follow each other, so each share is one slice
+    cuts = np.searchsorted(code, [len(syms) * k // (workers * 4) for k in range(workers * 4 + 1)])
+    parts = [bars.iloc[a:b] for a, b in zip(cuts, cuts[1:]) if b > a]
+    try:
+        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+            return [r for rows in pool.map(_rows, parts) for r in rows]
+    except (BrokenProcessPool, OSError) as e:
+        log.warning("screener: working in one process, the others did not start (%s)", e)
+        return _rows(bars)
+
+
+def run_screen(st: Settings) -> pd.DataFrame:
+    """Indicator table for every stored symbol that traded on the latest trading day."""
+    bars = load_bars(st)
+    if bars.empty:
+        return pd.DataFrame()
+    latest = bars["date"].max()
+    last_day = bars.groupby("symbol", sort=False)["date"].last()     # not traded that day: suspended, delisted, renamed
+    df = pd.DataFrame(_all_rows(bars[bars["symbol"].isin(last_day.index[last_day == latest])]))
     if df.empty:
         return df
     df = add_relative_strength(df, _bench_returns(st, bars))
