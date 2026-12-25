@@ -76,6 +76,18 @@ def _matches(stored: pd.DataFrame, new: pd.DataFrame) -> bool:
     return bool(np.nanmedian(diff) <= MISMATCH_PCT)
 
 
+def _keep_earlier(store: Store, eod_table: str, sym: str, df: pd.DataFrame) -> pd.DataFrame:
+    """The new days with the older stored ones in front, on the new price scale where both have a price."""
+    have = store.read_partitioned(eod_table, symbols=[sym])
+    both = have.merge(df[["date", "close"]], on="date", suffixes=("", "_new"))
+    f = float((both["close_new"] / both["close"]).median()) if len(both) else 1.0
+    earlier = have[have["date"] < df["date"].min()].copy()
+    for k in ("open", "high", "low", "close"):
+        earlier[k] = earlier[k] * f
+    earlier["volume"] = earlier["volume"] / f
+    return pd.concat([earlier, df], ignore_index=True)
+
+
 def fetch_eod(st: Settings, store: Store, symbols: list[str], start: date, end: date, full_start: date,
               eod_table: str = "eod", client=None, echo=print, force_full: bool = False) -> dict:
     """Bring each symbol's Upstox history up to `end`. Returns counts, failures and re-adjusted symbols."""
@@ -114,6 +126,8 @@ def fetch_eod(st: Settings, store: Store, symbols: list[str], start: date, end: 
                 continue
             df, whole = candles_frame(sym, candles), True
             readjusted.append(sym)
+        if whole and upstox_only and not df.empty and old["date"].min() < df["date"].min() - timedelta(days=30):
+            df = _keep_earlier(store, eod_table, sym, df)   # a new ISIN starts a new, short history
         write_text((raw / f"{sym.replace('/', '_')}_{end:%Y%m%d}.json"), 
             json.dumps({"symbol": sym, "isin": isin, "from": str(lo), "to": str(end), "candles": candles}))
         if df.empty:

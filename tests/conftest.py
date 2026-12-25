@@ -22,3 +22,13 @@ def desk_clock(monkeypatch):
         when = pd.Timestamp(text, tz=sessions.IST).to_pydatetime()
         monkeypatch.setattr(desk, "_now", lambda st: when)
     return at
+
+
+@pytest.fixture(autouse=True)
+def no_instrument_download(monkeypatch):
+    """Upstox's daily list of shares is never fetched from the internet in tests."""
+    from tradeos.data import instruments
+
+    def offline():
+        raise OSError("no network in tests")
+    monkeypatch.setattr(instruments, "download", offline)

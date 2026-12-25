@@ -16,6 +16,7 @@ import re
 import pandas as pd
 
 from ..config import Settings
+from .instruments import renames
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -72,8 +73,19 @@ def recorded(st: Settings, symbols: list[str] | None = None) -> pd.DataFrame:
             kind, value, problem = _upstox_value(r.action, r.ratio, r.amount)
             rows_u.append({"symbol": r.symbol, "ex_date": ex.normalize(), "kind": kind, "value": value, "problem": problem})
     if symbols is not None:
-        want = set(symbols)
-        rows_n, rows_u = ([r for r in rows if r["symbol"] in want] for rows in (rows_n, rows_u))
+        # an event listed under a stock's new name also belongs to what you hold under the old one
+        new = renames(st)
+        olds: dict[str, list[str]] = {}
+        for s in symbols:
+            olds.setdefault(new.get(s, s), []).append(s)
+        for s in symbols:
+            if s in new:
+                olds.setdefault(s, []).append(s)
+
+        def mine(rows: list[dict]) -> list[dict]:
+            out = [{**r, "symbol": s} for r in rows for s in olds.get(r["symbol"], ())]
+            return [r for i, r in enumerate(out) if r["symbol"] not in new or r not in out[:i]]
+        rows_n, rows_u = mine(rows_n), mine(rows_u)
     a, b = _one_source(rows_n, "NSE"), _one_source(rows_u, "Upstox")
     out, used = [], set()
     by = {k: g for k, g in b.groupby(["symbol", "kind"])}

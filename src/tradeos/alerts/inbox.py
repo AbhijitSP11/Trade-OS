@@ -35,6 +35,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import renames
 from ..data.store import Store
 from ..files import guarded, write_text
 
@@ -176,7 +177,10 @@ def _screen_hits(st: Settings, screen: pd.DataFrame, date: str) -> dict[str, lis
 
 def _on_todays_scale(st: Settings, rules_: list[dict]) -> list[dict]:
     """Price alerts with their level moved along with splits and bonuses since they were set. The saved
-    alert is not changed. When it is not known how the price scale moved, the level stays."""
+    alert is not changed. When it is not known how the price scale moved, the level stays. A stock
+    that trades under a new name is followed there."""
+    new = renames(st)
+    rules_ = [{**r, "symbol": new.get(r["symbol"], r["symbol"])} if r.get("symbol") else r for r in rules_]
     mine = [r for r in rules_ if r["kind"] in ("price_above", "price_below") and r.get("ref_date")]
     if not mine:
         return rules_

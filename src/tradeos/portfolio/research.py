@@ -23,6 +23,7 @@ from ..accounting.portfolio import since_statement
 from ..config import Settings
 from ..data.actions import recorded
 from ..data.bars import adjusted_bars
+from ..data.instruments import issuer
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .statement import Statement
@@ -55,6 +56,9 @@ def match_symbols(holdings: pd.DataFrame, store: Store) -> pd.DataFrame:
     master = pd.concat(lists, ignore_index=True) if lists else pd.DataFrame(columns=["symbol", "company", "isin"])
     by_isin = dict(zip(master["isin"].astype(str).str.upper(), master["symbol"]))
     over_path = store.manual / OVERRIDES_FILE
+    by_issuer: dict[str, set] = {}
+    for i, s in by_isin.items():
+        by_issuer.setdefault(issuer(i), set()).add(s)
     overrides = {}
     if over_path.exists():
         o = pd.read_csv(over_path, dtype=str).fillna("")
@@ -67,6 +71,8 @@ def match_symbols(holdings: pd.DataFrame, store: Store) -> pd.DataFrame:
             symbols.append(overrides[r["isin"]]); how.append("override")
         elif r["isin"] in by_isin:
             symbols.append(by_isin[r["isin"]]); how.append("isin")
+        elif len(by_issuer.get(issuer(r["isin"]), ())) == 1:   # a split gave the share a new ISIN
+            symbols.append(next(iter(by_issuer[issuer(r["isin"])]))); how.append("isin")
         elif _words(r["name"]) in by_name:
             symbols.append(by_name[_words(r["name"])]); how.append("name")
         else:
@@ -112,15 +118,18 @@ def load_snapshot(store: Store, as_of: str) -> tuple[pd.DataFrame, dict]:
 def changes(prev: pd.DataFrame | None, cur: pd.DataFrame) -> list[dict]:
     if prev is None:
         return []
-    a = prev.set_index("isin")["qty"]
-    b = cur.set_index("isin")["qty"]
+    # by company and kind of share: a face value split gives a new ISIN, which is not a sale and a purchase
+    a, b = (h.groupby(h["isin"].map(issuer))["qty"].sum() for h in (prev, cur))
+    old, new = (dict(zip(h["isin"].map(issuer), h["isin"])) for h in (prev, cur))
     names = {**dict(zip(prev["isin"], prev["name"])), **dict(zip(cur["isin"], cur["name"]))}
     out = []
-    for isin in sorted(set(a.index) | set(b.index)):
-        q0, q1 = float(a.get(isin, 0)), float(b.get(isin, 0))
-        if q0 == q1:
+    for key in sorted(set(a.index) | set(b.index)):
+        q0, q1 = float(a.get(key, 0)), float(b.get(key, 0))
+        isin = new.get(key) or old[key]
+        moved = key in old and key in new and old[key] != new[key]
+        if q0 == q1 and not moved:
             continue
-        kind = "new" if q0 == 0 else "sold" if q1 == 0 else "added" if q1 > q0 else "reduced"
+        kind = "new ISIN" if moved else "new" if q0 == 0 else "sold" if q1 == 0 else "added" if q1 > q0 else "reduced"
         out.append({"isin": isin, "name": names.get(isin, isin), "kind": kind, "qty_before": q0, "qty_after": q1})
     return out
 

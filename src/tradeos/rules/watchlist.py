@@ -19,6 +19,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import renames
 from ..data.store import Store
 from .rulebook import Rulebook, load_rulebook
 from .scoring import params_of, score_all, scoring_frame
@@ -58,6 +59,7 @@ def update_watchlist(st: Settings, rb: Rulebook | None = None, screen: pd.DataFr
     date = str(scored["date"].iloc[0])
     store = Store(st.data_dir)
     wl = _read(store)
+    wl["symbol"] = wl["symbol"].replace(renames(st))
     by_sym = scored.set_index("symbol")
     active = wl[wl["status"] == "active"]
     active_syms = set(active["symbol"])

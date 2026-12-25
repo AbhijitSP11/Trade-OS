@@ -12,6 +12,7 @@ import pandas as pd
 
 from ..config import Settings
 from .actions import recorded, rescale_unadjusted
+from .instruments import renames
 from .pipeline import EOD, VALIDATED
 from .store import Store
 
@@ -48,6 +49,8 @@ def adjusted_bars(st: Settings, symbols: list[str] | None = None, start=None, en
     bars = store.read_partitioned(EOD, symbols=symbols, start=start, end=end, columns=cols + ["source"])
     if source:
         bars = bars[bars["source"] == source]
+    if symbols is None and not bars.empty:   # one company, one row: an old name can still be fetched for what you hold
+        bars = bars[~bars["symbol"].isin(renames(st))]
     if bars.empty:
         return pd.DataFrame(columns=cols)
     val = store.read_partitioned(VALIDATED, symbols=symbols, start=start, end=end,

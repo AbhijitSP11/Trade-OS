@@ -28,6 +28,7 @@ import pandas as pd
 
 from ..config import Settings
 from .providers import ProviderDisabled, build_providers
+from . import instruments
 from .store import Store
 from .validate import ValidationConfig, summarize_quality, usable_ohlcv, validate
 from ..files import write_text
@@ -110,6 +111,9 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
         from .upstox_eod import fetch_eod, targets
         if end == market_today(st) and datetime.now(ZoneInfo(st.data("MARKET_TIMEZONE"))).hour < 16:
             end = end - timedelta(days=1)  # today's candle is not final before the close
+        listed = instruments.refresh(st)
+        runlog.step("instruments", result=listed)
+        echo(f"Upstox list of shares: {listed}")
         syms = [s.upper() for s in symbols] if symbols else targets(st, store, tracked)
         full_start = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
         echo(f"Upstox daily candles for {len(syms)} stocks up to {end} (1 request each, about {len(syms) // 60 + 1} min; "

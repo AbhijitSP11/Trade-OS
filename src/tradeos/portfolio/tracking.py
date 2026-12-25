@@ -42,6 +42,7 @@ from ..accounting.portfolio import since_statement
 from ..config import Settings
 from ..data.actions import recorded
 from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import issuer
 from ..data.store import Store
 from ..files import write_text
 from ..files import guarded
@@ -240,6 +241,7 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
     from ..data import upstox
     from ..data.pipeline import EOD, parse_range
     from ..data.upstox_eod import candles_frame, fetch_eod
+    from ..rules.upstox_fundamentals import isin_map
     tz = _tz(st)
     now = now or datetime.now(tz)
     today = now.date()
@@ -277,8 +279,12 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
         # 2) today's candle per stock
         rows, no_candle, candles = [], [], {}
         old = store.read_table(TABLE)
+        isins = isin_map(st)
         for sym in syms:
             meta = stocks[sym]
+            now_isin = isins.get(sym, meta["isin"])
+            if issuer(now_isin) == issuer(meta["isin"]):   # a split gave the share a new ISIN
+                meta = {**meta, "isin": now_isin}
             candle, err = today_candle(client, meta["isin"], today)
             if candle is None:
                 if err == "no candle for today":

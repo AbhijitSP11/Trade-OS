@@ -44,6 +44,7 @@ from ..data import actions, sessions
 from ..data.actions import shares_ratio
 from ..data.bars import company_of, rebase_factor, sector_of
 from ..data import bars as stored_bars
+from ..data.instruments import renames
 from ..data.pipeline import EOD
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
@@ -51,6 +52,7 @@ from ..files import guarded, locked, write_text
 
 log = logging.getLogger(__name__)
 
+STOPPED_AFTER = 20     # sessions without a price before a stock counts as suspended or delisted
 NO_BAR_GIVE_UP = 5          # sessions a buy waits for the price of its fill day before it is rejected
 MAX_SESSIONS_BEHIND = 1     # today's close can take until tomorrow morning; anything older stops new buys
 PRICE_SOURCE = "UPSTOX"
@@ -235,13 +237,14 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None, ignore_stale
     equity = led["equity"][-1]["equity"]
     checks = []
     held = {p["symbol"] for p in _open(led)} | {o["symbol"] for o in _pending(led, "buy")}
-    slots = len(_open(led)) + len(_pending(led, "buy"))
+    held |= {renames(st).get(s, s) for s in held}
+    slots = len([p for p in _open(led) if not p.get("stopped_since")]) + len(_pending(led, "buy"))
     checks.append({"check": "Traded on the last data day", "ok": bar is not None,
                    "detail": f"{symbol} has a bar on {day}" if bar else f"no bar for {symbol} on {day}"})
     checks.append({"check": "Not already held or ordered", "ok": symbol not in held, "detail": ""})
     checks.append({"check": f"At most {cfg.risk.max_positions} positions", "ok": slots < cfg.risk.max_positions,
                    "detail": f"{slots} open or pending"})
-    stale = [p["symbol"] for p in _open(led) if p.get("waiting_for") or p.get("hold")]
+    stale = [p["symbol"] for p in _open(led) if (p.get("waiting_for") or p.get("hold")) and not p.get("stopped_since")]
     checks.append({"check": "Every held stock is priced and checked", "ok": not stale or ignore_stale,
                    "detail": "" if not stale else
                    f"{', '.join(stale)} waiting for a price or on hold" + (" (you chose to buy anyway)" if ignore_stale else "")})
@@ -636,6 +639,7 @@ def update(st: Settings) -> dict:
         cost = cfg.costs.sell(gross)
         pnl = gross - cost - p["qty"] * p["entry_price"] - p["buy_cost"] + p.get("adjust_pnl", 0.0)
         led["cash"] += gross - cost
+        p.pop("stopped_since", None)
         p.update({"status": "closed", "exit_date": day, "exit_price": round(fill, 4), "exit_reason": reason,
                   "sell_cost": round(cost, 2), "sell_value": round(gross, 2), "pnl": round(pnl, 2),
                   "pnl_pct": round(pnl / (p["qty"] * p["entry_price"] + p["buy_cost"]) * 100, 3)})
@@ -684,7 +688,7 @@ def update(st: Settings) -> dict:
             if b is None or d != fill_day[o["id"]]:
                 continue
             # when the price came late, only the slots and the cash that were free on that day count
-            taken = [p for p in led["positions"] if p["status"] == "open" or (not new and p["exit_date"] >= day)]
+            taken = [p for p in led["positions"] if (p["status"] == "open" and not p.get("stopped_since")) or (not new and p["exit_date"] >= day)]
             free = min([led["cash"]] + [r["cash"] for r in led["equity"] if not new and r["date"] >= day])
             if len(taken) >= cfg.risk.max_positions:
                 o["status"], o["reason"] = "rejected", "max positions reached at the open"
@@ -783,6 +787,7 @@ def update(st: Settings) -> dict:
             _event(led, led["processed_through"], "waiting", p["symbol"],
                    f"{p['symbol']}: no usable price for {missing}. Its stop is not checked past that day until the price "
                    f"arrives. {p.get('waiting_note', 'Fetch prices again')}", f"{p['id']}-{missing}")
+    _stopped_trading(st, led)
     row, now = led["equity"][-1], _totals(led)
     if not processed and abs(now["equity"] - row["equity"]) > 0.005:   # late prices or exits belong to the last row
         row.update(now)
@@ -795,6 +800,59 @@ def update(st: Settings) -> dict:
     else:
         _record(st, led)   # a dividend may have been listed since
     return {"ledger": led, "processed": processed, "events": led["events"][n_events:]}
+
+
+def _stopped_trading(st: Settings, led: dict) -> None:
+    """A stock without a price for 20 sessions no longer takes up a slot. It stays in the book at its last
+    price, marked, until you say what you got for it: only settle() closes it. Also notes new names."""
+    now = renames(st)
+    for p in _open(led):
+        new = now.get(p["symbol"])
+        if new and p.get("renamed_to") != new:
+            p["renamed_to"] = new
+            _event(led, led["processed_through"], "renamed", p["symbol"], f"{p['symbol']} trades as {new} now. It is the same share", f"{p['id']}-{new}")
+        since = p.get("last_close_date") or p["entry_date"]
+        gone = [d for d in _sessions(st, after=since) if str(d.date()) <= led["processed_through"]]
+        if len(gone) < STOPPED_AFTER:
+            p.pop("stopped_since", None)
+        elif p.get("stopped_since") != since:
+            p["stopped_since"] = since
+            _event(led, led["processed_through"], "stopped", p["symbol"],
+                   f"{p['symbol']} has had no price since {since}. It may be suspended or delisted. It is still counted at its last "
+                   "price, which may be far too high, and no longer takes up a slot. When you know what was paid for it, enter that",
+                   f"{p['id']}-{since}")
+
+
+@guarded('desk')
+def settle(st: Settings, position_id: str, price: float, day: str, why: str) -> dict:
+    """Close a stock that stopped trading with what was really paid a share: a buyback at delisting, or 0
+    to write it off. Only for a stock with no price for 20 sessions, and never automatic."""
+    led = update(st)["ledger"]
+    p = _find_open(led, position_id)
+    if not p.get("stopped_since"):
+        raise DeskError(f"{p['symbol']} still has prices. Sell it at the next open instead")
+    if p.get("hold"):
+        raise DeskError(f"{p['symbol']} is on hold. Say first why its price changed")
+    try:
+        d = str(pd.Timestamp(day).date())
+    except ValueError as e:
+        raise DeskError(f"{day!r} is not a date") from e
+    if not p["stopped_since"] < d <= led["processed_through"]:
+        raise DeskError(f"The date must be after its last price ({p['stopped_since']}) and not after {led['processed_through']}")
+    if not (math.isfinite(price) and price >= 0) or not why.strip():
+        raise DeskError("Give the price paid a share, 0 to write it off, and where you know it from")
+    gross = p["qty"] * price
+    basis = p["qty"] * p["entry_price"] + p["buy_cost"]
+    pnl = gross - basis + p.get("adjust_pnl", 0.0)
+    led["cash"] += gross
+    p.update({"status": "closed", "exit_date": d, "exit_price": price, "exit_reason": "settlement", "settled_note": why.strip()[:300],
+              "sell_cost": 0.0, "sell_value": round(gross, 2), "pnl": round(pnl, 2), "pnl_pct": round(pnl / basis * 100, 3)})
+    for k in ("waiting_for", "waiting_note"):
+        p.pop(k, None)
+    _event(led, led["processed_through"], "exit", p["symbol"], f"{p['symbol']} closed at {price:,.2f} a share ({why.strip()[:200]}), P&L Rs {pnl:,.0f}", p["id"])
+    save(st, led)
+    update(st)
+    return _find_any(load(st), p["id"])
 
 
 def _not_applied(led: dict, recorded: pd.DataFrame) -> None:
@@ -820,7 +878,8 @@ def _totals(led: dict) -> dict:
 
 
 REASONS = {"stop": "stop hit", "stop_gap": "opened below the stop", "target": "target hit",
-           "target_gap": "opened above the target", "time": "time exit", "manual": "your sell order"}
+           "target_gap": "opened above the target", "time": "time exit", "manual": "your sell order",
+           "settlement": "settled or written off"}
 
 
 # ---- views --------------------------------------------------------------------------------
@@ -866,6 +925,8 @@ def view(st: Settings) -> dict:
     opened = []
     for p in _open(led):
         value = p["qty"] * p["last_close"]
+        if p.get("stopped_since"):   # what it would do to you if the last price is not what you get
+            p["if_half"], p["if_nothing"] = round(-value / 2, 2), round(-value, 2)
         cost_basis = p["qty"] * p["entry_price"] + p["buy_cost"]
         opened.append({**p, "value": round(value, 2), "unrealised": round(value - cost_basis, 2),
                        "unrealised_pct": round((value / cost_basis - 1) * 100, 2),

@@ -51,7 +51,7 @@ def events(led: dict, dividends: pd.DataFrame | None = None) -> list[Event]:
                 out.append(Event("dividend", ex, f"{p['id']}:dividend:{ex}", per_share=f"{r.value / math.prod(earlier):.8g}",
                                  **{**first, "source": r.source}))
         if p["status"] == "closed":
-            out.append(Event("sell", p["exit_date"], f"{p['id']}:sell", qty=str(p["qty"]), fee=money(p["sell_cost"]),
+            out.append(Event("settlement" if p["exit_reason"] == "settlement" else "sell", p["exit_date"], f"{p['id']}:sell", qty=str(p["qty"]), fee=money(p["sell_cost"]),
                              amount=money(p.get("sell_value", p["qty"] * p["exit_price"])), note=p["exit_reason"], **first))
     return out
 

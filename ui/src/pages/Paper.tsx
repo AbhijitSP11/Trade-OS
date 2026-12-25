@@ -18,7 +18,7 @@ import { PaperBuyButton, Signed, axis, tooltip } from '../components/Bits'
 import { EXIT_LABELS, lakhs, pct, rupees, signClass } from '../format'
 
 const STATUS: Record<string, 'green' | 'red' | 'yellow' | 'gray'> = { filled: 'green', rejected: 'red', pending: 'yellow', cancelled: 'gray' }
-const EXITS: Record<string, string> = { ...EXIT_LABELS, manual: 'Your sell', time: 'Time exit' }
+const EXITS: Record<string, string> = { ...EXIT_LABELS, manual: 'Your sell', time: 'Time exit', settlement: 'Settled or written off' }
 const price = (v: number | null | undefined) => <span className="measured">{v == null ? '–' : v.toFixed(2)}</span>
 
 export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: string) => void; initialSymbol?: string }) {
@@ -46,7 +46,7 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
       {d.positions.some((p) => p.hold || p.waiting_for) && (
         <Panel title="Needs your answer" note="These stops and targets are not being checked">
           <div className="space-y-4">
-            {d.positions.filter((p) => p.hold || p.waiting_for).map((p) => <Attention key={p.id} p={p} onDone={load} />)}
+            {d.positions.filter((p) => p.hold || p.waiting_for || p.stopped_since).map((p) => <Attention key={p.id} p={p} onDone={load} />)}
           </div>
         </Panel>
       )}
@@ -131,7 +131,24 @@ function Attention({ p, onDone }: { p: PaperPosition; onDone: () => void }) {
     setBusy(true); setMsg(null)
     try { await fn(); onDone() } catch (e) { setMsg(String(e)) } finally { setBusy(false) }
   }
+  const [paid, setPaid] = useState('')
+  const [why, setWhy] = useState('')
   const h = p.hold
+  if (p.stopped_since && !h) return (
+    <div className="space-y-2 text-sm">
+      <div className="font-medium">{p.symbol} stopped trading</div>
+      <p>There is no price since {fmtDate(p.stopped_since)}. It is still counted at that price and takes up no slot. If you got half of it you would
+        lose {rupees(-(p.if_half ?? 0))}, if nothing {rupees(-(p.if_nothing ?? 0))}. Enter what was really paid once you know it.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <TextInput label="Paid per share, 0 for nothing" value={paid} onChange={setPaid} width={200} size="sm" />
+        <TextInput label="Date" value={exDate} onChange={setExDate} placeholder="YYYY-MM-DD" width={140} size="sm" />
+        <TextInput label="Where you know it from" value={why} onChange={setWhy} placeholder="e.g. delisting offer letter" width={240} size="sm" />
+        <Button label="Close it at this price" size="sm" variant="primary" isDisabled={busy || paid === '' || !(Number(paid) >= 0) || !exDate || why.trim().length < 3}
+                onClick={() => run(() => api2.paperSettle(p.id, { price: Number(paid), date: exDate.trim(), why: why.trim() }))} />
+      </div>
+      {msg && <p className="is-bad">{msg}</p>}
+    </div>
+  )
   return (
     <div className="space-y-2 text-sm">
       <div className="font-medium">{p.symbol} {h ? 'is on hold' : `has no price for ${fmtDate(p.waiting_for)}`}</div>
@@ -194,7 +211,7 @@ function Positions({ rows, onOpenStock, onSell }: { rows: PaperPosition[]; onOpe
   const cols = useMemo<TableColumn<PaperPosition>[]>(() => [
     { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 160 }), renderCell: (p) => (
       <button type="button" className="text-left hover:underline" onClick={() => onOpenStock(p.symbol)}>
-        <span className="font-medium">{p.symbol}</span> <span className="is-muted text-sm">{p.sector}</span></button>) },
+        <span className="font-medium">{p.symbol}</span> <span className="is-muted text-sm">{p.renamed_to ? `now ${p.renamed_to}, ` : ''}{p.sector}</span></button>) },
     { key: 'qty', header: 'Qty', width: pixel(70), align: 'end', renderCell: (p) => <span className="measured">{p.qty}</span> },
     { key: 'entry_price', header: 'Entry', width: pixel(90), align: 'end', renderCell: (p) => price(p.entry_price) },
     { key: 'last_close', header: 'Last', width: pixel(90), align: 'end', renderCell: (p) => price(p.last_close) },

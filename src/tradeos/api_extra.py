@@ -18,6 +18,12 @@ class PaperBuy(BaseModel):
     ignore_stale: bool = False
 
 
+class PaperSettle(BaseModel):
+    price: float = Field(..., ge=0, le=1_000_000)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    why: str = Field(..., min_length=3, max_length=300)
+
+
 class PaperResolve(BaseModel):
     action: str = Field(..., pattern="^(split|correction|real)$")
     shares_per_share: float | None = Field(None, gt=0, le=1000)
@@ -152,6 +158,10 @@ def register(app: FastAPI, st: Settings, records) -> None:
     @app.post("/api/paper/positions/{position_id}/resolve")
     def paper_resolve(position_id: str, req: PaperResolve):
         return _desk(desk.resolve, st, position_id, req.action, req.shares_per_share, req.ex_date)
+
+    @app.post("/api/paper/positions/{position_id}/settle")
+    def paper_settle(position_id: str, req: PaperSettle):
+        return _desk(desk.settle, st, position_id, req.price, req.date, req.why)
 
     @app.post("/api/paper/positions/{position_id}/no-trade")
     def paper_no_trade(position_id: str):

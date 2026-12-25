@@ -14,7 +14,8 @@ For each signal and horizon (63 / 126 / 252 trading days after the signal's clos
 A split or bonus after the signal re-adjusts the stored prices but not the locked entry, so the
 entry, stop and target are moved onto the current scale (price_factor) while grading.
 
-Until a horizon is reached the row is "open" and shows the return so far. Grades are recomputed
+Until a horizon is reached the row is "open" and shows the return so far. A stock with no price for 20
+sessions is "stopped": it is counted apart, because leaving it out would hide the worst calls. Grades are recomputed
 from the journal and prices each time, so they are never edited by hand.
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ from ..files import guarded
 
 TABLE = "grades"
 JUMP_DOWN, JUMP_UP = 0.90, 1.20
+STOPPED_AFTER = 20   # sessions without a price: suspended or delisted
 DAILY = "watchlist_daily"
 RULE_CALL = {"Buy candidate": "Buy", "Watch": "Hold", "Not worth it": "Avoid"}
 
@@ -49,7 +51,7 @@ def _first_hit(path: pd.DataFrame, stop: float | None, target: float | None) -> 
     return "neither", None
 
 
-def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[dict]:
+def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None, market_days: pd.Series | None = None) -> list[dict]:
     """Grade rows for one signal (one per horizon). bars: that symbol's bars from the signal date."""
     d0 = pd.Timestamp(sig["date"])
     after = bars[bars["date"] > d0].reset_index(drop=True)
@@ -61,6 +63,8 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
     factor = rebase_factor(bars, d0, sig["price"])
     price = sig["price"] * factor
     stop, target = (None if sig.get(k) is None else sig[k] * factor for k in ("stop", "target"))
+    last = bars["date"].max() if len(bars) else d0
+    stopped = market_days is not None and int((market_days > last).sum()) >= STOPPED_AFTER
     out = []
     for h in sig["horizons"]:
         n = HORIZONS[h]
@@ -69,7 +73,7 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
         f = sig["forecasts"].get(h, {}) if sig.get("forecasts") else {}
         row = {"signal_id": sig["signal_id"], "source": sig["source"], "author": sig.get("author", ""),
                "symbol": sig["symbol"], "call": sig["call"], "date": sig["date"], "horizon": h,
-               "sessions": int(len(path)), "sessions_needed": n, "status": "graded" if done else "open",
+               "sessions": int(len(path)), "sessions_needed": n, "status": "graded" if done else "stopped" if stopped else "open",
                "price": sig["price"], "price_factor": factor, "rule_score": sig.get("rule_score"), "rule_verdict": sig.get("rule_verdict"),
                "rulebook": sig.get("rulebook"), "confidence": f.get("confidence"), "beat_forecast": f.get("beat_benchmark")}
         if path.empty:
@@ -113,10 +117,11 @@ def _grade(st: Settings, sigs: list[dict]) -> pd.DataFrame:
     syms = sorted({s["symbol"] for s in sigs})
     bars = bars_since(st, syms + [BENCH_ETF], start)
     bench, _, _ = benchmark_series(st, bars[bars["symbol"] == BENCH_ETF] if not bars.empty else bars)
+    days = bars.loc[bars["symbol"] == BENCH_ETF, "date"] if not bars.empty else None
     rows = []
     for s in sigs:
         b = bars[bars["symbol"] == s["symbol"]] if not bars.empty else bars
-        rows += grade_one(s, b, bench)
+        rows += grade_one(s, b, bench, days)
     return pd.DataFrame(rows)
 
 
@@ -151,6 +156,7 @@ def scorecard(grades: pd.DataFrame, by: str = "source") -> list[dict]:
         return []
     g = grades[grades["status"] == "graded"]
     out = []
+    halted = grades[grades["status"] == "stopped"].groupby([by, "horizon"]).size()
     for (key, h), x in g.groupby([by, "horizon"]):
         def rate(col):
             if col not in x:
@@ -164,7 +170,7 @@ def scorecard(grades: pd.DataFrame, by: str = "source") -> list[dict]:
             v = pd.to_numeric(x[col], errors="coerce").dropna()
             return None if v.empty else float(v.mean())
         hits = x["first_hit"].value_counts() if "first_hit" in x else pd.Series(dtype=int)
-        out.append({by: key, "horizon": h, "graded": int(len(x)), "call_correct_pct": rate("call_correct"),
+        out.append({by: key, "horizon": h, "graded": int(len(x)), "stopped": int(halted.get((key, h), 0)), "call_correct_pct": rate("call_correct"),
                     "in_range_pct": rate("in_range"), "beat_correct_pct": rate("beat_correct"),
                     "avg_return_pct": mean("return_pct"), "avg_excess_pct": mean("excess_pct"), "brier": mean("brier"),
                     "target_first": int(hits.get("target", 0)), "stop_first": int(hits.get("stop", 0))})

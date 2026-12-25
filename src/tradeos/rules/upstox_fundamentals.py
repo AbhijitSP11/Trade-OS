@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data import instruments
 from ..data.store import Store
 from ..files import guarded
 
@@ -356,6 +357,10 @@ def isin_map(st: Settings) -> dict[str, str]:
         pass
     for s, i in _portfolio(st):
         m.setdefault(s, i)
+    m.update(instruments.listed_now(st))     # fetched daily: a face value split gives a share a new ISIN
+    for old, new in instruments.renames(st).items():
+        if new in m:
+            m[old] = m[new]                  # what you hold or follow under the old name keeps its prices
     return m
 
 
@@ -370,13 +375,18 @@ def _portfolio(st: Settings) -> list[tuple[str, str]]:
 
 
 def default_targets(st: Settings) -> list[str]:
-    """Watchlist (active) and portfolio first, then the Nifty 500."""
+    """Watchlist (active), portfolio, paper desk and journal first, then the Nifty 500."""
     store = Store(st.data_dir)
     out: list[str] = []
     wl = store.read_table("watchlist")
     if wl is not None and not wl.empty:
         out += wl.loc[wl["status"] == "active", "symbol"].tolist()
     out += [s for s, _ in _portfolio(st)]
+    from ..journal.store import signals
+    from ..paper.desk import load
+    led = load(st, create=False) or {"positions": [], "orders": []}
+    out += [p["symbol"] for p in led["positions"] if p["status"] == "open"] + [o["symbol"] for o in led["orders"] if o["status"] == "pending"]
+    out += [s["symbol"] for s in signals(st)]
     try:
         from ..runs import load_universe
         out += load_universe(store, "current").current["symbol"].tolist()

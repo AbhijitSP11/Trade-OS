@@ -14,6 +14,7 @@ import pandas as pd
 from ..config import Settings
 from ..data.actions import recorded, rescale_unadjusted
 from ..data.bars import asked_stocks, latest_complete
+from ..data.instruments import renames
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
@@ -122,6 +123,7 @@ def load_bars(st: Settings) -> pd.DataFrame:
         bars = store.read_partitioned(EOD, start=start, end=end, columns=cols + ["deliv_pct"])
     except Exception:  # noqa: BLE001
         bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
+    bars = bars[~bars["symbol"].isin(renames(st))]
     val = store.read_partitioned(VALIDATED, start=start, end=end, columns=["date", "symbol", "status", "split_factor"])
     if not val.empty:
         bars = bars.merge(val, on=["date", "symbol"], how="left")
