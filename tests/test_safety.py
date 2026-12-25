@@ -94,3 +94,40 @@ def test_stale_copy_of_the_ledger_is_refused(st):
     with pytest.raises(desk.DeskError):
         desk.save(st, first)
     assert [o["symbol"] for o in desk.load(st)["orders"]] == ["BANKA"]
+
+
+def test_backup_restores_every_file_and_leaves_secrets_out(st, tmp_path):
+    from tradeos import backup
+    desk.place_buy(st, "BANKA")
+    (st.root / "config").mkdir(exist_ok=True)
+    (st.root / ".env").write_text("UPSTOX_TOKEN=secret")
+    archive = backup.backup(st, tmp_path / "out")
+    names = backup.verify(archive)
+    assert "data/store/paper/desk.json" in names and not any(".env" in n for n in names)
+
+    check = tmp_path / "check"
+    backup.restore_into(archive, check)
+    for name, file in backup.current_files(st).items():
+        assert (check / name).read_bytes() == file.read_bytes(), name
+    with pytest.raises(backup.BackupError):
+        backup.restore_into(archive, check)  # not empty
+
+    before = desk._path(st).read_bytes()
+    desk.reset(st)
+    n, safety = backup.restore_replace(st, archive)
+    assert desk._path(st).read_bytes() == before
+    assert not list(desk._path(st).parent.glob("desk-*.json"))  # the reset copy came after the backup
+    assert any("desk-" in name for name in backup.verify(safety))  # and is kept in the safety copy
+
+
+def test_damaged_archive_is_refused_before_anything_changes(st, tmp_path):
+    from tradeos import backup
+    desk.load(st)
+    archive = backup.backup(st, tmp_path / "out")
+    raw = bytearray(archive.read_bytes())
+    raw[len(raw) // 3] ^= 0xFF
+    archive.write_bytes(bytes(raw))
+    ledger = desk._path(st).read_bytes()
+    with pytest.raises(backup.BackupError):
+        backup.restore_replace(st, archive)
+    assert desk._path(st).read_bytes() == ledger

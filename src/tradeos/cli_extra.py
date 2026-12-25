@@ -513,7 +513,40 @@ def cmd_deep_pack(st: Settings, args) -> None:
     print(f"wrote {out} ({len(text):,} characters, about {len(text) // 4000}k tokens): attach it in Claude and send its request")
 
 
+def cmd_backup(st: Settings, args) -> None:
+    from . import backup
+    try:
+        path = backup.backup(st, args.to)
+    except backup.BackupError as e:
+        sys.exit(str(e))
+    print(f"Backup written and checked: {path} ({len(backup.verify(path))} files)")
+    print("It holds your holdings and trades. Keep it on your own drives, ideally a second one.")
+
+
+def cmd_restore(st: Settings, args) -> None:
+    from . import backup
+    try:
+        if args.into:
+            n = backup.restore_into(args.archive, args.into)
+            print(f"Restored {n} files into {args.into}. Every file matched its recorded hash.")
+        elif args.replace:
+            n, safety = backup.restore_replace(st, args.archive)
+            print(f"Restored {n} files. Your previous data is in {safety}")
+        else:
+            sys.exit("Say where to restore: --into <empty folder> to check a backup, or --replace to overwrite "
+                     "your current data (it is backed up first).")
+    except backup.BackupError as e:
+        sys.exit(str(e))
+
+
 def register(sub) -> dict:
+    s = sub.add_parser("backup", help="save your data, settings and reports to a checked zip file")
+    s.add_argument("--to", help="folder for the backup (default: backups/)")
+    s = sub.add_parser("restore", help="restore a backup")
+    s.add_argument("archive")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--into", help="unpack into this empty folder; your data is not touched")
+    g.add_argument("--replace", action="store_true", help="overwrite current data, after backing it up")
     s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
     s.add_argument("symbol"); s.add_argument("--source", default="manual"); s.add_argument("--note", default="")
@@ -590,6 +623,7 @@ def register(sub) -> dict:
     s = sub.add_parser("track-schedule", help="show (or --install) the Windows Task Scheduler task for track-run on weekdays")
     s.add_argument("--install", action="store_true")
     return {
+        "backup": cmd_backup, "restore": cmd_restore,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,

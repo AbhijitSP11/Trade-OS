@@ -8,3 +8,6 @@ config/settings.toml
 # Everything under data/ is local and private (prices, logs, your portfolio). Never commit it.
 /data/
 config/rules.toml
+# Backups hold holdings and trades.
+/backups/
+*.zip
