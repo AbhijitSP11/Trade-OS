@@ -13,6 +13,7 @@ Deterministic code only; no AI in any rule.
 from __future__ import annotations
 
 import csv
+import io
 import json
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +25,7 @@ from .backtest.metrics import _cagr, _max_dd, risk_stats, summarize
 from .backtest.strategies import BY_ID, STRATEGIES, compute_strategy_signals, params_label
 from .backtest.strategy import ScreenConfig
 from .config import Settings
+from .files import locked, write_bytes, write_csv, write_text
 
 RESEARCH_DEFAULTS = {"holdout_start": "2025-07-01", "train_years": 2, "test_months": 6, "min_trades": 30}
 VARIANT_FIELDS = ["created", "report", "kind", "strategy", "params", "universe", "start", "end", "synthetic",
@@ -60,12 +62,14 @@ def _log_path(st: Settings) -> Path:
 def log_variant(st: Settings, row: dict) -> None:
     path = _log_path(st)
     path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    with path.open("a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=VARIANT_FIELDS, extrasaction="ignore")
-        if new:
+    line = io.StringIO()
+    w = csv.DictWriter(line, fieldnames=VARIANT_FIELDS, extrasaction="ignore")
+    with locked(st.data_dir, "variants"):
+        old = path.read_bytes() if path.exists() else b""
+        if not old:
             w.writeheader()
         w.writerow({"created": datetime.now().isoformat(timespec="seconds"), **row})
+        write_bytes(path, old + line.getvalue().encode("utf-8"))
 
 
 def read_variants(st: Settings) -> pd.DataFrame:
@@ -326,7 +330,7 @@ def run_compare(st: Settings, prices, universe, divs, bench, start, end, univers
         wf = walk_forward(runs_, wins)
         curves[sid] = default["equity"].set_index("date")["equity"]
         if not wf["oos_equity"].empty:
-            wf["oos_equity"].assign(strategy=sid).to_csv(out_dir / f"oos-{sid}.csv", index=False)
+            write_csv(out_dir / f"oos-{sid}.csv", wf["oos_equity"].assign(strategy=sid))
         entry = {"id": sid, "label": sp.label, "description": sp.description, "defaults": sp.defaults,
                  "in_sample": {k: default["summary"].get(k) for k in
                                ("cagr_pct", "total_return_pct", "gross_total_return_pct", "max_drawdown_pct", "sharpe",
@@ -353,11 +357,11 @@ def run_compare(st: Settings, prices, universe, divs, bench, start, end, univers
         entry["counts"] = variant_counts(st, sid, synthetic)
         results.append(entry)
 
-    pd.DataFrame(curves).rename_axis("date").reset_index().to_csv(out_dir / "equity.csv", index=False)
+    write_csv(out_dir / "equity.csv", pd.DataFrame(curves).rename_axis("date").reset_index())
     if bench is not None and not bench.empty:
         b = bench.copy()
         b["date"] = pd.to_datetime(b["date"])
-        b[(b["date"] >= start) & (b["date"] <= pre_end)].to_csv(out_dir / "benchmark.csv", index=False)
+        write_csv(out_dir / "benchmark.csv", b[(b["date"] >= start) & (b["date"] <= pre_end)])
     notes = []
     if synthetic:
         notes.append("SYNTHETIC DATA. Random walks, not real stocks. This only shows the engine works.")
@@ -371,8 +375,8 @@ def run_compare(st: Settings, prices, universe, divs, bench, start, end, univers
     summary = {"kind": "compare", "start": str(start.date()), "end": str(pre_end.date()), "holdout_start": str(h.date()),
                "holdout_opened": use_holdout, "train_years": int(rs["train_years"]), "test_months": int(rs["test_months"]),
                "windows": len(wins), "strategies": results, "notes": notes, "synthetic": synthetic, "universe": universe_mode}
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
-    (out_dir / "meta.json").write_text(json.dumps({"tag": "compare", "kind": "compare", "created": datetime.now().isoformat(timespec="seconds"),
+    write_text(out_dir / "summary.json", json.dumps(summary, indent=2, default=str))
+    write_text(out_dir / "meta.json", json.dumps({"tag": "compare", "kind": "compare", "created": datetime.now().isoformat(timespec="seconds"),
                                                     "params": {"start": str(start.date()), "end": str(pd.Timestamp(end).date()),
                                                                "universe": universe_mode, "synthetic": synthetic,
                                                                "holdout": use_holdout}}, indent=2))
@@ -399,4 +403,4 @@ def _write_compare_md(out_dir: Path, s: dict) -> None:
             hh = r.get("holdout")
             if hh:
                 lines.append(f"| {r['label']} | {hh['params']} | {_fmt(hh['total_return_pct'])} | {_fmt(hh['sharpe'], 2)} | {hh['trades']} |")
-    (out_dir / "summary.md").write_text("\n".join(lines) + "\n")
+    write_text(out_dir / "summary.md", "\n".join(lines) + "\n")

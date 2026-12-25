@@ -23,7 +23,7 @@ from ..config import Settings
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .statement import Statement
-from ..files import atomic_write, write_bytes, write_text
+from ..files import read_parquet, write_bytes, write_csv, write_parquet, write_text
 
 OVERRIDES_FILE = "portfolio_symbols.csv"
 STOP_REFERENCE = 0.07      # same 7% as the swing stop rule, shown for reference only
@@ -84,10 +84,10 @@ def save_statement(st: Settings, stmt: Statement, raw: bytes, filename: str) -> 
     h["as_of"] = pd.Timestamp(stmt.as_of)
     path = _dir(store) / f"{stmt.as_of:%Y-%m-%d}.parquet"
     replaced = path.exists()
-    atomic_write(path, lambda tmp: h.to_parquet(tmp, index=False))
     meta = {"as_of": str(stmt.as_of), "summary": stmt.summary, "warnings": stmt.warnings, "file": filename,
             "uploaded": datetime.now().isoformat(timespec="seconds")}
     write_text((_dir(store) / f"{stmt.as_of:%Y-%m-%d}.json"), json.dumps(meta, indent=2))
+    write_parquet(path, h)  # last: a statement is listed once this file exists
     return {"as_of": str(stmt.as_of), "holdings": int(len(h)), "replaced": replaced,
             "unmatched": h.loc[h["symbol"].isna(), "name"].tolist(), "warnings": stmt.warnings}
 
@@ -98,7 +98,7 @@ def snapshots(store: Store) -> list[str]:
 
 def load_snapshot(store: Store, as_of: str) -> tuple[pd.DataFrame, dict]:
     d = _dir(store)
-    h = pd.read_parquet(d / f"{as_of}.parquet")
+    h = read_parquet(d / f"{as_of}.parquet")
     meta_path = d / f"{as_of}.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     # Re-match on read, so a later nse-masters download or an override fixes old snapshots too.
@@ -295,7 +295,7 @@ def write_daily_report(st: Settings, rep: dict) -> Path:
     stamp = rep["totals"]["market_date"] or rep["as_of"]
     df = rep["holdings"].copy()
     df["flags"] = df["flags"].map("; ".join)
-    df.to_csv(out / f"{stamp}.csv", index=False)
+    write_csv(out / f"{stamp}.csv", df)
     t = rep["totals"]
     lines = [f"# Portfolio research, prices to {stamp}", "",
              f"Holdings statement: {rep['as_of']}. Measurements from NSE data, not advice.", "",

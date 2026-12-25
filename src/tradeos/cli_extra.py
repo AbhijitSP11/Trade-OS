@@ -7,6 +7,7 @@ import re
 import sys
 
 from .config import Settings
+from .files import write_text
 
 _COND = re.compile(r"^\s*([a-z0-9_]+)\s*(>=|<=|==)\s*(\S+)\s*$")
 
@@ -537,7 +538,7 @@ def cmd_deep_pack(st: Settings, args) -> None:
     except store.DeepError as e:
         sys.exit(str(e))
     out = Path(args.out or name)
-    out.write_text(text, encoding="utf-8")
+    write_text(out, text, encoding="utf-8")
     print(f"wrote {out} ({len(text):,} characters, about {len(text) // 4000}k tokens): attach it in Claude and send its request")
 
 

@@ -21,7 +21,8 @@ MANIFEST = "manifest.json"
 FORMAT = 1
 DATA_DIRS = ("store", "manual", "logs", "raw/portfolio", "raw/upstox")  # raw price downloads are not covered
 CONFIG_FILES = ("settings.toml", "rules.toml")
-LOCKS = ("market", "desk", "journal", "watchlist", "fundamentals", "cards", "rulebook", "tracked")
+LOCKS = ("market", "desk", "journal", "watchlist", "fundamentals", "cards", "rulebook", "tracked", "alerts", "news",
+         "links", "practice", "youtube", "deep", "variants")
 
 
 class BackupError(RuntimeError):

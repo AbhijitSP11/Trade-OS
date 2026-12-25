@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..files import atomic_write, locked
+from ..files import locked, read_parquet, write_parquet
 
 OHLCV_COLS = ["date", "open", "high", "low", "close", "volume"]
 
@@ -29,7 +29,7 @@ class Store:
         path = self.ohlcv_path(symbol)
         with locked(self.data_dir, f"ohlcv-{path.stem}"):
             if merge and path.exists():
-                old = pd.read_parquet(path)
+                old = read_parquet(path)
                 df = pd.concat([old, df]).drop_duplicates("date", keep="last")
             df = df.sort_values("date").reset_index(drop=True)
             _write_parquet(df, path)
@@ -39,7 +39,7 @@ class Store:
         path = self.ohlcv_path(symbol)
         if not path.exists():
             return None
-        df = pd.read_parquet(path)
+        df = read_parquet(path)
         df["date"] = pd.to_datetime(df["date"])
         return df
 
@@ -59,7 +59,7 @@ class Store:
 
     def read_table(self, name: str) -> pd.DataFrame | None:
         path = self.store / f"{name}.parquet"
-        return pd.read_parquet(path) if path.exists() else None
+        return read_parquet(path) if path.exists() else None
 
     def append_table(self, name: str, df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
         with locked(self.data_dir, f"table-{name}"):
@@ -87,7 +87,7 @@ class Store:
             for year, part in df.groupby(df[date_col].dt.year):
                 path = d / f"{year}.parquet"
                 if path.exists():
-                    old = pd.read_parquet(path)
+                    old = read_parquet(path)
                     part = pd.concat([old, part], ignore_index=True)
                 part = part.drop_duplicates(keys, keep="last").sort_values(keys).reset_index(drop=True)
                 _write_parquet(part, path)
@@ -120,7 +120,7 @@ class Store:
             years = {int(p.stem) for p in d.glob("*.parquet")} | set(new[date_col].dt.year)
             for year in sorted(years):
                 path = d / f"{year}.parquet"
-                old = pd.read_parquet(path) if path.exists() else None
+                old = read_parquet(path) if path.exists() else None
                 add = new[new[date_col].dt.year == year]
                 if old is None:
                     part = add
@@ -138,15 +138,17 @@ class Store:
     def read_partitioned(self, name: str, symbols: list[str] | None = None,
                          start=None, end=None, columns: list[str] | None = None) -> pd.DataFrame:
         d = self._part_dir(name)
-        files = sorted(d.glob("*.parquet")) if d.exists() else []
-        if start is not None:
-            files = [f for f in files if int(f.stem) >= pd.Timestamp(start).year]
-        if end is not None:
-            files = [f for f in files if int(f.stem) <= pd.Timestamp(end).year]
-        if not files:
-            return pd.DataFrame(columns=columns or [])
         filters = [("symbol", "in", list(symbols))] if symbols is not None else None
-        df = pd.concat([pd.read_parquet(f, columns=columns, filters=filters) for f in files], ignore_index=True)
+        # Under the writers' lock: a save that spans several years is seen whole or not at all.
+        with locked(self.data_dir, f"part-{name}"):
+            files = sorted(d.glob("*.parquet")) if d.exists() else []
+            if start is not None:
+                files = [f for f in files if int(f.stem) >= pd.Timestamp(start).year]
+            if end is not None:
+                files = [f for f in files if int(f.stem) <= pd.Timestamp(end).year]
+            if not files:
+                return pd.DataFrame(columns=columns or [])
+            df = pd.concat([read_parquet(f, columns=columns, filters=filters) for f in files], ignore_index=True)
         if "date" in df:
             df["date"] = pd.to_datetime(df["date"])
             if start is not None:
@@ -157,7 +159,7 @@ class Store:
 
 
 def _write_parquet(df: pd.DataFrame, path: Path) -> None:
-    atomic_write(path, lambda tmp: df.to_parquet(tmp, index=False))
+    write_parquet(path, df)
 
 
 def normalise_ohlcv(df: pd.DataFrame) -> pd.DataFrame:

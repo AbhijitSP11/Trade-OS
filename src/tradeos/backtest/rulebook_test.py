@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..files import write_csv, write_parquet, write_text
 from ..rules.rulebook import Rulebook
 from ..rules.scoring import evaluate
 from ..screener.engine import snapshots_at
@@ -283,11 +284,11 @@ def save(st: Settings, res: dict, tag: str, params: dict) -> Path:
     out = st.reports_dir / "rulebook" / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}"
     out.mkdir(parents=True, exist_ok=True)
     s = {**res["summary"], "params": params, "created": datetime.now().isoformat(timespec="seconds")}
-    (out / "summary.json").write_text(json.dumps(_no_nan(s), indent=1, default=str))
+    write_text(out / "summary.json", json.dumps(_no_nan(s), indent=1, default=str))
     if res.get("curve") is not None:
-        res["curve"].to_csv(out / "portfolio.csv", index=False)
+        write_csv(out / "portfolio.csv", res["curve"])
     if not res["panel"].empty:
-        res["panel"].to_parquet(out / "panel.parquet", index=False)
+        write_parquet(out / "panel.parquet", res["panel"])
     p = s.get("portfolio", {})
     log_variant(st, {"report": f"rulebook/{out.name}", "kind": "holdout" if params.get("used_holdout") else "rulebook",
                      "strategy": "rulebook", "params": json.dumps({"rulebook": s.get("rulebook"), "top_n": params.get("top_n")}),

@@ -38,7 +38,7 @@ import pandas as pd
 from ..config import Settings
 from ..data.store import Store
 from .sectors import FOLLOW, WINDOW, Z, zscores
-from ..files import write_text
+from ..files import guarded, write_text
 
 DEFAULTS = {
     "min_events": 20, "min_hit_pct": 55.0, "min_avg_pct": 0.3,
@@ -237,6 +237,7 @@ def read_log(st: Settings) -> list[dict]:
     return json.loads(p.read_text()) if p.exists() else []
 
 
+@guarded('links')
 def record(st: Settings, alerts: list[dict], ex: pd.DataFrame) -> list[dict]:
     """Add newly fired alerts to the log and grade those whose 5 sessions have passed."""
     log = read_log(st)

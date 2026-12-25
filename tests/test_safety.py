@@ -71,6 +71,111 @@ def test_two_processes_appending_both_survive(tmp_path):
     assert len(Store(tmp_path).read_table("log")) == 30
 
 
+def test_two_processes_changing_the_same_lists_lose_nothing(st):
+    """The app and the nightly run both add alerts, videos and names."""
+    import json
+    code = (
+        "import json, sys; from pathlib import Path\n"
+        "from tradeos.config import Settings; from tradeos.alerts import inbox; from tradeos.news import store as news\n"
+        "from tradeos.youtube import store as yt\n"
+        "from tradeos.links import ripple; import pandas as pd\n"
+        "st = Settings(raw=json.loads(sys.argv[2]), root=Path(sys.argv[1])); who = sys.argv[3]\n"
+        "for i in range(12):\n"
+        "    n = f'{who}{i:02d}'\n"
+        "    inbox.add_items(st, [{'id': n, 'date': '2025-01-01', 'kind': 'x', 'symbol': None, 'title': n, 'detail': '', 'source': 'paper'}], notify=False)\n"
+        "    inbox.add_rule(st, {'kind': 'price_above', 'symbol': 'BANKA', 'level': 10})\n"
+        "    news.add_alias(st, n, 'BANKA')\n"
+        "    yt.set_alias(st, n, 'BANKA')\n"
+        "    yt.add_video(st, 'https://youtu.be/' + n.rjust(11, 'x'))\n"
+        "    ripple.record(st, [dict(id=n, pattern='p', date='2025-01-01', leader='a', direction='up', follower='b', kind='follows', expect='up', expected_pct=1.0)], pd.DataFrame())\n")
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(st.root), json.dumps(st.raw), w]) for w in ("a", "b")]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0]
+    from tradeos.alerts import inbox
+    from tradeos.links import ripple
+    from tradeos.news import store as news
+    from tradeos.youtube import store as yt
+    got = {"inbox": len(inbox.inbox(st)), "rules": len(inbox.rules(st)), "videos": len(yt.videos(st)),
+           "ripples": len(ripple.read_log(st)), "yt names": len(yt._aliases(st)),
+           "news names": len(pd.read_csv(Store(st.data_dir).manual / "news_aliases.csv"))}
+    assert got == {k: 24 for k in got}
+
+
+def test_a_reader_never_sees_half_of_a_save(tmp_path):
+    """Pages read while the nightly run saves. Each version writes one number into every row of two years."""
+    code = ("import sys, time, pandas as pd; from tradeos.data.store import Store\n"
+            "s = Store(sys.argv[1]); end = time.time() + 2; v = 0\n"
+            "days = pd.to_datetime(['2023-01-02', '2024-01-02'] * 2000)\n"
+            "while time.time() < end:\n"
+            "    v += 1; n = 10 + 700 * (v % 6)\n"
+            "    df = pd.DataFrame({'date': days[:n], 'symbol': [f'S{i}' for i in range(n)], 'v': v, 'note': ['x' * (v % 9)] * n})\n"
+            "    s.write_partitioned('p', df); s.write_table('t', df)\n"
+            "    if v == 1: print('ready', flush=True)\n")
+    writer = subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert writer.stdout.readline().strip() == "ready"
+        store, seen = Store(tmp_path), set()
+        while writer.poll() is None:
+            for df in (store.read_partitioned("p"), store.read_table("t")):
+                assert df["v"].nunique() == 1 and len(df) == 10 + 700 * (df["v"].iloc[0] % 6)
+                seen.add(int(df["v"].iloc[0]))
+        assert writer.returncode == 0 and len(seen) > 5
+    finally:
+        writer.kill()
+        writer.wait()
+
+
+def test_a_slow_telegram_does_not_hold_up_other_writers(st, monkeypatch):
+    from tradeos.alerts import inbox
+    seen = []
+    monkeypatch.setattr(inbox, "telegram", lambda st, items: seen.append(
+        [k.stem for k, h in files._held.items() if h.depth and k.parent.parent == st.data_dir.resolve()]) or len(items))
+    r = inbox.add_items(st, [{"id": "x", "date": "2025-01-01", "kind": "x", "symbol": None, "title": "t", "detail": "", "source": "paper"}])
+    assert r["telegram_sent"] == 1 and seen == [[]]
+
+
+def source_trees():
+    import ast
+    from pathlib import Path
+    import tradeos
+    root = Path(tradeos.__file__).parent
+    for p in sorted(root.rglob("*.py")):
+        yield p.relative_to(root).as_posix(), ast.parse(p.read_text(encoding="utf-8"))
+
+
+def test_a_backup_waits_for_every_kind_of_writer():
+    import ast
+    from tradeos.backup import LOCKS
+    names = set()
+    for _, tree in source_trees():
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("guarded", "locked"):
+                arg = n.args[0 if n.func.id == "guarded" else 1]
+                if isinstance(arg, ast.Constant):
+                    names.add(arg.value)
+    assert names and names <= set(LOCKS), f"add to backup.LOCKS: {sorted(names - set(LOCKS))}"
+
+
+def test_every_file_is_saved_in_one_step():
+    """A plain write can be cut off half way. files.py does it safely; `init` only copies templates."""
+    import ast
+    bad = []
+    for name, tree in source_trees():
+        if name in ("files.py",):
+            continue
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call):
+                continue
+            attr = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+            to_file = attr in ("to_csv", "to_parquet") and n.args and not (isinstance(n.args[0], ast.Name) and n.args[0].id == "tmp")
+            if to_file or (isinstance(n.func, ast.Attribute) and attr in ("write_text", "write_bytes")
+                           and getattr(n.func.value, "id", "") != "files"):
+                bad.append(f"{name}:{n.lineno} {attr}")
+            if attr == "open" and any(isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value[:1] in "wax"
+                                      and len(a.value) < 4 for a in n.args):
+                bad.append(f"{name}:{n.lineno} open for writing")
+    assert not bad, bad
+
+
 def test_lock_held_elsewhere_times_out(tmp_path):
     code = ("import sys, time; from tradeos.files import locked\n"
             "with locked(sys.argv[1], 'x'):\n"

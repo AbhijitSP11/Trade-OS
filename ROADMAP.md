@@ -11,7 +11,7 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | Phase | Feature | Status | Notes |
 |---|---|---|---|
 | P0 | 1 Backup & restore | Built | a failed or interrupted restore no longer leaves mixed data |
-| P0 | 2 Safe save, single writer | In progress | |
+| P0 | 2 Safe save, single writer | Built | alerts, videos and names added by two runs at once are all kept; a page never reads half of a save |
 | P0 | 3 No skipped stop checks | In progress | |
 | P0 | 4 Hold on split-like jump | In progress | |
 | P0 | 5 Smaller safety fixes | In progress | |

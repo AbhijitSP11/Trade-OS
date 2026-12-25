@@ -14,6 +14,7 @@ from .backtest.strategy import ScreenConfig
 from .config import Settings
 from .data.store import Store
 from .data.universe import PointInTimeUniverse, StaticUniverse, parse_changes, parse_constituents
+from .files import read_parquet, write_csv, write_text
 from .risk.rules import RiskConfig
 
 CHANGES_FILE = "nifty500_changes.csv"
@@ -75,20 +76,20 @@ def _save(st: Settings, result, benchmark: pd.DataFrame | None, notes: list[str]
     write_report(out, result, summary, notes)
     meta = {"tag": tag, "created": datetime.now().isoformat(timespec="seconds"), "params": params,
             "settings": {k: st.section(k) for k in ("portfolio", "exits", "execution", "screen", "universe", "research", "regime")}}
-    (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+    write_text(out / "meta.json", json.dumps(meta, indent=2, default=str))
     if benchmark is not None and not benchmark.empty and not result.equity.empty:
         b = benchmark.copy()
         b["date"] = pd.to_datetime(b["date"])
         eq = result.equity
         b = b[(b["date"] >= eq["date"].iloc[0]) & (b["date"] <= eq["date"].iloc[-1])]
-        b.to_csv(out / "benchmark.csv", index=False)
+        write_csv(out / "benchmark.csv", b)
     log_variant(st, {"report": out.name, "kind": "holdout" if params.get("kind") == "holdout" else "backtest",
                      "strategy": params.get("strategy", "breakout"), "params": json.dumps(params.get("strategy_params", {})),
                      "universe": params.get("universe", ""), "start": summary.get("start"), "end": summary.get("end"),
                      "synthetic": bool(params.get("synthetic")), "used_holdout": bool(params.get("used_holdout")),
                      "cagr_pct": summary.get("cagr_pct"), "sharpe": summary.get("sharpe"), "trades": summary.get("trades")})
     items = checklist(st, {**summary, "notes": notes}, result.trades, meta)
-    (out / "checklist.json").write_text(json.dumps(items, indent=2))
+    write_text(out / "checklist.json", json.dumps(items, indent=2))
     return out
 
 
@@ -277,7 +278,7 @@ def _eod_last_date(store: Store) -> str | None:
     files = sorted(d.glob("*.parquet")) if d.exists() else []
     if not files:
         return None
-    last = pd.read_parquet(files[-1], columns=["date"])["date"].max()
+    last = read_parquet(files[-1], columns=["date"])["date"].max()
     return str(pd.Timestamp(last).date())
 
 

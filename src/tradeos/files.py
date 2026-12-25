@@ -16,8 +16,12 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+import pandas as pd
+import pyarrow as pa
+
 LOCK_TIMEOUT = 600.0
-_REPLACE_WAITS = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0)  # Windows refuses while another program has the file open
+# Windows refuses while another program has the file open
+_REPLACE_WAITS = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 4.0, 8.0)
 
 
 UNFINISHED = "restore-unfinished.json"  # in the data folder while backup.restore_replace changes files
@@ -61,6 +65,21 @@ def write_text(path: Path, text: str, encoding: str | None = None) -> Path:
 
 def write_bytes(path: Path, data: bytes) -> Path:
     return atomic_write(path, lambda tmp: tmp.write_bytes(data))
+
+
+def write_csv(path: Path, df: pd.DataFrame, **kwargs) -> Path:
+    return atomic_write(path, lambda tmp: df.to_csv(tmp, index=False, **kwargs))
+
+
+def write_parquet(path: Path, df: pd.DataFrame) -> Path:
+    return atomic_write(path, lambda tmp: df.to_parquet(tmp, index=False))
+
+
+def read_parquet(path: Path, **kwargs) -> pd.DataFrame:
+    """Read a table through one open file. Given a path, pandas opens the file twice, and if a save lands
+    in between it mixes the old and the new version."""
+    with pa.OSFile(str(path), "rb") as fh:
+        return pd.read_parquet(fh, **kwargs)
 
 
 # ---- locks ---------------------------------------------------------------------------------

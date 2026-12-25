@@ -16,7 +16,7 @@ import pandas as pd
 from ..config import Settings
 from ..data.bars import rebase_factor
 from ..data.store import Store
-from ..files import atomic_write
+from ..files import read_parquet, write_csv, write_parquet, write_text
 
 MIN_TRADED_CR = 10.0     # same liquidity floor as the screener presets
 EXPIRE_SESSIONS = 5      # a setup that does not trigger within this many sessions expires
@@ -114,7 +114,7 @@ def _dir(store: Store):
 def save(store: Store, setups: pd.DataFrame) -> None:
     if setups.empty:
         return
-    atomic_write(_dir(store) / f"{setups['date'].iloc[0]}.parquet", lambda tmp: setups.to_parquet(tmp, index=False))
+    write_parquet(_dir(store) / f"{setups['date'].iloc[0]}.parquet", setups)
 
 
 def saved_dates(store: Store) -> list[str]:
@@ -153,7 +153,7 @@ def history(store: Store, bars: pd.DataFrame, latest: str) -> pd.DataFrame:
     days = [d for d in saved_dates(store) if d < latest][-FOLLOW_SESSIONS:]
     if not days or bars.empty:
         return pd.DataFrame()
-    frames = [pd.read_parquet(_dir(store) / f"{d}.parquet") for d in days]
+    frames = [read_parquet(_dir(store) / f"{d}.parquet") for d in days]
     past = pd.concat(frames, ignore_index=True).sort_values("date")
     # A setup that shows up again on later evenings with the same trigger is one setup, not several.
     past = past.assign(_t=past["trigger"].round(2)).drop_duplicates(["symbol", "setup", "_t"]).drop(columns="_t")
@@ -212,7 +212,7 @@ def write_report(st: Settings, res: dict) -> str:
     if s.empty:
         lines.append("No setups today.")
     else:
-        s.to_csv(out / f"{res['date']}.csv", index=False)
+        write_csv(out / f"{res['date']}.csv", s)
         for sid in s["setup"].unique():
             g = s[s["setup"] == sid]
             lines += [f"## {SETUP_BY_ID[sid].label} ({len(g)})", "", SETUP_BY_ID[sid].description, "",
@@ -221,5 +221,5 @@ def write_report(st: Settings, res: dict) -> str:
                 lines.append(f"| {r.symbol} | {r.close:.2f} | {r.trigger:.2f} | {r.stop:.2f} | {r.target:.2f} | "
                              f"{r.to_trigger_pct:+.1f}% | {r.risk_pct:.1f}% | {r.reward_risk:.1f} |")
             lines.append("")
-    path.write_text("\n".join(lines) + "\n")
+    write_text(path, "\n".join(lines) + "\n")
     return str(path)

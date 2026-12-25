@@ -28,7 +28,7 @@ from ..data.bars import adjusted_bars, company_of, sector_of
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit
 from ..screener.indicators import rsi, sma
-from ..files import write_text
+from ..files import guarded, write_text
 
 SHOW_BARS = 250           # bars on screen
 MIN_HISTORY = 260         # bars needed before the start day
@@ -64,6 +64,7 @@ def _bars(st: Settings, symbol: str) -> pd.DataFrame:
     return b.reset_index(drop=True)
 
 
+@guarded('practice')
 def deal(st: Settings, symbol: str | None = None, blind: bool = True, rng: random.Random | None = None) -> dict:
     rng = rng or random.Random()
     from ..research import holdout_start
@@ -143,6 +144,7 @@ def view(st: Settings, hand_id: str) -> dict:
     return out
 
 
+@guarded('practice')
 def step(st: Settings, hand_id: str, n: int = 1) -> dict:
     hands, h = _get(st, hand_id)
     if h["status"] != "open":
@@ -175,6 +177,7 @@ def simulate(b: pd.DataFrame, i: int, stop_pct: float, target_pct: float, risk: 
             "return_pct": (last / entry - 1) * 100}
 
 
+@guarded('practice')
 def call(st: Settings, hand_id: str, action: str, stop_pct: float | None = None, target_pct: float | None = None,
          note: str = "") -> dict:
     hands, h = _get(st, hand_id)

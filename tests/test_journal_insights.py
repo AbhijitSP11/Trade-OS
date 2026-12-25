@@ -126,7 +126,7 @@ def test_api_insights_and_prove(st):
                   "conditions": [{"field": "volume_ratio", "change": "above", "value": 3}]})
     assert c.post("/api/patterns/vol/prove").json()["running"]
     import time
-    for _ in range(100):
+    for _ in range(600):  # a busy machine can take more than 10 s
         s = c.get("/api/patterns/prove/status").json()
         if not s["running"]:
             break

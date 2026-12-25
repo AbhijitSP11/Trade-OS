@@ -19,6 +19,7 @@ from typing import Callable
 
 import pandas as pd
 
+from ...files import atomic_write
 from .base import MarketDataProvider, ProviderDisabled, ProviderInfo, empty_bars
 
 log = logging.getLogger(__name__)
@@ -112,7 +113,7 @@ class YahooFinanceProvider(MarketDataProvider):
                 keep = raw.copy()
                 if isinstance(keep.columns, pd.MultiIndex):
                     keep.columns = ["|".join(map(str, c)) for c in keep.columns]
-                keep.to_parquet(self.raw_dir / f"{stamp}-batch{n:03d}.parquet")
+                atomic_write(self.raw_dir / f"{stamp}-batch{n:03d}.parquet", lambda tmp: keep.to_parquet(tmp))
             got = reshape_download(raw, tickers, self.suffix)
             missing = set(batch) - set(got["symbol"])
             if missing:

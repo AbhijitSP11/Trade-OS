@@ -35,7 +35,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
-from ..files import write_text
+from ..files import guarded, write_text
 
 KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
@@ -79,6 +79,7 @@ def rules(st: Settings) -> list[dict]:
     return _read(_rules_path(st), [])
 
 
+@guarded('alerts')
 def add_rule(st: Settings, raw: dict) -> dict:
     kind = raw.get("kind")
     if kind not in KINDS:
@@ -110,6 +111,7 @@ def add_rule(st: Settings, raw: dict) -> dict:
     return r
 
 
+@guarded('alerts')
 def drop_rule(st: Settings, rule_id: str) -> bool:
     all_ = rules(st)
     keep = [r for r in all_ if r["id"] != rule_id]
@@ -117,6 +119,7 @@ def drop_rule(st: Settings, rule_id: str) -> bool:
     return len(keep) < len(all_)
 
 
+@guarded('alerts')
 def toggle_rule(st: Settings, rule_id: str, active: bool) -> bool:
     all_ = rules(st)
     hit = False
@@ -299,6 +302,13 @@ def run(st: Settings, notify: bool = True) -> dict:
 
 def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
     """Add items to the inbox, skipping ids already there. Used by run() and by the intraday news poll."""
+    new, items = _add(st, found)
+    sent = telegram(st, new) if notify and new else 0
+    return {"new": new, "total": len(items), "unread": sum(1 for i in items if not i["read"]), "telegram_sent": sent}
+
+
+@guarded('alerts')
+def _add(st: Settings, found: list[dict]) -> tuple[list[dict], list[dict]]:
     items = inbox(st)
     seen = {i["id"] for i in items}
     now = datetime.now().isoformat(timespec="seconds")
@@ -310,10 +320,10 @@ def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
         new.append({**f, "read": False, "created": now})
     items = (items + new)[-KEEP_ITEMS:]
     _write(_dir(st) / "inbox.json", items)
-    sent = telegram(st, new) if notify and new else 0
-    return {"new": new, "total": len(items), "unread": sum(1 for i in items if not i["read"]), "telegram_sent": sent}
+    return new, items
 
 
+@guarded('alerts')
 def mark_read(st: Settings, ids: list[str] | None = None) -> int:
     items = inbox(st)
     n = 0
