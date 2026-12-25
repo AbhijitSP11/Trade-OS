@@ -1,7 +1,8 @@
 """Paper trading desk: simulated buys and sells on stored end-of-day data.
 
 Same rules as the backtester, so paper results and backtests can be compared:
-  - an order placed after day T's close fills at day T+1's open, plus slippage, plus costs
+  - an order fills at the open of the first session that starts after you placed it (09:00 IST is the
+    cut-off), plus slippage, plus costs. A price that arrives late still fills it at that open
   - size: equal weight, or sized to a fixed loss at the stop ([portfolio] position_size_mode = "risk")
     (risk.rules.target_allocation), whole shares, capped by cash
   - gates: max open positions, one position per stock, sector cap (risk.rules.sector_ok), and the
@@ -19,6 +20,8 @@ open 10% down or 20% up on the last close, or a past close that changed) puts an
 hold until you say what it was. After a split it is restated to match (more shares at a lower price,
 same value) before any exit is checked. A fraction of a share is paid into cash.
 
+Prices come from Upstox only: NSE's terms do not allow its data for simulated trading.
+
 The ledger is data/store/paper/desk.json (private, git-ignored). Nothing here can reach a broker.
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ import json
 import math
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -35,13 +38,16 @@ import pandas as pd
 from ..backtest.costs import CostModel
 from ..config import Settings
 from ..data import sessions
-from ..data.bars import adjusted_bars, company_of, rebase_factor, sector_of
+from ..data.bars import company_of, rebase_factor, sector_of
+from ..data import bars as stored_bars
 from ..data.pipeline import EOD
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
 from ..files import guarded, locked, write_text
 
-NO_BAR_GIVE_UP = 5          # a pending order for a stock that does not trade for this many sessions is rejected
+NO_BAR_GIVE_UP = 5          # sessions a buy waits for the price of its fill day before it is rejected
+MAX_SESSIONS_BEHIND = 1     # today's close can take until tomorrow morning; anything older stops new buys
+PRICE_SOURCE = "UPSTOX"
 SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup", "youtube")
 
 
@@ -69,6 +75,14 @@ class DeskConfig:
                    gap_fill_at_open=bool(exe.get("gap_fill_at_open", True)))
 
 
+def _now(st: Settings) -> datetime:
+    return sessions.now_ist()
+
+
+def adjusted_bars(st: Settings, **kwargs) -> pd.DataFrame:
+    return stored_bars.adjusted_bars(st, source=PRICE_SOURCE, **kwargs)
+
+
 # ---- ledger -------------------------------------------------------------------------------
 
 def _path(st: Settings) -> Path:
@@ -78,7 +92,10 @@ def _path(st: Settings) -> Path:
 
 
 def _all_dates(st: Settings, after=None) -> list[pd.Timestamp]:
-    d = Store(st.data_dir).read_partitioned(EOD, columns=["date"], start=after)
+    d = Store(st.data_dir).read_partitioned(EOD, columns=["date", "source"], start=after)
+    now = _now(st)
+    final = now.date() if now.time() >= sessions.MARKET_CLOSE else now.date() - timedelta(days=1)
+    d = d[(d["source"] == PRICE_SOURCE) & (d["date"] <= pd.Timestamp(final))]   # today's candle still moves
     if d.empty:
         return []
     days = sorted(pd.to_datetime(d["date"]).unique())
@@ -116,7 +133,8 @@ def load(st: Settings, create: bool = True) -> dict:
     if not days and not create:
         return {}
     if not days:
-        raise DeskError("No NSE data stored yet. Run: tradeos eod --backfill")
+        raise DeskError("The paper desk needs prices from Upstox, and none are stored yet. Put UPSTOX_ACCESS_TOKEN and "
+                        "PRIMARY_EOD_PROVIDER=UPSTOX in .env, then run: tradeos eod --backfill")
     cfg = DeskConfig.from_settings(st)
     start = str(days[-1].date())
     led = {"version": 1, "created": datetime.now().isoformat(timespec="seconds"), "capital": cfg.capital,
@@ -214,7 +232,12 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None, ignore_stale
     mood = _mood_check(st)
     if mood:
         checks.append(mood)
-    est = {"symbol": symbol, "date": day, "checks": checks, "ok": False}
+    now = _now(st)
+    due = sessions.load(st).last_closed(now)
+    behind = len(sessions.load(st).between(pd.Timestamp(day) + pd.Timedelta(days=1), due))
+    checks.append({"check": "Prices are up to date", "ok": behind <= MAX_SESSIONS_BEHIND,
+                   "detail": f"newest prices are from {day}" + (f", {behind} sessions behind. Run: tradeos daily" if behind else "")})
+    est = {"symbol": symbol, "date": day, "checks": checks, "ok": False, "fills_on": str(sessions.load(st).next_open(now))}
     if bar is None:
         return est
     price = float(bar["close"]) * (1 + cfg.slip)
@@ -243,6 +266,29 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None, ignore_stale
     return est
 
 
+def _placed(st: Settings) -> dict:
+    now = _now(st)
+    return {"placed_at": now.isoformat(timespec="seconds"), "fills_on": str(sessions.load(st).next_open(now))}
+
+
+def _fill_day(st: Settings, o: dict, priced: list[pd.Timestamp]) -> pd.Timestamp:
+    """The session an order fills at. A day that turned out to be closed moves it to the next one."""
+    cal = sessions.load(st)
+    if "fills_on" in o:
+        day = pd.Timestamp(o["fills_on"]).date()
+    elif o.get("placed_at"):     # written before orders kept their fill day; the time was the PC's, taken as India's
+        when = pd.Timestamp(o["placed_at"])
+        day = cal.next_open((when.tz_localize(sessions.IST) if when.tzinfo is None else when).to_pydatetime())
+    else:
+        day = cal.next(o["placed"])
+    have = {d.date() for d in priced}
+    # with no official list for that year, a day without a price for any stock was a holiday
+    while not cal.is_session(day) or (not cal.covers(day) and day not in have and any(d > day for d in have)):
+        day = cal.next(day)
+    o["fills_on"] = str(day)
+    return pd.Timestamp(day)
+
+
 @guarded('desk')
 def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "", ignore_stale: bool = False) -> dict:
     """Queue a paper buy for the next session's open. A failed gate records a rejected order."""
@@ -250,7 +296,7 @@ def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "",
     pv = preview_buy(st, symbol, led, ignore_stale)
     failed = [c["check"] for c in pv["checks"] if not c["ok"]]
     order = {"id": _new_id(led, "O"), "side": "buy", "symbol": pv["symbol"], "placed": led["processed_through"],
-             "placed_at": datetime.now().isoformat(timespec="seconds"), "source": source if source in SOURCES else "manual",
+             **_placed(st), "source": source if source in SOURCES else "manual",
              "note": note[:500], "status": "rejected" if failed else "pending", "reason": "; ".join(failed),
              "sector": pv.get("sector", "Unknown"), "est_qty": pv.get("est_qty"), "est_value": pv.get("est_value", 0.0)}
     led["orders"].append(order)
@@ -267,7 +313,7 @@ def place_sell(st: Settings, position_id: str, note: str = "") -> dict:
     if any(o["position_id"] == pos["id"] for o in _pending(led, "sell")):
         raise DeskError(f"A sell for {pos['symbol']} is already waiting for the next open")
     order = {"id": _new_id(led, "O"), "side": "sell", "symbol": pos["symbol"], "position_id": pos["id"],
-             "placed": led["processed_through"], "placed_at": datetime.now().isoformat(timespec="seconds"),
+             "placed": led["processed_through"], **_placed(st),
              "source": "manual", "note": note[:500], "status": "pending", "reason": ""}
     led["orders"].append(order)
     save(st, led)
@@ -514,12 +560,14 @@ def update(st: Settings) -> dict:
         p.pop("waiting_for", None)
         p.pop("waiting_note", None)
     floor = min([done] + [p["checked_through"] for p in _open(led) if not p.get("hold")]
-                + [o["placed"] for o in _pending(led, "sell")])
+                + [str((pd.Timestamp(o.get("fills_on") or o["placed"]) - pd.Timedelta(days=1)).date()) for o in _pending(led)])
     priced = _all_dates(st, after=floor)
+    fill_day = {o["id"]: _fill_day(st, o, priced) for o in _pending(led)}
     days = _sessions(st, floor, priced)
     cfg = DeskConfig.from_settings(st)
     syms = sorted({p["symbol"] for p in _open(led)} | {o["symbol"] for o in _pending(led)})
-    bars = adjusted_bars(st, symbols=syms, start=floor) if syms else pd.DataFrame()
+    last = priced[-1] if priced else pd.Timestamp(floor)
+    bars = adjusted_bars(st, symbols=syms, start=floor, end=last) if syms else pd.DataFrame()
     by = {(r.symbol, pd.Timestamp(r.date)): r for r in bars.itertuples() if _usable(r)} if not bars.empty else {}
     cal = sessions.load(st)
     shut = {d for d in days if cal.covers(d) and not cal.is_session(d)}   # stray rows on a day NSE was closed
@@ -568,7 +616,7 @@ def update(st: Settings) -> dict:
     for d in days:
         day = str(d.date())
         new = day > done
-        prev_equity = led["equity"][-1]["equity"]
+        prev_equity = next((r["equity"] for r in reversed(led["equity"]) if r["date"] < day), led["capital"])
         for p in _open(led):
             b = by.get((p["symbol"], d))
             if b is None or day <= p["checked_through"] or p.get("hold") or p.get("waiting_for") or day in p.get("real_moves", []):
@@ -576,18 +624,18 @@ def update(st: Settings) -> dict:
             seen = _last_checked(p)
             if seen and _is_jump(seen[1], b.open):
                 _hold_jump(led, p, day, b.open, *seen)
-        for o in _pending(led, "buy") if new else []:
+        for o in _pending(led, "buy"):
             b = by.get((o["symbol"], d))
-            if b is None:
-                o["waited"] = o.get("waited", 0) + 1
-                if o["waited"] >= NO_BAR_GIVE_UP:
-                    o["status"], o["reason"] = "rejected", f"{o['symbol']} did not trade for {NO_BAR_GIVE_UP} sessions"
+            if b is None or d != fill_day[o["id"]]:
                 continue
-            if len(_open(led)) >= cfg.risk.max_positions:
+            # when the price came late, only the slots and the cash that were free on that day count
+            taken = [p for p in led["positions"] if p["status"] == "open" or (not new and p["exit_date"] >= day)]
+            free = min([led["cash"]] + [r["cash"] for r in led["equity"] if not new and r["date"] >= day])
+            if len(taken) >= cfg.risk.max_positions:
                 o["status"], o["reason"] = "rejected", "max positions reached at the open"
                 continue
             fill = float(b.open) * (1 + cfg.slip)
-            qty = share_quantity(target_allocation(prev_equity, cfg.risk), fill, led["cash"], cfg.costs.approx_buy_rate())
+            qty = share_quantity(target_allocation(prev_equity, cfg.risk), fill, free, cfg.costs.approx_buy_rate())
             if qty <= 0:
                 o["status"], o["reason"] = "rejected", "not enough cash at the open"
                 continue
@@ -606,7 +654,11 @@ def update(st: Settings) -> dict:
                 "order_id": o["id"], "source": o["source"], "note": o["note"], "qty": int(qty),
                 "entry_date": day, "entry_price": round(fill, 4), "buy_cost": round(cost, 2),
                 "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close),
-                "last_close_date": day, "checked_through": led["processed_through"], "status": "open"})
+                "last_close_date": day, "checked_through": str((d - pd.Timedelta(days=1)).date()), "status": "open"})
+            if not new:
+                led["positions"][-1]["recorded_late"] = True
+                late.append(o["symbol"])
+            o.pop("waiting_for", None)
             o.update({"status": "filled", "fill_date": day, "fill_price": round(fill, 4), "qty": int(qty), "position_id": pid})
             _event(led, day, "fill", o["symbol"], f"Paper bought {qty} {o['symbol']} at {fill:,.2f}; stop {stop:,.2f}, "
                    f"target {target:,.2f}", o["id"])
@@ -621,7 +673,7 @@ def update(st: Settings) -> dict:
                                else f"waits for the price of {p['waiting_for']}")
                 continue
             b = by.get((o["symbol"], d))
-            if b is None or day <= o["placed"]:
+            if b is None or d < fill_day[o["id"]]:
                 continue
             p["days_held"] += 1
             sell(p, day, float(b.open), "manual")
@@ -648,6 +700,14 @@ def update(st: Settings) -> dict:
             led["processed_through"] = day
             processed += 1
 
+    for o in _pending(led, "buy"):
+        gone = [d for d in days if d >= fill_day[o["id"]] and d not in shut]
+        if len(gone) >= NO_BAR_GIVE_UP:
+            o["status"], o["reason"] = "rejected", (f"no price for {o['fills_on']} arrived in {NO_BAR_GIVE_UP} sessions, "
+                                                    "so there is no fair price to fill at")
+        elif gone:
+            o["waiting_for"] = o["fills_on"]
+
     for p in _open(led):
         missing = p.get("waiting_for")
         if not missing:
@@ -671,7 +731,7 @@ def update(st: Settings) -> dict:
     if not processed and abs(now["equity"] - row["equity"]) > 0.005:   # late prices or exits belong to the last row
         row.update(now)
         if late:
-            _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late exit in "
+            _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late price for "
                    f"{', '.join(late)}", row["date"])
     if json.dumps(led, default=str) != before:
         save(st, led)

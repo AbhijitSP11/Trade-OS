@@ -40,18 +40,15 @@ def rebase_factor(bars: pd.DataFrame, day, recorded_close: float | None) -> floa
 
 
 def adjusted_bars(st: Settings, symbols: list[str] | None = None, start=None, end=None,
-                  with_delivery: bool = False) -> pd.DataFrame:
-    """Daily bars, one row per symbol and date, sorted by symbol then date."""
+                  with_delivery: bool = False, source: str | None = None) -> pd.DataFrame:
+    """Daily bars, one row per symbol and date, sorted by symbol then date. `source`: only its rows."""
     store = Store(st.data_dir)
     cols = COLS + (["deliv_pct"] if with_delivery else [])
-    try:
-        bars = store.read_partitioned(EOD, symbols=symbols, start=start, end=end, columns=cols)
-    except Exception:  # noqa: BLE001 - older files without deliv_pct
-        bars = store.read_partitioned(EOD, symbols=symbols, start=start, end=end, columns=COLS)
+    bars = store.read_partitioned(EOD, symbols=symbols, start=start, end=end, columns=cols + ["source"])
+    if source:
+        bars = bars[bars["source"] == source]
     if bars.empty:
         return pd.DataFrame(columns=cols)
-    if with_delivery and "deliv_pct" not in bars:
-        bars["deliv_pct"] = float("nan")
     val = store.read_partitioned(VALIDATED, symbols=symbols, start=start, end=end,
                                  columns=["date", "symbol", "status", "split_factor"])
     if not val.empty:

@@ -56,7 +56,7 @@ export type Levels = { symbol: string; date: string | null; close: number | null
 export type PaperOrder = {
   id: string; side: 'buy' | 'sell'; symbol: string; placed: string; placed_at: string; source: string; note: string
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
-  position_id?: string; est_qty?: number
+  position_id?: string; est_qty?: number; fills_on?: string; waiting_for?: string
 }
 export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number; kind?: 'jump' }
 export type PaperPosition = {

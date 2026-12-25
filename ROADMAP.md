@@ -16,7 +16,7 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P0 | 4 Hold on split-like jump | Built | now also on the ex-date evening, before the stored history is adjusted; a real crash is booked on its own day once confirmed |
 | P0 | 5 Smaller safety fixes | Built | screens no longer freeze after the move from NSE files to Upstox; pattern and sector pages skip a part-filled day; tests also fail if new code sends data out, or if holdings, trades or notes reach Gemini |
 | P0 | 6 Honest result fixes | Built | pattern pages no longer count stocks that move together as separate proof (33 of 40 random signals used to look proven); the Explorer no longer reads results from held-back dates |
-| P0 | 15 No fills at past prices | Not started | |
+| P0 | 15 No fills at past prices | Built | 09:00 IST cut-off; a late price fills at its own open; no buys on old prices; the desk uses Upstox prices only (rule 11), so it stays idle on the PC until Upstox is switched on |
 | P0 | 16 One accounting record | Not started | |
 | P0 | 17 Splits, bonuses, dividends once | Not started | |
 | P0 | 18 Renamed/suspended/delisted | Not started | |

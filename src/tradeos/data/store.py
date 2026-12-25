@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 from ..files import locked, read_parquet, remove, write_parquet
 
@@ -153,7 +154,11 @@ class Store:
                 files = [f for f in files if int(f.stem) <= pd.Timestamp(end).year]
             if not files:
                 return pd.DataFrame(columns=columns or [])
-            df = pd.concat([read_parquet(f, columns=columns, filters=filters) for f in files], ignore_index=True)
+            # a column added later is missing from older year files: it comes back empty, not as an error
+            df = pd.concat([read_parquet(f, columns=None if columns is None else _present(f, columns), filters=filters)
+                            for f in files], ignore_index=True)
+        if columns is not None:
+            df = df.reindex(columns=columns)
         if "date" in df:
             df["date"] = pd.to_datetime(df["date"])
             if start is not None:
@@ -161,6 +166,12 @@ class Store:
             if end is not None:
                 df = df[df["date"] <= pd.Timestamp(end)]
         return df.reset_index(drop=True)
+
+
+def _present(path: Path, columns: list[str]) -> list[str]:
+    with open(path, "rb") as fh:
+        have = set(pq.read_schema(fh).names)
+    return [c for c in columns if c in have]
 
 
 def _write_parquet(df: pd.DataFrame, path: Path) -> None:

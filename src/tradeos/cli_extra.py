@@ -47,7 +47,8 @@ def cmd_paper(st: Settings, args) -> None:
             print(f"WAITING {p['symbol']} ({p['id']}): no price for {p['waiting_for']}, stop not checked since. {p.get('waiting_note', '')}")
             print(f"  fetch prices again, or if it did not trade: tradeos paper-no-trade {p['id']}")
     for o in v["pending"]:
-        print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the next open)")
+        late = ", price not here yet" if o.get("waiting_for") else ""
+        print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the open of {o['fills_on']}{late})")
     s = v["stats"]
     if s["trades"]:
         print(f"\nClosed trades: {s['trades']}, won {s['win_rate_pct']:.0f}%, average {_pct(s['expectancy_pct'])}, "
@@ -71,7 +72,7 @@ def cmd_paper_buy(st: Settings, args) -> None:
     if o["status"] == "rejected":
         sys.exit(f"Rejected: {o['reason']}")
     pv = o["preview"]
-    print(f"Paper buy {o['symbol']} queued (order {o['id']}): about {pv['est_qty']} shares, fills at the next session's open. "
+    print(f"Paper buy {o['symbol']} queued (order {o['id']}): about {pv['est_qty']} shares, fills at the open of {o['fills_on']}. "
           f"Stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f} (reset from the fill price).")
 
 
@@ -81,7 +82,7 @@ def cmd_paper_sell(st: Settings, args) -> None:
         o = desk.place_sell(st, args.position, note=args.note)
     except desk.DeskError as e:
         sys.exit(str(e))
-    print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the next session's open.")
+    print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the open of {o['fills_on']}.")
 
 
 def cmd_paper_resolve(st: Settings, args) -> None:

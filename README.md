@@ -148,7 +148,9 @@ Your statement, snapshots and reports never leave your computer and are git-igno
 All on stored end-of-day data, paper only.
 
 - **Paper desk** (`tradeos paper`, `paper-buy SYMBOL [--preview]`, `paper-sell`, `paper-cancel`, `paper-reset --yes`):
-  orders fill at the next open plus slippage, through the same risk rules as the backtester (position size,
+  an order fills at the open of the first session that starts after you place it (09:00 IST is the cut-off), plus
+  slippage. If that day's price arrives late, it still fills at that open. It uses Upstox prices only, because NSE's
+  terms do not allow its data for simulated trading, and takes no new buys on prices that are days old. Orders go through the same risk rules as the backtester (position size,
   max positions, 30% sector cap, 7% stop, 20% target, 40-session time exit). Buy from Stock lookup, Radar or the
   command bar. Each `tradeos daily` moves the desk forward.
 - **Prices that change or go missing**: a held stock with no price for a session is not checked past that day until

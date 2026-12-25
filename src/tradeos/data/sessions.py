@@ -28,7 +28,11 @@ SHIPPED = Path(__file__).with_name("nse_sessions.csv")
 MANUAL = "nse_sessions.csv"
 COLUMNS = ("date", "kind", "name", "source")
 OPEN, CLOSED = "open", "closed"
-MARKET_OPEN, MARKET_CLOSE = time(9, 15), time(15, 30)
+MARKET_OPEN = time(9, 15)
+# SEBI circular of 16 Jan 2026: the opening session takes orders from 09:00 and shows the price it is
+# heading for, so an order after that already knows something about the open. Since 3 Aug 2026 the
+# closing auction ends at 15:35 (before that the market closed at 15:30).
+ORDERS_CLOSE, MARKET_CLOSE = time(9, 0), time(15, 35)
 
 
 def now_ist() -> datetime:
@@ -91,10 +95,10 @@ class Sessions:
         return today if self.is_session(today) and now.time() >= MARKET_CLOSE else self.previous(today)
 
     def next_open(self, now: datetime | None = None) -> date:
-        """The first session that has not opened yet: the earliest day an order placed now can fill."""
+        """The first session whose opening price is not forming yet: the earliest day an order placed now can fill."""
         now = (now or now_ist()).astimezone(IST)
         today = now.date()
-        return today if self.is_session(today) and now.time() < MARKET_OPEN else self.next(today)
+        return today if self.is_session(today) and now.time() < ORDERS_CLOSE else self.next(today)
 
 
 def _read(path: Path) -> list[dict]:

@@ -26,7 +26,7 @@ def st(tmp_path):
 def put(st, sym, closes, start=D0):
     c = np.asarray(closes, float)
     df = pd.DataFrame({"date": pd.bdate_range(start=start, periods=len(c)), "symbol": sym, "open": c,
-                       "high": c * 1.001, "low": c * 0.999, "close": c, "volume": 1e6})
+                       "high": c * 1.001, "low": c * 0.999, "close": c, "volume": 1e6, "source": "UPSTOX"})
     Store(st.data_dir).upsert_partitioned("eod", df, ["symbol", "date"])
 
 

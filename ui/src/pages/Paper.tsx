@@ -97,7 +97,7 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
               <li key={o.id} className="flex flex-wrap items-center gap-3">
                 <Token label={o.side === 'buy' ? 'Buy' : 'Sell'} size="sm" color={o.side === 'buy' ? 'blue' : 'gray'} />
                 <span className="font-medium">{o.symbol}</span>
-                <span className="is-muted">placed after the close of {o.placed}{o.est_qty ? `, about ${o.est_qty} shares` : ''}</span>
+                <span className="is-muted">fills at the open of {fmtDate(o.fills_on ?? o.placed)}{o.est_qty ? `, about ${o.est_qty} shares` : ''}{o.waiting_for ? '. That price has not arrived yet' : ''}{o.reason ? `. It ${o.reason}` : ''}</span>
                 <Button label="Cancel" size="sm" variant="secondary" onClick={async () => { await api2.paperCancel(o.id); load() }} />
               </li>
             ))}
