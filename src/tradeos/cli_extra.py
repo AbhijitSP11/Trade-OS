@@ -33,6 +33,16 @@ def cmd_paper(st: Settings, args) -> None:
                   f"{_pct(p['unrealised_pct']):>9} {p['stop']:>10,.2f} {p['target']:>10,.2f} {p['sessions_left']:>5}")
     else:
         print("No open positions.")
+    for p in v["positions"]:
+        if p.get("hold"):
+            h = p["hold"]
+            print(f"ON HOLD {p['symbol']} ({p['id']}): stored close for {h['price_date']} moved {h['recorded_close']:,.2f} -> "
+                  f"{h['stored_close']:,.2f}; {_pct(h['unadjusted_pct'])} against your entry if nothing is adjusted. Stop and target are paused.")
+            print(f"  split or bonus: tradeos paper-resolve {p['id']} split --new-per-old 2 --ex-date YYYY-MM-DD")
+            print(f"  price correction: tradeos paper-resolve {p['id']} correction")
+        if p.get("waiting_for"):
+            print(f"WAITING {p['symbol']} ({p['id']}): no price for {p['waiting_for']}, stop not checked since. {p.get('waiting_note', '')}")
+            print(f"  fetch prices again, or if it did not trade: tradeos paper-no-trade {p['id']}")
     for o in v["pending"]:
         print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the next open)")
     s = v["stats"]
@@ -45,14 +55,14 @@ def cmd_paper_buy(st: Settings, args) -> None:
     from .paper import desk
     try:
         if args.preview:
-            pv = desk.preview_buy(st, args.symbol)
+            pv = desk.preview_buy(st, args.symbol, ignore_stale=args.ignore_stale)
             for c in pv["checks"]:
                 print(f"[{'ok' if c['ok'] else 'NO'}] {c['check']} {c['detail']}")
             if pv.get("est_qty"):
                 print(f"about {pv['est_qty']} shares at ~{pv['est_price']:,.2f}, stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f}; "
                       f"about Rs {pv['est_loss_at_stop']:,.0f} lost if the stop is hit ({pv['size_mode']} sizing)")
             return
-        o = desk.place_buy(st, args.symbol, source=args.source, note=args.note)
+        o = desk.place_buy(st, args.symbol, source=args.source, note=args.note, ignore_stale=args.ignore_stale)
     except desk.DeskError as e:
         sys.exit(str(e))
     if o["status"] == "rejected":
@@ -69,6 +79,24 @@ def cmd_paper_sell(st: Settings, args) -> None:
     except desk.DeskError as e:
         sys.exit(str(e))
     print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the next session's open.")
+
+
+def cmd_paper_resolve(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        p = desk.resolve(st, args.position, args.action, args.new_per_old, args.ex_date)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{p['symbol']}: resolved. Now {p['qty']:g} shares, stop {p['stop']:,.2f}, target {p['target']:,.2f}, {p['status']}.")
+
+
+def cmd_paper_no_trade(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        p = desk.confirm_no_trade(st, args.position)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{p['symbol']}: checked through {p['checked_through']}, {p['status']}.")
 
 
 def cmd_paper_cancel(st: Settings, args) -> None:
@@ -550,6 +578,13 @@ def register(sub) -> dict:
     s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
     s.add_argument("symbol"); s.add_argument("--source", default="manual"); s.add_argument("--note", default="")
+    s.add_argument("--ignore-stale", action="store_true", help="buy even if a held stock is waiting for a price or on hold")
+    r = sub.add_parser("paper-resolve", help="say why a held stock's past price changed")
+    r.add_argument("position"); r.add_argument("action", choices=["split", "correction"])
+    r.add_argument("--new-per-old", type=float, help="shares you now have for each old share (2 for a 1:1 bonus)")
+    r.add_argument("--ex-date")
+    r = sub.add_parser("paper-no-trade", help="confirm a held stock did not trade on the days with no price")
+    r.add_argument("position")
     s.add_argument("--preview", action="store_true", help="show the size and every gate without placing it")
     s = sub.add_parser("paper-sell", help="queue a paper sell of an open position (symbol or position id)")
     s.add_argument("position"); s.add_argument("--note", default="")
@@ -624,6 +659,7 @@ def register(sub) -> dict:
     s.add_argument("--install", action="store_true")
     return {
         "backup": cmd_backup, "restore": cmd_restore,
+        "paper-resolve": cmd_paper_resolve, "paper-no-trade": cmd_paper_no_trade,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,

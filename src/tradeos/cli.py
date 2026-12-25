@@ -1219,6 +1219,8 @@ def _run_api_with_reload(args, log_level: str = "info") -> None:
 
 
 def cmd_serve(st: Settings, args) -> None:
+    import os
+    os.environ["TRADEOS_HOST"] = args.host   # the API refuses other Host names (see local_only)
     if args.reload:
         print(f"Trade OS dashboard: http://{args.host}:{args.port} (API restarts on code or settings changes)")
         _run_api_with_reload(args, "warning")
@@ -1264,6 +1266,7 @@ def cmd_dev(st: Settings, args) -> None:
         except subprocess.CalledProcessError:
             sys.exit("npm install failed in the ui folder. Run `cd ui; npm install` to see the error, "
                      "or use `tradeos serve --reload` (no hot reload, needs no Node packages).")
+    os.environ["TRADEOS_HOST"] = args.host
     env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
     vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
     print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")

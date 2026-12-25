@@ -15,6 +15,13 @@ class PaperBuy(BaseModel):
     symbol: str = Field(..., pattern=SYMBOL)
     source: str = Field("manual", max_length=20)
     note: str = Field("", max_length=500)
+    ignore_stale: bool = False
+
+
+class PaperResolve(BaseModel):
+    action: str = Field(..., pattern="^(split|correction)$")
+    shares_per_share: float | None = Field(None, gt=0, le=1000)
+    ex_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class PaperSell(BaseModel):
@@ -140,7 +147,15 @@ def register(app: FastAPI, st: Settings, records) -> None:
 
     @app.post("/api/paper/buy")
     def paper_buy(req: PaperBuy):
-        return _desk(desk.place_buy, st, req.symbol, req.source, req.note)
+        return _desk(desk.place_buy, st, req.symbol, req.source, req.note, req.ignore_stale)
+
+    @app.post("/api/paper/positions/{position_id}/resolve")
+    def paper_resolve(position_id: str, req: PaperResolve):
+        return _desk(desk.resolve, st, position_id, req.action, req.shares_per_share, req.ex_date)
+
+    @app.post("/api/paper/positions/{position_id}/no-trade")
+    def paper_no_trade(position_id: str):
+        return _desk(desk.confirm_no_trade, st, position_id)
 
     @app.post("/api/paper/sell")
     def paper_sell(req: PaperSell):

@@ -212,3 +212,50 @@ def test_you_can_still_sell_a_held_position(st):
     add_days(st, [("BANKA", "2025-01-02", 51, 51, 51, 51)])
     sold = desk.update(st)["ledger"]["positions"][0]
     assert sold["status"] == "closed" and sold["exit_reason"] == "manual" and sold["qty"] == pos["qty"]
+
+
+def test_other_websites_cannot_use_the_local_api(st):
+    from fastapi.testclient import TestClient
+    from tradeos.api import create_app
+    client = TestClient(create_app(st))
+    csv = {"file": ("h.csv", b"Stock Name,ISIN,Quantity\n", "text/csv")}
+    r = client.post("/api/portfolio/upload", files=csv, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    assert client.get("/api/health", headers={"Host": "evil.example"}).status_code == 400
+    for headers in ({}, {"Origin": "http://testserver"}, {"Origin": "http://localhost:5199"},
+                    {"Host": "127.0.0.1:8000", "Origin": "http://localhost:5173"}):
+        r = client.post("/api/paper/buy", json={"symbol": "BANKA"}, headers=headers)
+        assert r.status_code == 200, headers
+    assert client.post("/api/paper/buy", json={"symbol": "BANKA"}, headers={"Origin": "null"}).status_code == 403
+
+
+def test_network_host_option():
+    from tradeos.local_only import allowed_host
+    assert allowed_host("192.168.1.5:8000", "0.0.0.0") and not allowed_host("evil.example", "0.0.0.0")
+    assert allowed_host("192.168.1.5:8000", "192.168.1.5") and not allowed_host("192.168.1.5:8000", "127.0.0.1")
+
+
+def test_resolve_and_no_trade_over_the_api(st):
+    from fastapi.testclient import TestClient
+    from tradeos.api import create_app
+    pos = holding(st)
+    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50, 50, 50)])
+    client = TestClient(create_app(st))
+    assert client.get("/api/paper").json()["positions"][0]["hold"]
+    r = client.post(f"/api/paper/positions/{pos['id']}/resolve", json={"action": "split", "shares_per_share": 5, "ex_date": "2025-01-02"})
+    assert r.status_code == 400
+    r = client.post(f"/api/paper/positions/{pos['id']}/no-trade")
+    assert r.status_code == 400
+    r = client.post(f"/api/paper/positions/{pos['id']}/resolve", json={"action": "correction"})
+    assert r.status_code == 200 and "hold" not in r.json()
+
+
+def test_a_part_filled_day_is_not_treated_as_today(st):
+    from tradeos.data.bars import latest_date
+    from tradeos.screener.engine import cached_screen
+    full = cached_screen(st)
+    add_days(st, [("BANKA", "2025-01-01", 100, 101, 99, 100)])      # only a tracked stock so far
+    assert str(latest_date(st).date()) == "2024-12-31"
+    assert len(cached_screen(st)) == len(full)
+    add_days(st, [(s, "2025-01-01", 100, 101, 99, 100) for s in ("BANKB", "ITA", "ITB", "NIFTYBEES")])
+    assert str(latest_date(st).date()) == "2025-01-01" and cached_screen(st)["date"].iloc[0] == "2025-01-01"

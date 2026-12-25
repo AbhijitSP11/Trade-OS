@@ -7,6 +7,7 @@ cancels any real order, and nothing here talks to a broker.
 from __future__ import annotations
 
 import math
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,11 +15,11 @@ from pathlib import Path
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import runs
+from . import local_only, runs
 from .config import Settings
 
 UI_DIST = Path(__file__).resolve().parents[2] / "ui" / "dist"
@@ -122,8 +123,16 @@ def create_app(st: Settings) -> FastAPI:
     # The Vite dev server runs on 5173 during UI development.
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                        allow_methods=["GET", "POST"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def this_computer_only(request, call_next):
+        no = local_only.refusal(request.method, request.headers.get("host", ""), request.headers.get("origin"),
+                                os.environ.get("TRADEOS_HOST"))
+        if no:
+            return JSONResponse({"detail": no[1]}, status_code=no[0])
+        return await call_next(request)
+
     run_lock = threading.Lock()
-    import os
     if "PYTEST_CURRENT_TEST" not in os.environ:
         from .portfolio.tracking import start_scheduler
         start_scheduler(st)  # records tracked portfolio stocks' close once per weekday while the server is open

@@ -33,6 +33,8 @@ export function Reading({ label, value, sub, cls = '' }: { label: string; value:
 }
 
 /** Preview a paper buy (every risk gate shown), then queue it for the next open. Simulation only. */
+const STALE_CHECK = 'Every held stock is priced and checked'
+
 export function PaperBuyButton({ symbol, source, onDone }: { symbol: string; source: string; onDone?: () => void }) {
   const [pv, setPv] = useState<BuyPreview | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
@@ -41,10 +43,11 @@ export function PaperBuyButton({ symbol, source, onDone }: { symbol: string; sou
     setBusy(true); setMsg(null)
     try { setPv(await api2.previewBuy(symbol)) } catch (e) { setMsg(String(e)) } finally { setBusy(false) }
   }
+  const onlyStale = pv != null && !pv.ok && pv.checks.every((c) => c.ok || c.check === STALE_CHECK)
   const place = async () => {
     setBusy(true)
     try {
-      const o = await api2.paperBuy(symbol, source)
+      const o = await api2.paperBuy(symbol, source, '', onlyStale)
       setMsg(o.status === 'pending' ? `Queued: about ${o.preview.est_qty} shares at the next open (order ${o.id}).` : `Rejected: ${o.reason}`)
       setPv(null)
       onDone?.()
@@ -75,7 +78,7 @@ export function PaperBuyButton({ symbol, source, onDone }: { symbol: string; sou
             {pv.size_mode === 'risk' ? ` (sized to risk ${((pv.risk_per_trade_pct ?? 0) * 100).toFixed(1)}% of equity)` : ' (equal-weight sizing)'}, more if it gaps down.</>}</p>
       )}
       <div className="flex gap-2">
-        <Button label={pv.ok ? 'Queue paper buy' : 'Blocked by the rules'} size="sm" variant="primary" isDisabled={!pv.ok || busy} onClick={place} />
+        <Button label={pv.ok ? 'Queue paper buy' : onlyStale ? 'Buy anyway' : 'Blocked by the rules'} size="sm" variant="primary" isDisabled={(!pv.ok && !onlyStale) || busy} onClick={place} />
         <Button label="Cancel" size="sm" variant="secondary" onClick={() => setPv(null)} />
       </div>
     </div>

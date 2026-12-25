@@ -58,10 +58,11 @@ export type PaperOrder = {
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
   position_id?: string; est_qty?: number
 }
+export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number }
 export type PaperPosition = {
   id: string; symbol: string; company: string; sector: string; source: string; note: string; qty: number
   entry_date: string; entry_price: number; buy_cost: number; stop: number; target: number; days_held: number; last_close: number
-  status: 'open' | 'closed'; value?: number; unrealised?: number; unrealised_pct?: number; to_stop_pct?: number; to_target_pct?: number
+  status: 'open' | 'closed'; value?: number; hold?: PaperHold; waiting_for?: string; waiting_note?: string; recorded_late?: boolean; unrealised?: number; unrealised_pct?: number; to_stop_pct?: number; to_target_pct?: number
   sessions_left?: number; weight_pct?: number | null; exit_date?: string; exit_price?: number; exit_reason?: string; pnl?: number; pnl_pct?: number
 }
 export type DeskStats = {
@@ -170,7 +171,10 @@ export const api2 = {
   levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),
   timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
-  paperBuy: (symbol: string, source = 'manual', note = '') => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note }),
+  paperBuy: (symbol: string, source = 'manual', note = '', ignore_stale = false) => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note, ignore_stale }),
+  paperResolve: (id: string, body: { action: 'split' | 'correction'; shares_per_share?: number; ex_date?: string }) =>
+    post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/resolve`, body),
+  paperNoTrade: (id: string) => post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/no-trade`, {}),
   paperSell: (position: string, note = '') => post<PaperOrder>('/api/paper/sell', { position, note }),
   paperCancel: (id: string) => post<PaperOrder>(`/api/paper/orders/${encodeURIComponent(id)}/cancel`, {}),
   alerts: () => get<AlertsData>('/api/alerts'),

@@ -43,6 +43,14 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
                           ['Worst fall', pct(d.max_drawdown_pct)], ['Open positions', `${d.positions.length} of ${r.max_positions}`], ['Closed trades', String(d.stats.trades)],
                           ['Win rate', d.stats.trades ? pct(d.stats.win_rate_pct, 0) : '–']]} />
 
+      {d.positions.some((p) => p.hold || p.waiting_for) && (
+        <Panel title="Needs your answer" note="These stops and targets are not being checked">
+          <div className="space-y-4">
+            {d.positions.filter((p) => p.hold || p.waiting_for).map((p) => <Attention key={p.id} p={p} onDone={load} />)}
+          </div>
+        </Panel>
+      )}
+
       <StatGrid label="Paper desk summary">
         <Stat label="Equity" value={lakhs(d.equity)} large sub={`from ${lakhs(d.capital)}`} />
         <Stat label="Return" value={pct(d.total_return_pct, 2, true)} valueClass={signClass(d.total_return_pct)}
@@ -110,6 +118,43 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
         The desk uses the backtester's rules on end-of-day NSE data, so paper results and backtests compare like for like. It advances
         with <span className="measured">tradeos daily</span>. It never sends an order anywhere.
       </p>
+    </div>
+  )
+}
+
+function Attention({ p, onDone }: { p: PaperPosition; onDone: () => void }) {
+  const [shares, setShares] = useState('')
+  const [exDate, setExDate] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg(null)
+    try { await fn(); onDone() } catch (e) { setMsg(String(e)) } finally { setBusy(false) }
+  }
+  const h = p.hold
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="font-medium">{p.symbol} {h ? 'is on hold' : `has no price for ${fmtDate(p.waiting_for)}`}</div>
+      {h ? (
+        <>
+          <p>The stored close for {fmtDate(h.price_date)} changed from {h.recorded_close.toFixed(2)} to {h.stored_close.toFixed(2)}.
+            With nothing adjusted you are at {pct(h.unadjusted_pct, 1, true)}. Say what happened, and the missed days are then checked.</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <TextInput label="New shares per old share" value={shares} onChange={setShares} placeholder="2 for a 1:1 bonus" width={200} size="sm" />
+            <TextInput label="Ex-date" value={exDate} onChange={setExDate} placeholder="YYYY-MM-DD" width={140} size="sm" />
+            <Button label="Confirm split or bonus" size="sm" variant="primary" isDisabled={busy || !(Number(shares) > 0) || !exDate}
+                    onClick={() => run(() => api2.paperResolve(p.id, { action: 'split', shares_per_share: Number(shares), ex_date: exDate.trim() }))} />
+            <Button label="It was a price correction" size="sm" variant="secondary" isDisabled={busy}
+                    onClick={() => run(() => api2.paperResolve(p.id, { action: 'correction' }))} />
+          </div>
+        </>
+      ) : (
+        <>
+          <p>{p.waiting_note ?? 'Fetch prices again.'} If the stock did not trade that day, say so and the checks continue.</p>
+          <Button label="It did not trade" size="sm" variant="secondary" isDisabled={busy} onClick={() => run(() => api2.paperNoTrade(p.id))} />
+        </>
+      )}
+      {msg && <p className="is-bad">{msg}</p>}
     </div>
   )
 }
