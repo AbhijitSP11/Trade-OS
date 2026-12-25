@@ -18,7 +18,7 @@ EVENINGS = 20           # phase P1 is done after this many evenings in a row
 YEAR = 250
 
 
-def _evenings(st: Settings, cal: sessions.Sessions, missing: set[str], partial: set[str], now: datetime) -> dict:
+def _evenings(st: Settings, cal: sessions.Sessions, missing: set[str], partial: set[str], last: str, now: datetime) -> dict:
     """The newest sessions, and whether a price run finished before the next session opened and the day is whole."""
     runs = []
     for p in (Store(st.data_dir).data_dir / "logs").glob("eod-*.json"):
@@ -30,7 +30,7 @@ def _evenings(st: Settings, cal: sessions.Sessions, missing: set[str], partial: 
     days, d = [], cal.last_closed(now)
     while len(days) < EVENINGS:
         after, before = datetime.combine(d, sessions.MARKET_CLOSE, sessions.IST), datetime.combine(cal.next(d), sessions.MARKET_OPEN, sessions.IST)
-        days.append({"date": str(d), "ran": any(after <= r < before for r in runs), "whole": str(d) not in missing | partial})
+        days.append({"date": str(d), "ran": any(after <= r < before for r in runs), "whole": str(d) <= last and str(d) not in missing | partial})      # `missing` ends at the newest price
         d = cal.previous(d)
     streak = next((i for i, x in enumerate(days) if not (x["ran"] and x["whole"])), len(days))
     return {"streak": streak, "needed": EVENINGS, "ran": sum(x["ran"] for x in days), "days": days}
@@ -86,7 +86,7 @@ def build(st: Settings, now: datetime | None = None) -> dict:
         "stocks_with_holes": int((holes > 0).sum()), "holes": int(holes.sum()),
         "checked": len(v), "unverified_pct": round(100 * (1 - n_v / len(v)), 1) if len(v) else None,
         "stopped": len(gone), "stopped_pct": round(100 * len(gone) / len(per), 1), "index": index, "years": years,
-        "evenings": _evenings(st, cal, set(missing), set(partial), now),
+        "evenings": _evenings(st, cal, set(missing), set(partial), str(last.date()), now),
     }
 
 

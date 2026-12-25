@@ -79,5 +79,15 @@ def test_evenings_count_only_finished_runs_on_whole_days(st):  # noqa: F811
     assert x()["streak"] == 2                           # the run finished, but the day is only half there
 
 
+def test_sessions_after_the_newest_price_are_not_whole(st):  # noqa: F811
+    """A run that finished without fetching anything new must not count as a good evening."""
+    fill(st)
+    later = [str(d) for d in sessions.load(st).between("2025-02-17", "2025-02-19")]
+    for d in DAYS[-20:] + later:
+        run_log(st, d)
+    x = report.build(st, datetime(2025, 2, 19, 22, 0, tzinfo=sessions.IST))["evenings"]
+    assert x["streak"] == 0 and [d["whole"] for d in x["days"][:4]] == [False, False, False, True]
+
+
 def test_no_prices_is_said(st):  # noqa: F811
     assert report.lines(report.build(st, NOW)) == ["No prices are stored."]
