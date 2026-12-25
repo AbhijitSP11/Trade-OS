@@ -28,6 +28,7 @@ import pandas as pd
 from ..config import Settings
 from . import upstox
 from .store import Store
+from ..files import write_text
 
 log = logging.getLogger(__name__)
 
@@ -64,16 +65,7 @@ def targets(st: Settings, store: Store, tracked: list[str] | None) -> list[str]:
 
 def replace_symbol(store: Store, name: str, symbol: str, df: pd.DataFrame) -> int:
     """Drop every stored row of one symbol from a partitioned table, then write df for it."""
-    d = store.store / name
-    for path in sorted(d.glob("*.parquet")) if d.exists() else []:
-        old = pd.read_parquet(path)
-        if (old["symbol"] == symbol).any():
-            old = old[old["symbol"] != symbol]
-            if old.empty:
-                path.unlink()
-            else:
-                old.reset_index(drop=True).to_parquet(path, index=False)
-    return store.upsert_partitioned(name, df, ["symbol", "date"])
+    return store.replace_symbol(name, symbol, df)
 
 
 def _matches(stored: pd.DataFrame, new: pd.DataFrame) -> bool:
@@ -122,7 +114,7 @@ def fetch_eod(st: Settings, store: Store, symbols: list[str], start: date, end: 
                 continue
             df, whole = candles_frame(sym, candles), True
             readjusted.append(sym)
-        (raw / f"{sym.replace('/', '_')}_{end:%Y%m%d}.json").write_text(
+        write_text((raw / f"{sym.replace('/', '_')}_{end:%Y%m%d}.json"), 
             json.dumps({"symbol": sym, "isin": isin, "from": str(lo), "to": str(end), "candles": candles}))
         if df.empty:
             continue

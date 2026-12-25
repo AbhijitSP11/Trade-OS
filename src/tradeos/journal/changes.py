@@ -20,6 +20,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import guarded
 
 CARDS = "patterns"
 CHANGES = ("rise_pct", "fall_pct", "rise_by", "fall_by", "flip_true", "flip_false", "above", "below")
@@ -143,6 +144,7 @@ def _check_card(raw: dict) -> dict:
             "from_event": str(raw.get("from_event", "")), "proven": False}
 
 
+@guarded('cards')
 def add_card(st: Settings, raw: dict) -> dict:
     card = _check_card(raw)
     store = Store(st.data_dir)

@@ -1,0 +1,142 @@
+"""Crash-safe file writes, and one writer at a time across processes.
+
+A write goes to a temporary file next to the target, is flushed to disk and then swapped in, so a
+reader or a crash sees the old file or the new one, never half of one. A lock is an operating
+system file lock, so it is released if the process dies and cannot go stale.
+"""
+from __future__ import annotations
+
+import contextlib
+import functools
+import os
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+LOCK_TIMEOUT = 600.0
+_REPLACE_WAITS = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0)  # Windows refuses while another program has the file open
+
+
+class LockTimeout(RuntimeError):
+    pass
+
+
+def _replace(src: Path, dst: Path) -> None:
+    for wait in _REPLACE_WAITS:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(src, dst)
+
+
+def atomic_write(path: Path, write: Callable[[Path], object]) -> Path:
+    """Call write(temporary_path), then swap the result in as `path`."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        write(tmp)
+        with open(tmp, "rb+") as fh:
+            os.fsync(fh.fileno())
+        _replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
+
+
+def write_text(path: Path, text: str, encoding: str | None = None) -> Path:
+    return atomic_write(path, lambda tmp: tmp.write_text(text, encoding=encoding))
+
+
+def write_bytes(path: Path, data: bytes) -> Path:
+    return atomic_write(path, lambda tmp: tmp.write_bytes(data))
+
+
+# ---- locks ---------------------------------------------------------------------------------
+
+try:  # Windows
+    import msvcrt
+
+    def _try_lock(fh) -> bool:
+        fh.seek(0)
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+
+    def _unlock(fh) -> None:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+except ImportError:  # Linux, macOS
+    import fcntl
+
+    def _try_lock(fh) -> bool:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def _unlock(fh) -> None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+class _Held:
+    def __init__(self) -> None:
+        self.threads = threading.RLock()
+        self.depth = 0
+        self.fh = None
+
+
+_held: dict[Path, _Held] = {}
+_held_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def locked(data_dir: Path, name: str, timeout: float | None = None):
+    """Hold the named lock for this data folder. Safe to take again while already holding it."""
+    path = Path(data_dir).resolve() / "locks" / f"{name}.lock"
+    timeout = LOCK_TIMEOUT if timeout is None else timeout
+    with _held_guard:
+        held = _held.setdefault(path, _Held())
+    busy = f"Trade OS is busy: another run is writing ({name}). Wait for it to finish and try again."
+    start = time.monotonic()
+    if not held.threads.acquire(timeout=timeout):
+        raise LockTimeout(busy)
+    try:
+        if held.depth == 0:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(path, "a+b")
+            while not _try_lock(fh):
+                if time.monotonic() - start >= timeout:
+                    fh.close()
+                    raise LockTimeout(busy)
+                time.sleep(0.05)
+            held.fh = fh
+        held.depth += 1
+        try:
+            yield
+        finally:
+            held.depth -= 1
+            if held.depth == 0:
+                _unlock(held.fh)
+                held.fh.close()
+                held.fh = None
+    finally:
+        held.threads.release()
+
+
+def guarded(name: str):
+    """Decorator for functions whose first argument is Settings: run them holding the named lock."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(st, *args, **kwargs):
+            with locked(st.data_dir, name):
+                return fn(st, *args, **kwargs)
+        return inner
+    return deco

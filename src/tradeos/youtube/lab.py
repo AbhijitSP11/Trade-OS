@@ -30,6 +30,7 @@ from ..config import Settings
 from ..data.store import Store
 from ..screener.custom import FIELDS as SCREEN_FIELDS, TODAY_ONLY
 from ..screener.indicators import crossed_above, macd, rsi, sma
+from ..files import write_text
 
 # The screen fields that can be computed for every past day from prices alone. Support/resistance
 # fields are today-only (swing search per day would be slow), so the lab leaves them out.
@@ -182,7 +183,7 @@ def save_rules(st: Settings, sid: str, raw: dict, drafted_by: str = "you") -> di
     doc = {**rules, "id": sid, "name": h["name"], "rules_text": h["rules_text"], "video_id": h["video_id"],
            "drafted_by": drafted_by if drafted_by != "you" or not old else old.get("drafted_by", "you"),
            "edited_by_you": drafted_by == "you", "updated": _now()}
-    (_rules_dir(st) / f"{sid}.json").write_text(json.dumps(doc, indent=1))
+    write_text((_rules_dir(st) / f"{sid}.json"), json.dumps(doc, indent=1))
     return doc
 
 
@@ -419,7 +420,7 @@ def run_test(st: Settings, sid: str, start: str = "2017-01-01", end: str | None 
            "walk_forward": {"windows": [{"test": w["test"], "return_pct": w["test_return_pct"], "trades": w["test_trades"]}
                                         for w in wf["windows"]], "oos": wf["oos"]},
            "verdict": verdict, "why": why, "today": todays_picks(sig)}
-    (_tests_dir(st) / f"{sid}.json").write_text(json.dumps(out, indent=1, default=str))
+    write_text((_tests_dir(st) / f"{sid}.json"), json.dumps(out, indent=1, default=str))
     return out
 
 

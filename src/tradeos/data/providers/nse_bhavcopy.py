@@ -17,6 +17,7 @@ import requests
 
 from ..nse import NseSession, parse_bhavcopy_full
 from .base import MarketDataProvider, ProviderInfo, empty_bars
+from ...files import write_text
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class NSEBhavcopyProvider(MarketDataProvider):
             # NSE sometimes answers with an HTML block page instead of the CSV.
             raise requests.HTTPError(f"NSE returned something that is not a bhavcopy for {day}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        write_text(path, text)
         return text
 
     def daily_bars(self, symbols: list[str] | None, start: date, end: date,

@@ -32,6 +32,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -443,6 +444,7 @@ def sync(st: Settings, symbols: list[str] | None = None, limit: int | None = Non
     return {"fetched": [s.symbol for s in snaps], "errors": errors, "no_isin": missing}
 
 
+@guarded('fundamentals')
 def update_facts(st: Settings, files: list[Path] | None = None, today: date | None = None) -> pd.DataFrame:
     """Merge saved files into the facts table and rebuild rows for the stocks they cover.
     files=None re-reads every saved file (tradeos upstox-fund --rebuild)."""

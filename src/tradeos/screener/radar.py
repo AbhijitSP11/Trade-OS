@@ -16,6 +16,7 @@ import pandas as pd
 from ..config import Settings
 from ..data.bars import rebase_factor
 from ..data.store import Store
+from ..files import atomic_write
 
 MIN_TRADED_CR = 10.0     # same liquidity floor as the screener presets
 EXPIRE_SESSIONS = 5      # a setup that does not trigger within this many sessions expires
@@ -113,7 +114,7 @@ def _dir(store: Store):
 def save(store: Store, setups: pd.DataFrame) -> None:
     if setups.empty:
         return
-    setups.to_parquet(_dir(store) / f"{setups['date'].iloc[0]}.parquet", index=False)
+    atomic_write(_dir(store) / f"{setups['date'].iloc[0]}.parquet", lambda tmp: setups.to_parquet(tmp, index=False))
 
 
 def saved_dates(store: Store) -> list[str]:

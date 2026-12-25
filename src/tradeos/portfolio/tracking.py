@@ -40,6 +40,8 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import write_text
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +78,7 @@ def tracked(st: Settings) -> dict[str, dict]:
         return {}
 
 
+@guarded('tracked')
 def set_tracking(st: Settings, symbol: str, on: bool, isin: str | None = None, name: str | None = None,
                  today: date | None = None) -> dict[str, dict]:
     store = Store(st.data_dir)
@@ -96,7 +99,7 @@ def set_tracking(st: Settings, symbol: str, on: bool, isin: str | None = None, n
         stocks.pop(sym, None)
     p = _track_path(store)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"stocks": stocks}, indent=2))
+    write_text(p, json.dumps({"stocks": stocks}, indent=2))
     return stocks
 
 
@@ -113,7 +116,7 @@ def last_run(st: Settings) -> dict:
 def _save_run(st: Settings, info: dict) -> None:
     p = Store(st.data_dir).store / RUN_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(info, indent=2, default=str))
+    write_text(p, json.dumps(info, indent=2, default=str))
 
 
 def due(st: Settings, now: datetime | None = None) -> tuple[bool, str]:
@@ -215,6 +218,7 @@ def _holdings(st: Settings) -> dict[str, dict]:
 _run_lock = threading.Lock()
 
 
+@guarded('market')
 def run(st: Settings, now: datetime | None = None, client=None, history_client=None, force: bool = False,
         echo=print) -> dict:
     """Record today's close for every tracked stock. Returns what happened (also saved as the last run).

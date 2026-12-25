@@ -38,6 +38,7 @@ import pandas as pd
 from ..config import Settings
 from ..data.store import Store
 from .sectors import FOLLOW, WINDOW, Z, zscores
+from ..files import write_text
 
 DEFAULTS = {
     "min_events": 20, "min_hit_pct": 55.0, "min_avg_pct": 0.3,
@@ -253,9 +254,7 @@ def record(st: Settings, alerts: list[dict], ex: pd.DataFrame) -> list[dict]:
         got = float(ex[r["follower"]].reindex(after[:FOLLOW]).sum())
         r["outcome_pct"] = got
         r["hit"] = bool(got > 0) if r["expect"] == "up" else bool(got < 0)
-    tmp = _log_path(st).with_suffix(".tmp")
-    tmp.write_text(json.dumps(log, indent=1))
-    tmp.replace(_log_path(st))
+    write_text(_log_path(st), json.dumps(log, indent=1))
     return log
 
 

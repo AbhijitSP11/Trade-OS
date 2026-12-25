@@ -28,6 +28,7 @@ from ..data.bars import adjusted_bars, company_of, sector_of
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit
 from ..screener.indicators import rsi, sma
+from ..files import write_text
 
 SHOW_BARS = 250           # bars on screen
 MIN_HISTORY = 260         # bars needed before the start day
@@ -51,9 +52,7 @@ def _load(st: Settings) -> list[dict]:
 
 def _save(st: Settings, hands: list[dict]) -> None:
     p = _path(st)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(hands, indent=1, default=str))
-    tmp.replace(p)
+    write_text(p, json.dumps(hands, indent=1, default=str))
 
 
 def _risk(st: Settings) -> RiskConfig:

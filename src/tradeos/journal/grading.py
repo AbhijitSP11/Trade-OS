@@ -26,6 +26,7 @@ from ..data.bars import rebase_factor
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .store import HORIZONS, signals
+from ..files import guarded
 
 TABLE = "grades"
 DAILY = "watchlist_daily"
@@ -126,6 +127,7 @@ def _grade(st: Settings, sigs: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+@guarded('journal')
 def grade_all(st: Settings) -> pd.DataFrame:
     """Grade every signal in the journal and save the table. Returns it."""
     df = _grade(st, signals(st))

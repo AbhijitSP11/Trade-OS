@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..files import atomic_write, locked
+
 OHLCV_COLS = ["date", "open", "high", "low", "close", "volume"]
 
 
@@ -25,11 +27,12 @@ class Store:
     def write_ohlcv(self, symbol: str, df: pd.DataFrame, merge: bool = True) -> pd.DataFrame:
         df = normalise_ohlcv(df)
         path = self.ohlcv_path(symbol)
-        if merge and path.exists():
-            old = pd.read_parquet(path)
-            df = pd.concat([old, df]).drop_duplicates("date", keep="last")
-        df = df.sort_values("date").reset_index(drop=True)
-        df.to_parquet(path, index=False)
+        with locked(self.data_dir, f"ohlcv-{path.stem}"):
+            if merge and path.exists():
+                old = pd.read_parquet(path)
+                df = pd.concat([old, df]).drop_duplicates("date", keep="last")
+            df = df.sort_values("date").reset_index(drop=True)
+            _write_parquet(df, path)
         return df
 
     def read_ohlcv(self, symbol: str) -> pd.DataFrame | None:
@@ -50,7 +53,8 @@ class Store:
     # ---- generic tables ---------------------------------------------------
     def write_table(self, name: str, df: pd.DataFrame) -> Path:
         path = self.store / f"{name}.parquet"
-        df.to_parquet(path, index=False)
+        with locked(self.data_dir, f"table-{name}"):
+            _write_parquet(df, path)
         return path
 
     def read_table(self, name: str) -> pd.DataFrame | None:
@@ -58,11 +62,12 @@ class Store:
         return pd.read_parquet(path) if path.exists() else None
 
     def append_table(self, name: str, df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-        old = self.read_table(name)
-        if old is not None:
-            df = pd.concat([old, df]).drop_duplicates(keys, keep="last")
-        df = df.reset_index(drop=True)
-        self.write_table(name, df)
+        with locked(self.data_dir, f"table-{name}"):
+            old = self.read_table(name)
+            if old is not None:
+                df = pd.concat([old, df]).drop_duplicates(keys, keep="last")
+            df = df.reset_index(drop=True)
+            self.write_table(name, df)
         return df
 
 
@@ -78,25 +83,57 @@ class Store:
         df[date_col] = pd.to_datetime(df[date_col]).dt.normalize()
         d = self._part_dir(name)
         d.mkdir(parents=True, exist_ok=True)
-        for year, part in df.groupby(df[date_col].dt.year):
-            path = d / f"{year}.parquet"
-            if path.exists():
-                old = pd.read_parquet(path)
-                part = pd.concat([old, part], ignore_index=True)
-            part = part.drop_duplicates(keys, keep="last").sort_values(keys).reset_index(drop=True)
-            part.to_parquet(path, index=False)
+        with locked(self.data_dir, f"part-{name}"):
+            for year, part in df.groupby(df[date_col].dt.year):
+                path = d / f"{year}.parquet"
+                if path.exists():
+                    old = pd.read_parquet(path)
+                    part = pd.concat([old, part], ignore_index=True)
+                part = part.drop_duplicates(keys, keep="last").sort_values(keys).reset_index(drop=True)
+                _write_parquet(part, path)
         return len(df)
 
     def write_partitioned(self, name: str, df: pd.DataFrame, date_col: str = "date") -> None:
-        """Replace the whole partitioned table with df."""
+        """Replace the whole partitioned table with df. New files go in before old ones are removed."""
         d = self._part_dir(name)
         d.mkdir(parents=True, exist_ok=True)
-        for old in d.glob("*.parquet"):
-            old.unlink()
-        if df is None or df.empty:
-            return
-        for year, part in df.groupby(pd.to_datetime(df[date_col]).dt.year):
-            part.reset_index(drop=True).to_parquet(d / f"{year}.parquet", index=False)
+        with locked(self.data_dir, f"part-{name}"):
+            written = set()
+            if df is not None and not df.empty:
+                for year, part in df.groupby(pd.to_datetime(df[date_col]).dt.year):
+                    path = d / f"{year}.parquet"
+                    _write_parquet(part.reset_index(drop=True), path)
+                    written.add(path)
+            for old in d.glob("*.parquet"):
+                if old not in written:
+                    old.unlink()
+
+    def replace_symbol(self, name: str, symbol: str, df: pd.DataFrame, date_col: str = "date") -> int:
+        """Swap every stored row of one symbol for df. Each year file changes in a single write, so an
+        interrupted run never leaves the stock without its history."""
+        d = self._part_dir(name)
+        d.mkdir(parents=True, exist_ok=True)
+        new = df.copy()
+        new[date_col] = pd.to_datetime(new[date_col]).dt.normalize()
+        keys = ["symbol", date_col]
+        with locked(self.data_dir, f"part-{name}"):
+            years = {int(p.stem) for p in d.glob("*.parquet")} | set(new[date_col].dt.year)
+            for year in sorted(years):
+                path = d / f"{year}.parquet"
+                old = pd.read_parquet(path) if path.exists() else None
+                add = new[new[date_col].dt.year == year]
+                if old is None:
+                    part = add
+                elif add.empty and not (old["symbol"] == symbol).any():
+                    continue
+                else:
+                    part = pd.concat([old[old["symbol"] != symbol], add], ignore_index=True)
+                if part.empty:
+                    path.unlink(missing_ok=True)
+                    continue
+                part = part.drop_duplicates(keys, keep="last").sort_values(keys).reset_index(drop=True)
+                _write_parquet(part, path)
+        return len(new)
 
     def read_partitioned(self, name: str, symbols: list[str] | None = None,
                          start=None, end=None, columns: list[str] | None = None) -> pd.DataFrame:
@@ -117,6 +154,10 @@ class Store:
             if end is not None:
                 df = df[df["date"] <= pd.Timestamp(end)]
         return df.reset_index(drop=True)
+
+
+def _write_parquet(df: pd.DataFrame, path: Path) -> None:
+    atomic_write(path, lambda tmp: df.to_parquet(tmp, index=False))
 
 
 def normalise_ohlcv(df: pd.DataFrame) -> pd.DataFrame:

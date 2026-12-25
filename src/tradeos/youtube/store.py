@@ -21,6 +21,7 @@ from ..config import Settings
 from ..data.store import Store
 from . import sources
 from .extract import PROMPT, clean
+from ..files import atomic_write, write_text
 
 DEFAULTS = {"enable": True, "gemini_model": "gemini-3.8-flash", "max_videos_per_run": 5,
             "max_minutes_per_video": 90, "max_minutes_per_day": 300, "lookback_videos": 10,
@@ -405,7 +406,7 @@ def set_alias(st: Settings, name: str, symbol: str) -> None:
     p = Store(st.data_dir).manual / "youtube_aliases.csv"
     a = pd.read_csv(p) if p.exists() else pd.DataFrame(columns=["name", "symbol"])
     a = a[a["name"].astype(str).str.upper() != name.upper()]
-    pd.concat([a, pd.DataFrame([{"name": name, "symbol": symbol.upper()}])]).to_csv(p, index=False)
+    atomic_write(p, lambda tmp: pd.concat([a, pd.DataFrame([{"name": name, "symbol": symbol.upper()}])]).to_csv(tmp, index=False))
 
 
 def match_symbol(st: Settings, company: str, nse_symbol: str, idx: pd.DataFrame | None = None) -> tuple[str | None, str]:
@@ -548,7 +549,7 @@ def process(st: Settings, limit: int | None = None, http=None, log=None, progres
         channel_title = have or ex["channel"] or None
         ydir = store.store / "youtube"
         ydir.mkdir(exist_ok=True)
-        (ydir / f"{vid}.json").write_text(json.dumps({**ex, "video_id": vid, "url": v["url"],
+        write_text((ydir / f"{vid}.json"), json.dumps({**ex, "video_id": vid, "url": v["url"],
                                                       "title": v["title"], "channel_title": channel_title,
                                                       "published": v["published"], "model": cfg["gemini_model"],
                                                       "usage": usage}, indent=1))

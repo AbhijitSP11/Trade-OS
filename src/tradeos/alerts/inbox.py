@@ -35,6 +35,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import write_text
 
 KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
@@ -64,9 +65,7 @@ def _read(path: Path, default):
 
 
 def _write(path: Path, obj) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, indent=1, default=str))
-    tmp.replace(path)
+    write_text(path, json.dumps(obj, indent=1, default=str))
 
 
 def settings(st: Settings) -> dict:

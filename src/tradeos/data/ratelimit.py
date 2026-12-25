@@ -11,6 +11,7 @@ import time
 from collections import deque
 from datetime import date
 from pathlib import Path
+from ..files import write_text
 
 
 class DailyLimitReached(RuntimeError):
@@ -51,7 +52,7 @@ class RateLimiter:
     def _save_state(self) -> None:
         if self.state_file:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
-            self.state_file.write_text(json.dumps({"day": self._day, "count": self._day_count}))
+            write_text(self.state_file, json.dumps({"day": self._day, "count": self._day_count}))
 
     @property
     def used_today(self) -> int:

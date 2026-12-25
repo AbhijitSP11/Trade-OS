@@ -16,6 +16,7 @@ from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
 from .data.universe import parse_constituents
+from .files import write_text
 
 log = logging.getLogger("tradeos")
 
@@ -66,7 +67,7 @@ def cmd_import_constituents(st: Settings, args) -> None:
     store = _store(st)
     text = Path(args.file).read_text()
     df = parse_constituents(text)
-    (store.manual / CONSTITUENTS_FILE).write_text(text)
+    write_text((store.manual / CONSTITUENTS_FILE), text)
     print(f"imported {len(df)} constituents, {df['industry'].nunique()} industries")
 
 
@@ -133,7 +134,7 @@ def cmd_nse_masters(st: Settings, args) -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"{name}: download failed ({e}). Save {url} in a browser and pass it with --file.")
                 continue
-        (raw / f"{name}-{date.today():%Y%m%d}.csv").write_text(text)
+        write_text((raw / f"{name}-{date.today():%Y%m%d}.csv"), text)
         try:
             df = parse(text)
         except Exception as e:  # noqa: BLE001

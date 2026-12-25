@@ -21,6 +21,7 @@ from ..config import Settings
 from ..data.store import Store
 from .rulebook import Rulebook, load_rulebook
 from .scoring import params_of, score_all, scoring_frame
+from ..files import guarded
 
 TABLE, DAILY, SNAPSHOTS = "watchlist", "watchlist_daily", "snapshots"
 COLUMNS = ["entry_id", "symbol", "source", "added_date", "added_price", "added_rulebook", "status",
@@ -43,6 +44,7 @@ def _new_entry(symbol: str, source: str, date: str, price, rb: Rulebook, note: s
             "last_seen": None, "archived_date": None, "archived_reason": None, "note": note}
 
 
+@guarded('watchlist')
 def update_watchlist(st: Settings, rb: Rulebook | None = None, screen: pd.DataFrame | None = None) -> dict:
     """Score everything, add new passes, track active entries, archive persistent failures."""
     rb = rb or load_rulebook(st)
@@ -119,6 +121,7 @@ def _record_day(st: Settings, store: Store, date: str, watched: pd.DataFrame, sc
         store.upsert_partitioned(SNAPSHOTS, snaps, ["date", "symbol"])
 
 
+@guarded('watchlist')
 def add_manual(st: Settings, symbol: str, note: str = "") -> dict:
     """Put a stock on the list by hand. It is tracked like the others but never auto-archived."""
     symbol = symbol.strip().upper()
@@ -142,6 +145,7 @@ def add_manual(st: Settings, symbol: str, note: str = "") -> dict:
     return entry
 
 
+@guarded('watchlist')
 def drop(st: Settings, symbol: str, reason: str = "Removed by you") -> bool:
     store = Store(st.data_dir)
     wl = _read(store)

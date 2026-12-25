@@ -18,6 +18,7 @@ from .indicators import crossed_above, days_since, macd, rsi, sma
 from .extra import add_relative_strength, extra_fields
 from .levels import level_fields
 from .more import add_fundamentals, candle_fields, delivery_fields, weekly_fields
+from ..files import atomic_write, write_text
 
 LOOKBACK_CALENDAR_DAYS = 1900     # 5 years: 3y/5y returns and the stored all-time high (indicators use the last 500 bars)
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
@@ -299,6 +300,6 @@ def cached_screen(st: Settings, force: bool = False) -> pd.DataFrame:
         return pd.read_parquet(path).replace({np.nan: None})
     df = run_screen(st)
     if not df.empty:
-        df.to_parquet(path, index=False)
-        meta.write_text(stamp)
+        atomic_write(path, lambda tmp: df.to_parquet(tmp, index=False))
+        write_text(meta, stamp)
     return df

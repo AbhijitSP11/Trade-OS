@@ -23,6 +23,7 @@ from ..config import Settings
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .statement import Statement
+from ..files import atomic_write, write_bytes, write_text
 
 OVERRIDES_FILE = "portfolio_symbols.csv"
 STOP_REFERENCE = 0.07      # same 7% as the swing stop rule, shown for reference only
@@ -78,15 +79,15 @@ def save_statement(st: Settings, stmt: Statement, raw: bytes, filename: str) -> 
     raw_dir = store.raw / "portfolio"
     raw_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(filename).name)[-80:]
-    (raw_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{safe}").write_bytes(raw)
+    write_bytes((raw_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{safe}"), raw)
     h = match_symbols(stmt.holdings, store)
     h["as_of"] = pd.Timestamp(stmt.as_of)
     path = _dir(store) / f"{stmt.as_of:%Y-%m-%d}.parquet"
     replaced = path.exists()
-    h.to_parquet(path, index=False)
+    atomic_write(path, lambda tmp: h.to_parquet(tmp, index=False))
     meta = {"as_of": str(stmt.as_of), "summary": stmt.summary, "warnings": stmt.warnings, "file": filename,
             "uploaded": datetime.now().isoformat(timespec="seconds")}
-    (_dir(store) / f"{stmt.as_of:%Y-%m-%d}.json").write_text(json.dumps(meta, indent=2))
+    write_text((_dir(store) / f"{stmt.as_of:%Y-%m-%d}.json"), json.dumps(meta, indent=2))
     return {"as_of": str(stmt.as_of), "holdings": int(len(h)), "replaced": replaced,
             "unmatched": h.loc[h["symbol"].isna(), "name"].tolist(), "warnings": stmt.warnings}
 
@@ -307,5 +308,5 @@ def write_daily_report(st: Settings, rep: dict) -> Path:
     for _, r in rep["holdings"].sort_values("value", ascending=False).iterrows():
         lines.append(f"| {r['symbol'] or r['name']} | {r['weight_pct']:.1f}% | {fmt(r['pnl_pct'])} | {fmt(r.get('ret_1m'))} "
                      f"| {fmt(r.get('ret_1y'))} | {r['trend']} | {'; '.join(r['flags']) or '–'} |")
-    (out / f"{stamp}.md").write_text("\n".join(lines) + "\n")
+    write_text((out / f"{stamp}.md"), "\n".join(lines) + "\n")
     return out / f"{stamp}.md"

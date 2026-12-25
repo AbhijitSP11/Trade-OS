@@ -110,6 +110,7 @@ FIELDS.update({k: ("num", f"{v} (company numbers)") for k, v in _fund_labels().i
 OPS = (">=", "<=", "==", ">", "<", "crosses_above", "crosses_below")
 # Fields measured only for today (not for past days), so the YouTube strategy lab leaves them out.
 from .extra import CROSSABLE  # noqa: E402
+from ..files import write_text
 TODAY_ONLY = frozenset({
     "support", "resistance", "support_dist_pct", "resistance_dist_pct", "support_touches", "near_support",
     "near_resistance", "level_stop_pct", "sma5", "sma10", "sma100", "ema5", "ema10", "ema20", "ema50", "ema100", "ema200",
@@ -210,7 +211,7 @@ def find(st: Settings, sid: str) -> Preset | None:
 
 def save(st: Settings, raw: dict) -> Preset:
     p = check(raw)
-    (_dir(st) / f"{p.id}.json").write_text(json.dumps(to_dict(p, True), indent=2))
+    write_text((_dir(st) / f"{p.id}.json"), json.dumps(to_dict(p, True), indent=2))
     return p
 
 

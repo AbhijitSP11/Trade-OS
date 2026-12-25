@@ -19,6 +19,7 @@ from pathlib import Path
 from ..config import Settings
 from ..data.store import Store
 from . import pdftext
+from ..files import write_bytes, write_text
 
 MAX_BYTES = 80_000_000
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
@@ -58,9 +59,7 @@ def _store_dir(st: Settings, symbol: str) -> Path:
 
 def _write(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    write_text(path, json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 def docs(st: Settings, symbol: str) -> list[dict]:
@@ -119,7 +118,7 @@ def add(st: Settings, symbol: str, data: bytes, filename: str, kind: str | None 
         old = next((d for d in items if d["id"] == doc_id), None)
         d = _docs_dir(st, symbol)
         d.mkdir(parents=True, exist_ok=True)
-        (d / f"{doc_id}.pdf").write_bytes(data)
+        write_bytes((d / f"{doc_id}.pdf"), data)
         _write(_store_dir(st, symbol) / "pages" / f"{doc_id}.json", page_texts)
         meta = {
             "id": doc_id, "name": Path(filename or "document.pdf").name[:160],

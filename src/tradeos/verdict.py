@@ -29,6 +29,7 @@ import pandas as pd
 
 from .config import Settings
 from .data.store import Store
+from .files import write_text
 
 RECENT_CHART_SESSIONS = 10     # a chart pattern counts while it is this fresh
 RECENT_CANDLE_SESSIONS = 3     # a candle pattern only matters for a few days
@@ -460,7 +461,7 @@ def save_set(st: Settings, raw: dict) -> dict:
         raise RuleError("id: starter sets can't be overwritten; save under a new name")
     body = {k: s[k] for k in ("id", "label", "description", "buy_at")}
     body["rules"] = [{k: r[k] for k in ("field", "op", "value", "weight", "must", "label") if r[k] is not None} for r in s["rules"]]
-    (_dir(st) / f"{s['id']}.json").write_text(json.dumps(body, indent=2))
+    write_text((_dir(st) / f"{s['id']}.json"), json.dumps(body, indent=2))
     return {**s, "starter": False}
 
 

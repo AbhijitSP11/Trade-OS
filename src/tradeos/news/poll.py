@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import write_text
 
 log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -55,7 +56,7 @@ def last_poll(st: Settings) -> dict:
 
 
 def _save(st: Settings, info: dict) -> None:
-    (Store(st.data_dir).store / STATE).write_text(json.dumps(info, indent=1, default=str))
+    write_text((Store(st.data_dir).store / STATE), json.dumps(info, indent=1, default=str))
 
 
 def due(st: Settings, now: datetime | None = None) -> tuple[bool, str]:

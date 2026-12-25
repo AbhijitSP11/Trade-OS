@@ -32,6 +32,7 @@ from ..data.bars import adjusted_bars, company_of, rebase_factor, sector_of
 from ..data.pipeline import EOD
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
+from ..files import guarded, locked, write_text
 
 NO_BAR_GIVE_UP = 5          # a pending order for a stock that does not trade for this many sessions is rejected
 SOURCES = ("manual", "radar", "screener", "watchlist", "journal", "replay", "lookup", "youtube")
@@ -77,6 +78,7 @@ def _all_dates(st: Settings, after=None) -> list[pd.Timestamp]:
     return [pd.Timestamp(x) for x in days if after is None or pd.Timestamp(x) > pd.Timestamp(after)]
 
 
+@guarded('desk')
 def load(st: Settings, create: bool = True) -> dict:
     p = _path(st)
     if p.exists():
@@ -97,12 +99,18 @@ def load(st: Settings, create: bool = True) -> dict:
 
 
 def save(st: Settings, led: dict) -> None:
+    """Write the ledger. A copy that was read before someone else saved is refused, so no order or
+    fill is silently lost."""
     p = _path(st)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(led, indent=1, default=str))
-    tmp.replace(p)
+    with locked(st.data_dir, "desk"):
+        stored = int(json.loads(p.read_text()).get("revision", 0)) if p.exists() else 0
+        if p.exists() and stored != int(led.get("revision", 0)):
+            raise DeskError("The paper desk changed while this was running. Nothing was saved; please try again.")
+        led["revision"] = stored + 1
+        write_text(p, json.dumps(led, indent=1, default=str))
 
 
+@guarded('desk')
 def reset(st: Settings) -> Path | None:
     """Start a fresh desk. The old ledger is kept next to it with a timestamp, never deleted."""
     p = _path(st)
@@ -202,6 +210,7 @@ def preview_buy(st: Settings, symbol: str, led: dict | None = None) -> dict:
     return est
 
 
+@guarded('desk')
 def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "") -> dict:
     """Queue a paper buy for the next session's open. A failed gate records a rejected order."""
     led = update(st)["ledger"]
@@ -216,6 +225,7 @@ def place_buy(st: Settings, symbol: str, source: str = "manual", note: str = "")
     return {**order, "preview": pv}
 
 
+@guarded('desk')
 def place_sell(st: Settings, position_id: str, note: str = "") -> dict:
     led = update(st)["ledger"]
     pos = next((p for p in _open(led) if p["id"] == position_id or p["symbol"] == position_id.upper()), None)
@@ -231,6 +241,7 @@ def place_sell(st: Settings, position_id: str, note: str = "") -> dict:
     return order
 
 
+@guarded('desk')
 def cancel(st: Settings, order_id: str) -> dict:
     led = load(st)
     o = next((o for o in _pending(led) if o["id"] == order_id), None)
@@ -280,6 +291,7 @@ def _rebase(st: Settings, led: dict) -> bool:
 
 # ---- the daily step -----------------------------------------------------------------------
 
+@guarded('desk')
 def update(st: Settings) -> dict:
     """Walk every stored session after the last processed one: fill orders, check exits, mark to market."""
     led = load(st)

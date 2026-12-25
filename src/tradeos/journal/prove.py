@@ -30,6 +30,7 @@ from ..config import Settings
 from ..data.store import Store
 from ..screener.engine import snapshots_at
 from .changes import CARDS, PatternError, _holds, cards
+from ..files import guarded
 
 FORWARD = {"20d": 20, "63d": 63}
 MIN_MATCHES = 30
@@ -205,6 +206,7 @@ def prove(st: Settings, card_id: str, start: str = "2016-01-01", end: str | None
     return res
 
 
+@guarded('cards')
 def _save_proof(st: Settings, card_id: str, res: dict) -> None:
     store = Store(st.data_dir)
     df = store.read_table(CARDS)

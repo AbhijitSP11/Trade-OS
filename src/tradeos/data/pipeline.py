@@ -30,6 +30,8 @@ from ..config import Settings
 from .providers import ProviderDisabled, build_providers
 from .store import Store
 from .validate import ValidationConfig, summarize_quality, usable_ohlcv, validate
+from ..files import write_text
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +74,7 @@ class RunLog:
     def save(self, **extra) -> Path:
         self.data.update(extra, finished=datetime.now().isoformat(timespec="seconds"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2, default=str))
+        write_text(self.path, json.dumps(self.data, indent=2, default=str))
         return self.path
 
 
@@ -82,6 +84,7 @@ def latest_log(store: Store) -> dict | None:
     return json.loads(files[-1].read_text()) if files else None
 
 
+@guarded('market')
 def run_eod(st: Settings, start: date | None = None, end: date | None = None, backfill: bool = False,
             symbols: list[str] | None = None, use_yahoo: bool = True, echo=print) -> dict:
     store = Store(st.data_dir)
@@ -183,6 +186,7 @@ def _nse_fetch(st: Settings, store: Store, providers: dict, start: date, end: da
     echo(f"  stored {written} NSE rows")
 
 
+@guarded('market')
 def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog | None = None, echo=print) -> dict:
     store = Store(st.data_dir)
     own_log = runlog is None

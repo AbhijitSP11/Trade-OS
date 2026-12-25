@@ -18,6 +18,7 @@ from __future__ import annotations
 import pandas as pd
 
 from ..config import Settings
+from ..files import write_text
 
 GATES = ("off", "weak", "caution")
 DEFAULTS = {"gate": "off", "breadth_min": 50.0, "index_sma": 200}
@@ -178,7 +179,7 @@ def test_gates(st: Settings, start: str = "2017-01-01", end: str | None = None, 
     out = {"tested_at": pd.Timestamp.now().isoformat(timespec="seconds"), "start": str(s0.date()), "end": str(e0.date()),
            "strategy": strategy, "synthetic": demo, "rows": rows, "notes": notes}
     path = Store(st.data_dir).store / "regime_test.json"
-    path.write_text(json.dumps(out, indent=2, default=str))
+    write_text(path, json.dumps(out, indent=2, default=str))
     return out
 
 

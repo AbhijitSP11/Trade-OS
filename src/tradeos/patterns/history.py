@@ -16,6 +16,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import write_text
 
 
 @dataclass
@@ -77,5 +78,5 @@ def cached(st: Settings, name: str, key: str, build):
             pass
     from ..backtest.rulebook_test import _no_nan
     value = _no_nan(build())
-    path.write_text(json.dumps({"_key": key, "value": value}, default=str))
+    write_text(path, json.dumps({"_key": key, "value": value}, default=str))
     return value
