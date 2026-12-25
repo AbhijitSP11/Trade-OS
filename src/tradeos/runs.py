@@ -12,6 +12,7 @@ from .backtest.engine import Backtester, ExecConfig
 from .backtest.metrics import summarize, write_report
 from .backtest.strategy import ScreenConfig
 from .config import Settings
+from .data.actions import dividends_on_adjusted
 from .data.store import Store
 from .data.universe import PointInTimeUniverse, StaticUniverse, parse_changes, parse_constituents
 from .files import read_parquet, write_csv, write_text
@@ -120,9 +121,10 @@ def _real_inputs(st: Settings, universe_mode: str):
     bench = store.read_table("benchmark_tri")
     if bench is None:
         notes.append("No Nifty 50 TRI imported; no benchmark comparison.")
-    divs = store.read_table("corporate_actions")
-    if divs is None:
-        notes.append("No corporate actions imported; dividends not credited.")
+    divs = dividends_on_adjusted(st)
+    if divs.empty:
+        divs = None
+        notes.append("No dividends are recorded; none are credited.")
     return have, universe, divs, bench, notes
 
 

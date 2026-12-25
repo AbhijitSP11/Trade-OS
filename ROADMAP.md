@@ -18,7 +18,7 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P0 | 6 Honest result fixes | Built | pattern pages no longer count stocks that move together as separate proof (33 of 40 random signals used to look proven); the Explorer no longer reads results from held-back dates |
 | P0 | 15 No fills at past prices | Built | 09:00 IST cut-off; a late price fills at its own open; no buys on old prices; the desk uses Upstox prices only (rule 11), so it stays idle on the PC until Upstox is switched on |
 | P0 | 16 One accounting record | Built | every paper buy, sale and split is also written to a list that is only ever added to; the desk's own sums still run beside it until feature 20 switches over |
-| P0 | 17 Splits, bonuses, dividends once | Not started | |
+| P0 | 17 Splits, bonuses, dividends once | Built | applied without asking only when NSE's or Upstox's list and the prices agree; otherwise held or flagged. Portfolio, tracking, watchlist, price alerts, journal and backtest dividends all use the same list. No list has been downloaded on the PC yet |
 | P0 | 18 Renamed/suspended/delisted | Not started | |
 | P0 | 19 Rights/mergers/demergers | Not started | |
 | P0 | 20 Shadow reconciliation | Not started | |

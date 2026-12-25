@@ -19,7 +19,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..accounting.portfolio import since_statement
 from ..config import Settings
+from ..data.actions import recorded
+from ..data.bars import adjusted_bars
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .statement import Statement
@@ -207,6 +210,7 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
         c = parse_constituents(cpath.read_text())
         sectors = dict(zip(c["symbol"], c["industry"]))
     latest_market = None if bars.empty else pd.Timestamp(bars["date"].max())
+    adjusted, listed = (adjusted_bars(st, symbols=syms), recorded(st, syms)) if syms else (pd.DataFrame(), None)
 
     rows = []
     for _, r in h.iterrows():
@@ -220,12 +224,21 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
                 vsym = vsym[["date", "symbol", "status"]]
             res = research_symbol(bsym, vsym)
         qty = float(r["qty"] or 0)
+        cost = float(r["buy_value"] or 0) if r["cost_known"] else None
+        now = {"qty": qty, "dividends": 0.0, "ratio": 1.0, "notes": [], "unsure": False}
+        if res.get("has_data"):
+            mine = adjusted[adjusted["symbol"] == sym]
+            now = since_statement(sym, qty, cost, r["close"], as_of, mine, listed)
+            res["day_pct"] = _ret(mine["close"], 1)   # on one price scale, also on the evening of a split
+        if now["unsure"]:   # the old quantity at a new price would be a false loss
+            res = {**res, "last_close": r["close"] or None, "last_date": str(as_of), "day_pct": None}
+        qty = now["qty"]
         price = res.get("last_close") if res.get("has_data") else (r["close"] or None)
         live_value = qty * price if price else 0.0
-        cost = float(r["buy_value"] or 0) if r["cost_known"] else None
         row = {
             "name": r["name"], "isin": r["isin"], "symbol": sym, "match": r["match"], "sector": sectors.get(sym),
-            "qty": qty, "avg_price": r["avg_price"] if r["cost_known"] else None, "cost": cost,
+            "qty": qty, "avg_price": r["avg_price"] / now["ratio"] if r["cost_known"] and r["avg_price"] else None, "cost": cost,
+            "statement_qty": float(r["qty"] or 0), "dividends_since": now["dividends"], "notes": now["notes"],
             "statement_close": r["close"], "statement_value": r["value"],
             "price": price, "price_date": res.get("last_date") or str(as_of), "value": live_value,
             "pnl": None if cost is None else live_value - cost,
@@ -241,7 +254,7 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
     # Flags: plain facts worth a look. Not buy/sell advice.
     flags = []
     for _, r in df.iterrows():
-        f = []
+        f = list(r["notes"])
         if not isinstance(r["symbol"], str):
             f.append("Not found on NSE (delisted, suspended or BSE-only?)")
         elif not r["has_data"]:
@@ -277,7 +290,7 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
         "pnl": float(costed["value"].sum() - costed["cost"].sum()),
         "pnl_pct": float((costed["value"].sum() / costed["cost"].sum() - 1) * 100) if costed["cost"].sum() else None,
         "unknown_cost_value": float(df.loc[df["cost"].isna(), "value"].sum()),
-        "day_change": float(df["day_change"].fillna(0).sum()),
+        "day_change": float(df["day_change"].fillna(0).sum()), "dividends_since": float(df["dividends_since"].sum()),
         "holdings": int((df["qty"] > 0).sum()), "flagged": int(sum(1 for f in flags if f)),
         "market_date": None if latest_market is None else str(latest_market.date()),
     }

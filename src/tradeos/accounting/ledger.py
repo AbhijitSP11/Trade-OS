@@ -83,17 +83,26 @@ def read(st: Settings, book: str) -> list[Event]:
 
 def append(st: Settings, book: str, events: list[Event]) -> dict:
     """Add events that are not in the list yet. Returns what was added, and conflicts: events whose key
-    is already there with other content. Nothing is written when the result would not add up."""
+    is already there with other content. Nothing is written when the result would not add up.
+
+    An event that was taken back stays taken back. Only when its content is different now is it added
+    again, as key#2: that is how a wrong amount is corrected."""
     from .book import replay
     with locked(st.data_dir, "ledger"):
         have = read(st, book)
         by_key = {e.key: e for e in have}
+        gone = {e.refers_to for e in have if e.type == "reversal"}
         added, conflicts = [], []
         for e in events:
             if e.type not in TYPES or not e.key or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.day):
                 raise LedgerError(f"An event needs a known type, a key and a day: {e}")
-            old = by_key.get(e.key)
-            if old is not None:
+            old, n = by_key.get(e.key), 1
+            while f"{e.key}#{n + 1}" in by_key:
+                n += 1
+                old = by_key[f"{e.key}#{n}"]
+            if old is not None and old.id in gone and old.content() != e.content():
+                e = replace(e, key=f"{e.key}#{n + 1}")
+            elif old is not None:
                 if old.content() != e.content():
                     conflicts.append({"key": e.key, "recorded": old.content(), "now": e.content()})
                 continue

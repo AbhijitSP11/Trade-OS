@@ -22,32 +22,20 @@ from __future__ import annotations
 import pandas as pd
 
 from ..config import Settings
-from ..data.bars import rebase_factor
-from ..data.pipeline import EOD, VALIDATED
+from ..data.bars import adjusted_bars, rebase_factor
 from ..data.store import Store
 from .store import HORIZONS, signals
 from ..files import guarded
 
 TABLE = "grades"
+JUMP_DOWN, JUMP_UP = 0.90, 1.20
 DAILY = "watchlist_daily"
 RULE_CALL = {"Buy candidate": "Buy", "Watch": "Hold", "Not worth it": "Avoid"}
 
 
 def bars_since(st: Settings, symbols: list[str], start: str) -> pd.DataFrame:
     """Split-adjusted daily bars for these symbols from `start` (INVALID rows dropped)."""
-    store = Store(st.data_dir)
-    cols = ["date", "symbol", "high", "low", "close"]
-    bars = store.read_partitioned(EOD, symbols=symbols, start=start, columns=cols)
-    if bars.empty:
-        return bars
-    val = store.read_partitioned(VALIDATED, symbols=symbols, start=start, columns=["date", "symbol", "status", "split_factor"])
-    if not val.empty:
-        bars = bars.merge(val, on=["date", "symbol"], how="left")
-        bars = bars[bars["status"] != "INVALID"]
-        f = bars["split_factor"].fillna(1.0).astype(float)
-        for k in ("high", "low", "close"):
-            bars[k] = bars[k] / f
-    return bars.sort_values(["symbol", "date"]).reset_index(drop=True)
+    return adjusted_bars(st, symbols=symbols, start=start)
 
 
 def _first_hit(path: pd.DataFrame, stop: float | None, target: float | None) -> tuple[str, str | None]:
@@ -65,6 +53,11 @@ def grade_one(sig: dict, bars: pd.DataFrame, bench: pd.Series | None) -> list[di
     """Grade rows for one signal (one per horizon). bars: that symbol's bars from the signal date."""
     d0 = pd.Timestamp(sig["date"])
     after = bars[bars["date"] > d0].reset_index(drop=True)
+    if len(after) > 1 and "open" in after:
+        # a big gap on the newest day may be a split that the history shows only tomorrow: grade it then
+        gap = after["open"].iloc[-1] / after["close"].iloc[-2]
+        if gap <= JUMP_DOWN or gap >= JUMP_UP:
+            after = after.iloc[:-1]
     factor = rebase_factor(bars, d0, sig["price"])
     price = sig["price"] * factor
     stop, target = (None if sig.get(k) is None else sig[k] * factor for k in ("stop", "target"))

@@ -267,6 +267,7 @@ export type Portfolio = {
     pnl_pct: number | null
     unknown_cost_value: number
     day_change: number
+    dividends_since: number
     holdings: number
     flagged: number
     market_date: string | null

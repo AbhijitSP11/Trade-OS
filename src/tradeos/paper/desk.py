@@ -40,7 +40,8 @@ from ..accounting import desk as accounts
 from ..accounting.ledger import LedgerError
 from ..backtest.costs import CostModel
 from ..config import Settings
-from ..data import sessions
+from ..data import actions, sessions
+from ..data.actions import shares_ratio
 from ..data.bars import company_of, rebase_factor, sector_of
 from ..data import bars as stored_bars
 from ..data.pipeline import EOD
@@ -160,10 +161,16 @@ def save(st: Settings, led: dict) -> None:
             raise DeskError("The paper desk changed while this was running. Nothing was saved; please try again.")
         led["revision"] = stored + 1
         write_text(p, json.dumps(led, indent=1, default=str))
-        try:     # a failure here is shown by `tradeos reconcile`, which tries again; it never stops the desk
-            accounts.sync(st, led)
-        except (LedgerError, OSError, ValueError) as e:
-            log.warning("paper desk events not recorded: %s", e)
+        _record(st, led)
+
+
+def _record(st: Settings, led: dict) -> None:
+    """Bring the event list up to date. A failure is shown by `tradeos reconcile`, which tries again;
+    it never stops the desk."""
+    try:
+        accounts.sync(st, led)
+    except (LedgerError, OSError, ValueError) as e:
+        log.warning("paper desk events not recorded: %s", e)
 
 
 @guarded('desk')
@@ -353,17 +360,19 @@ def _stored_close(st: Settings, symbol: str, day: str) -> float | None:
     return None if bar is None else float(bar["close"])
 
 
-def _hold_changed_prices(st: Settings, led: dict) -> None:
+def _hold_changed_prices(st: Settings, led: dict, recorded: pd.DataFrame) -> pd.Timestamp | None:
     """A stored close that moved may be a split, a bonus or just a correction. Prices alone cannot
     tell, so nothing is rewritten: the position is held, with its automatic exits paused, until you
-    say which it was."""
+    say which it was, or until a recorded split or bonus explains it. Returns the newest price day."""
     held = _open(led)
     if not held:
-        return
+        return None
     day = led["processed_through"]
     since = min(pd.Timestamp(p.get("last_close_date") or p["entry_date"]) for p in held)
     bars = adjusted_bars(st, symbols=sorted({p["symbol"] for p in held}), start=since - pd.Timedelta(days=10))
+    newest = None if bars.empty else bars["date"].max()
     for p in held:
+        due = newest is not None and _due(p, recorded, newest)[1] is not None
         b = bars[bars["symbol"] == p["symbol"]]
         if b.empty:
             continue
@@ -376,13 +385,13 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
         if f == 1.0 and not p.get("hold"):
             continue
         stored = float(p["last_close"]) * f
-        if not p.get("hold") and p.get("read_on") == ref and abs(f - 1) <= FINAL_CLOSE_TOLERANCE:
+        if not p.get("hold") and not due and p.get("read_on") == ref and abs(f - 1) <= FINAL_CLOSE_TOLERANCE:
             _value_at(p, stored, ref)
             continue
         if p.get("hold", {}).get("kind") == "jump":
             if f == 1.0:
                 now = b[b["date"] == pd.Timestamp(p["hold"]["date"])]
-                if not now.empty and _usable(now.iloc[-1]) and not _is_jump(p["hold"]["recorded_close"], now.iloc[-1]["open"]):
+                if not now.empty and not due and _usable(now.iloc[-1]) and not _is_jump(p["hold"]["recorded_close"], now.iloc[-1]["open"]):
                     _event(led, day, "resolved", p["symbol"], f"{p['symbol']}: the price for {p['hold']['date']} was corrected, "
                            "so its stop and target are checked again", f"{p['id']}-{day}-price")
                     del p["hold"]
@@ -400,6 +409,7 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
                    f"{stored:,.2f}. Its stop and target are paused until you say whether this was a split or bonus, "
                    "or a price correction", f"{p['id']}-{day}")
         p["hold"]["unadjusted_pct"] = round((stored / p["entry_price"] - 1) * 100, 2)
+    return newest
 
 
 def _last_checked(p: dict) -> tuple[str, float] | None:
@@ -474,31 +484,61 @@ def resolve(st: Settings, position_id: str, action: str, shares_per_share: float
         if jumped:   # the stored history is still on the old scale
             stored = hold["recorded_close"] * f
             p["last_close_date"], p["rescaled"] = ref, ex
-        old_qty, exact = p["qty"], p["qty"] / f
-        whole = int(exact + 1e-6)
-        fraction = max(exact - whole, 0.0) if whole else 0.0
-        p["qty"] = whole or exact
-        p["entry_price"] = round(p["entry_price"] * f, 8)   # 4 places lost up to ten paise on 2,000 shares
-        for k in ("stop", "target"):
-            p[k] = round(p[k] * f, 4)
-        paid = round(fraction * stored, 2)
-        if fraction:
-            led["cash"] += paid
-            p["adjust_pnl"] = p.get("adjust_pnl", 0.0) + paid - fraction * p["entry_price"]
-        p.setdefault("actions", []).append({"ex_date": ex, "shares_per_share": float(shares_per_share),
-                                            "confirmed_on": day, "cash": paid})
-        text = (f"{p['symbol']}: you confirmed a split or bonus (ex-date {ex}). Restated from {old_qty} to "
-                f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
+        text = _restate(led, p, float(shares_per_share), ex, stored, "you confirmed a split or bonus")
     else:
         raise DeskError("action must be split, correction or real")
     p["last_close"] = stored
-    if action == "split":
-        p.pop("last_bar", None)   # it is on the old scale
     del p["hold"]
     _event(led, day, "resolved", p["symbol"], text, f"{p['id']}-{day}")
     save(st, led)
     update(st)   # the sessions missed while on hold are checked now
     return _find_any(load(st), p["id"])
+
+
+def _restate(led: dict, p: dict, ratio: float, ex: str, stored: float, who: str) -> str:
+    """Put a position on the new number of shares. What it cost stays what it was."""
+    f = 1.0 / ratio
+    old_qty, exact = p["qty"], p["qty"] / f
+    whole = int(exact + 1e-6)
+    fraction = max(exact - whole, 0.0) if whole else 0.0
+    p["qty"] = whole or exact
+    p["entry_price"] = round(p["entry_price"] * f, 8)   # 4 places lost up to ten paise on 2,000 shares
+    for k in ("stop", "target"):
+        p[k] = round(p[k] * f, 4)
+    paid = round(fraction * stored, 2)
+    if fraction:
+        led["cash"] += paid
+        p["adjust_pnl"] = p.get("adjust_pnl", 0.0) + paid - fraction * p["entry_price"]
+    p.setdefault("actions", []).append({"ex_date": ex, "shares_per_share": ratio,
+                                        "confirmed_on": led["processed_through"], "cash": paid})
+    p.pop("last_bar", None)   # it is on the old scale
+    return (f"{p['symbol']}: {who} (ex-date {ex}). Restated from {old_qty} to "
+            f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
+
+
+def _due(p: dict, recorded: pd.DataFrame, upto) -> tuple[float, str | None]:
+    """Recorded splits and bonuses of this position, up to a day, that it has not had yet."""
+    had = p.get("actions", [])
+    after = max([p["entry_date"]] + [a["ex_date"] for a in had] + p.get("real_moves", []))
+    ratio, ex = shares_ratio(recorded, p["symbol"], after, upto)
+    if ex and had and abs(had[-1]["shares_per_share"] / ratio - 1) < 0.01 and (pd.Timestamp(ex) - pd.Timestamp(had[-1]["ex_date"])).days <= 7:
+        return 1.0, None   # the one you confirmed yourself, listed a few days off
+    return ratio, ex
+
+
+def _apply_recorded(led: dict, recorded: pd.DataFrame, upto) -> None:
+    """Clear a hold without asking when NSE or Upstox lists a split or bonus and the prices moved by
+    exactly that. The list alone or the prices alone are not enough."""
+    for p in _open(led):
+        h = p.get("hold")
+        ratio, ex = _due(p, recorded, upto)
+        if not h or ex is None or h.get("kind") == "jump" or abs(h["factor"] * ratio - 1) > HOLD_RATIO_TOLERANCE:
+            continue
+        day = led["processed_through"]
+        text = _restate(led, p, ratio, ex, h["stored_close"], "a recorded split or bonus matches the prices")
+        p["last_close"], p["last_close_date"], p["rescaled"] = h["stored_close"], h["price_date"], ex
+        del p["hold"]
+        _event(led, day, "resolved", p["symbol"], text, f"{p['id']}-{ex}")
 
 
 @guarded('desk')
@@ -564,7 +604,10 @@ def update(st: Settings) -> dict:
     before = json.dumps(led, default=str)
     n_events = len(led["events"])
     _start_tracking_checks(st, led)
-    _hold_changed_prices(st, led)
+    listed = actions.recorded(st, sorted({p["symbol"] for p in led["positions"]}))
+    newest = _hold_changed_prices(st, led, listed)
+    if newest is not None:
+        _apply_recorded(led, listed, newest)
     done = led["processed_through"]
     was_waiting = {p["id"]: p.get("waiting_for") for p in _open(led)}
     for p in _open(led):
@@ -633,7 +676,8 @@ def update(st: Settings) -> dict:
             if b is None or day <= p["checked_through"] or p.get("hold") or p.get("waiting_for") or day in p.get("real_moves", []):
                 continue
             seen = _last_checked(p)
-            if seen and _is_jump(seen[1], b.open):
+            ratio, ex = _due(p, listed, d)
+            if seen and (_is_jump(seen[1], b.open) or (ex is not None and ex > seen[0] and abs(ratio - 1) > stored_bars.REBASE_TOLERANCE)):
                 _hold_jump(led, p, day, b.open, *seen)
         for o in _pending(led, "buy"):
             b = by.get((o["symbol"], d))
@@ -745,9 +789,28 @@ def update(st: Settings) -> dict:
         if late:
             _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late price for "
                    f"{', '.join(late)}", row["date"])
+    _not_applied(led, listed)
     if json.dumps(led, default=str) != before:
         save(st, led)
+    else:
+        _record(st, led)   # a dividend may have been listed since
     return {"ledger": led, "processed": processed, "events": led["events"][n_events:]}
+
+
+def _not_applied(led: dict, recorded: pd.DataFrame) -> None:
+    """A listed split or bonus on a day this position was held and already checked, but its prices never
+    showed it: the list may be wrong, or an exit was checked at a price on the wrong scale. Said once."""
+    if recorded.empty:
+        return
+    for p in led["positions"]:
+        upto = p.get("exit_date") or p["checked_through"]
+        ratio, ex = _due(p, recorded, upto)
+        if p.get("hold") or ex is None or ex in p.get("asked_about", []):
+            continue
+        p.setdefault("asked_about", []).append(ex)
+        _event(led, led["processed_through"], "review", p["symbol"],
+               f"{p['symbol']}: a split or bonus of {ratio:g} for 1 is listed for {ex}, but the prices this position was "
+               "checked with do not show it. Quantity, stop and any sale since then may be wrong. Please check them", f"{p['id']}-{ex}")
 
 
 def _totals(led: dict) -> dict:

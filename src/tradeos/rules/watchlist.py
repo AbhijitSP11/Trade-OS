@@ -18,6 +18,7 @@ import json
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import adjusted_bars, rebase_factor
 from ..data.store import Store
 from .rulebook import Rulebook, load_rulebook
 from .scoring import params_of, score_all, scoring_frame
@@ -191,6 +192,8 @@ def watchlist_view(st: Settings) -> dict:
         return {"date": None, "rulebook": rb.to_dict(), "benchmark": None, "active": [], "archived": []}
     daily = store.read_partitioned(DAILY, start=pd.Timestamp(wl["added_date"].min()))
     bench, bench_name = _benchmark(st, wl["added_date"].min())
+    prices = adjusted_bars(st, symbols=sorted(set(wl["symbol"])), start=wl["added_date"].min())
+    prices = {s: g for s, g in prices.groupby("symbol")}
     rows = []
     for e in wl.to_dict(orient="records"):
         d = daily[daily["entry_id"] == e["entry_id"]].sort_values("date") if not daily.empty else daily
@@ -198,12 +201,17 @@ def watchlist_view(st: Settings) -> dict:
         prev = d.iloc[-6].to_dict() if len(d) >= 6 else (d.iloc[0].to_dict() if len(d) else {})
         last_date = str(pd.Timestamp(last["date"]).date()) if last else None
         close = last.get("close")
+        # a split or bonus since moved the price scale; the price written down when it was added stays as it was
+        mine = prices.get(e["symbol"])
+        base = e["added_price"] and e["added_price"] * rebase_factor(mine, e["added_date"], e["added_price"])
+        if close and mine is not None:
+            close = close * rebase_factor(mine, last_date, close)
         row = {**e, "date": last_date, "close": close, "score": last.get("score"),
                "score_if_complete": last.get("score_if_complete"), "verdict": last.get("verdict"),
                "reason": last.get("reason"), "incomplete": last.get("incomplete"), "rulebook": last.get("rulebook"),
                "score_change_5d": None if not last or not prev else last["score"] - prev["score"],
                "days_on_list": int(len(d)),
-               "since_added_pct": None if not close or not e["added_price"] else (close / e["added_price"] - 1) * 100,
+               "added_price_now": base, "since_added_pct": None if not close or not base else (close / base - 1) * 100,
                "bench_since_added_pct": _change(bench, e["added_date"], last_date) if last_date else None}
         rows.append(row)
     df = pd.DataFrame(rows)

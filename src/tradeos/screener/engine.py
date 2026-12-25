@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data.actions import recorded, rescale_unadjusted
 from ..data.bars import asked_stocks, latest_complete
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
@@ -129,7 +130,7 @@ def load_bars(st: Settings) -> pd.DataFrame:
         for k in ("open", "high", "low", "close"):
             bars[k] = bars[k] / f
         bars["volume"] = bars["volume"] * f
-    return bars.dropna(subset=["close"]).sort_values(["symbol", "date"])
+    return rescale_unadjusted(bars.dropna(subset=["close"]).sort_values(["symbol", "date"]).reset_index(drop=True), recorded(st))
 
 
 def _bench_returns(st: Settings, bars: pd.DataFrame) -> dict[str, float | None]:

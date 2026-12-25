@@ -34,6 +34,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import adjusted_bars, rebase_factor
 from ..data.store import Store
 from ..files import guarded, write_text
 
@@ -44,6 +45,7 @@ KINDS = {
 AUTO = ("paper", "watchlist", "radar", "journal", "ripple", "news")
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 KEEP_ITEMS = 2000
+SCALE_TOLERANCE = 0.03   # a smaller change in a stored close is a correction, not a split
 
 
 class AlertError(ValueError):
@@ -105,6 +107,10 @@ def add_rule(st: Settings, raw: dict) -> dict:
         if v <= 0:
             raise AlertError(f"{key} must be above zero")
         r[key] = v
+        if key == "level":   # the newest close says which price scale the level is on, should there be a split later
+            ref = adjusted_bars(st, symbols=[sym], start=pd.Timestamp.now() - pd.Timedelta(days=45))
+            if not ref.empty:
+                r["ref_date"], r["ref_close"] = str(ref["date"].iloc[-1].date()), float(ref["close"].iloc[-1])
     all_ = rules(st)
     all_.append(r)
     _write(_rules_path(st), all_)
@@ -168,6 +174,23 @@ def _screen_hits(st: Settings, screen: pd.DataFrame, date: str) -> dict[str, lis
     return hits
 
 
+def _on_todays_scale(st: Settings, rules_: list[dict]) -> list[dict]:
+    """Price alerts with their level moved along with splits and bonuses since they were set. The saved
+    alert is not changed. When it is not known how the price scale moved, the level stays."""
+    mine = [r for r in rules_ if r["kind"] in ("price_above", "price_below") and r.get("ref_date")]
+    if not mine:
+        return rules_
+    bars = adjusted_bars(st, symbols=sorted({r["symbol"] for r in mine}), start=min(r["ref_date"] for r in mine))
+    by = {s: g for s, g in bars.groupby("symbol")}
+    out = []
+    for r in rules_:
+        f = rebase_factor(by.get(r["symbol"]), r["ref_date"], r["ref_close"]) if r in mine else 1.0
+        if abs(f - 1) > SCALE_TOLERANCE:
+            r = {**r, "level": r["level"] * f, "note": "; ".join(x for x in (r.get("note"), f"set at {r['level']:,.2f} before a split or bonus") if x)}
+        out.append(r)
+    return out
+
+
 def _prev_hits(st: Settings, date: str) -> dict[str, list[str]]:
     d = _dir(st) / "screen_hits"
     prior = sorted(p for p in d.glob("*.json") if p.stem < date) if d.exists() else []
@@ -182,7 +205,7 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     out = []
     hits = _screen_hits(st, screen, date)
     prev = _prev_hits(st, date)
-    for r in rules(st):
+    for r in _on_todays_scale(st, rules(st)):
         if not r.get("active", True):
             continue
         k = r["kind"]

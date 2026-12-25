@@ -4,9 +4,13 @@ shown to agree (accounting/reconcile.py)."""
 from __future__ import annotations
 
 import logging
+import math
 import re
 
+import pandas as pd
+
 from ..config import Settings
+from ..data import actions
 from . import ledger
 from .ledger import Event, money
 
@@ -27,8 +31,8 @@ def adopt(led: dict) -> dict:
     return led
 
 
-def events(led: dict) -> list[Event]:
-    """Everything the desk did, as events. Same desk, same events."""
+def events(led: dict, dividends: pd.DataFrame | None = None) -> list[Event]:
+    """Everything the desk did, as events, and the dividends listed for what it held. Same input, same events."""
     out = [Event("deposit", led["started"], "start", amount=money(led["capital"]), source="desk")]
     for p in led["positions"]:
         first = {"symbol": p["symbol"], "lot": p["id"], "source": "desk"}
@@ -39,6 +43,13 @@ def events(led: dict) -> list[Event]:
         for a in p.get("actions", [])[before:]:
             out.append(Event("split", a["ex_date"], f"{p['id']}:split:{a['ex_date']}", ratio=str(a["shares_per_share"]),
                              amount=money(a.get("cash", 0)), **first))
+        d = dividends[dividends["symbol"] == p["symbol"]] if dividends is not None and len(dividends) else None
+        for r in d.itertuples() if d is not None else ():
+            ex = str(r.ex_date.date())
+            if p["entry_date"] < ex <= p.get("exit_date", led["processed_through"]):   # held at the close before the ex-date
+                earlier = [a["shares_per_share"] for a in p.get("actions", [])[:before] if a["ex_date"] >= ex]
+                out.append(Event("dividend", ex, f"{p['id']}:dividend:{ex}", per_share=f"{r.value / math.prod(earlier):.8g}",
+                                 **{**first, "source": r.source}))
         if p["status"] == "closed":
             out.append(Event("sell", p["exit_date"], f"{p['id']}:sell", qty=str(p["qty"]), fee=money(p["sell_cost"]),
                              amount=money(p.get("sell_value", p["qty"] * p["exit_price"])), note=p["exit_reason"], **first))
@@ -46,7 +57,8 @@ def events(led: dict) -> list[Event]:
 
 
 def sync(st: Settings, led: dict) -> dict:
-    r = ledger.append(st, book_name(led), events(led))
+    divs = actions.usable(st, "dividend", sorted({p["symbol"] for p in led["positions"]})) if led["positions"] else None
+    r = ledger.append(st, book_name(led), events(led, divs))
     for c in r["conflicts"]:
         log.warning("paper desk: %s was recorded as %s and is now %s. The record was kept.", c["key"], c["recorded"], c["now"])
     return r

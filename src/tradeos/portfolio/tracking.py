@@ -38,7 +38,10 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from ..accounting.portfolio import since_statement
 from ..config import Settings
+from ..data.actions import recorded
+from ..data.bars import adjusted_bars, rebase_factor
 from ..data.store import Store
 from ..files import write_text
 from ..files import guarded
@@ -207,11 +210,17 @@ def _holdings(st: Settings) -> dict[str, dict]:
     if not snaps:
         return {}
     h, _ = load_snapshot(store, snaps[-1])
+    syms = [s for s in h["symbol"] if isinstance(s, str)]
+    if not syms:
+        return {}
+    bars, listed = adjusted_bars(st, symbols=syms, start=pd.Timestamp(snaps[-1]) - pd.Timedelta(days=10)), recorded(st, syms)
     out = {}
     for _, r in h.iterrows():
         if isinstance(r["symbol"], str):
-            out[r["symbol"]] = {"qty": float(r["qty"] or 0),
-                                "avg_price": float(r["avg_price"]) if r.get("cost_known") and r["avg_price"] else None}
+            now = since_statement(r["symbol"], float(r["qty"] or 0), None, r["close"], snaps[-1], bars[bars["symbol"] == r["symbol"]], listed)
+            known = r.get("cost_known") and r["avg_price"] and not now["unsure"]
+            out[r["symbol"]] = {"qty": None if now["unsure"] else now["qty"],
+                                "avg_price": float(r["avg_price"]) / now["ratio"] if known else None}
     return out
 
 
@@ -266,8 +275,7 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
                       client=history_client or client, echo=None)
         info["errors"].update({s: f"history: {e}" for s, e in h["failures"].items()})
         # 2) today's candle per stock
-        rows, no_candle = [], []
-        hold = _holdings(st)
+        rows, no_candle, candles = [], [], {}
         old = store.read_table(TABLE)
         for sym in syms:
             meta = stocks[sym]
@@ -278,9 +286,12 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
                 else:
                     info["errors"][sym] = err
                 continue
-            df = candles_frame(sym, [candle])
-            store.upsert_partitioned(EOD, df, ["symbol", "date"])
-            bars = store.read_partitioned(EOD, symbols=[sym])
+            candles[sym] = candle
+            store.upsert_partitioned(EOD, candles_frame(sym, [candle]), ["symbol", "date"])
+        hold = _holdings(st)   # after today's prices are in, so a split today is seen
+        for sym in candles:
+            meta = stocks[sym]
+            bars = adjusted_bars(st, symbols=[sym])
             since_close = _since_close(old, bars, sym, meta["since"])
             hq = hold.get(sym, {})
             m = _metrics(bars, cfg, since_close, hq.get("avg_price"), hq.get("qty"))
@@ -315,7 +326,8 @@ def _since_close(old: pd.DataFrame | None, bars: pd.DataFrame, sym: str, since: 
     if old is not None and not old.empty:
         mine = old[old["symbol"] == sym].sort_values("date")
         if not mine.empty:
-            return float(mine["close"].iloc[0])
+            first = float(mine["close"].iloc[0])
+            return first * rebase_factor(bars, mine["date"].iloc[0], first)   # a split since then moved the scale
     b = bars.sort_values("date")
     before = b[b["date"] < pd.Timestamp(since)]
     if not before.empty:

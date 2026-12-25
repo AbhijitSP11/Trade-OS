@@ -11,6 +11,7 @@ from fractions import Fraction
 import pandas as pd
 
 from ..config import Settings
+from .actions import recorded, rescale_unadjusted
 from .pipeline import EOD, VALIDATED
 from .store import Store
 
@@ -59,8 +60,8 @@ def adjusted_bars(st: Settings, symbols: list[str] | None = None, start=None, en
             bars[k] = bars[k] / f
         bars["volume"] = bars["volume"] * f
         bars = bars.drop(columns=["status", "split_factor"])
-    bars = bars.dropna(subset=["close"]).drop_duplicates(["symbol", "date"], keep="last")
-    return bars.sort_values(["symbol", "date"]).reset_index(drop=True)[cols]
+    bars = bars.dropna(subset=["close"]).drop_duplicates(["symbol", "date"], keep="last").sort_values(["symbol", "date"])
+    return rescale_unadjusted(bars.reset_index(drop=True)[cols], recorded(st, symbols))
 
 
 COMPLETE_SHARE = 0.9    # a day with prices for fewer of the recently trading stocks is still arriving

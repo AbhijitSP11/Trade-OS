@@ -147,7 +147,7 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
         <>
           <div className="panels grid-cols-2 md:grid-cols-5">
             <Reading label="Value today" value={rupees(t.value)} cls="is-cool" sub={t.statement_value != null ? `statement ${rupees(t.statement_value)}` : undefined} />
-            <Reading label="Unrealised P&L" value={rupees(t.pnl)} cls={signClass(t.pnl)} sub={`${pct(t.pnl_pct, 1, true)} on ${rupees(t.cost)} cost`} />
+            <Reading label="Unrealised P&L" value={rupees(t.pnl)} cls={signClass(t.pnl)} sub={`${pct(t.pnl_pct, 1, true)} on ${rupees(t.cost)} cost${t.dividends_since > 0 ? `, plus ${rupees(t.dividends_since)} dividends since the statement` : ''}`} />
             <Reading label="Today" value={rupees(t.day_change)} cls={signClass(t.day_change)} sub={t.market_date ?? undefined} />
             <Reading label="Unknown buy price" value={rupees(t.unknown_cost_value)} sub="left out of P&L" />
             <Reading label="Holdings with flags" value={`${t.flagged} of ${t.holdings}`} sub="see Flags column" />

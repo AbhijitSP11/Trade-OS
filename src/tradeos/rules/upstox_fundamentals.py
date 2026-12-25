@@ -211,7 +211,7 @@ def merge_facts(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
 
 
 def corporate_actions(files: list[Path]) -> pd.DataFrame:
-    """Dividends, bonuses, splits and rights from saved corporate-actions files (for reference)."""
+    """Dividends, bonuses, splits and rights from saved corporate-actions files (read by data/actions.py)."""
     rows = []
     for f in files:
         rec = json.loads(f.read_text(encoding="utf-8"))
@@ -221,7 +221,7 @@ def corporate_actions(files: list[Path]) -> pd.DataFrame:
             rows.append({"symbol": rec["symbol"], "action": a.get("name"), "date": a.get("expiry_date"),
                          "amount": num(a.get("amount")), "ratio": a.get("ratio"), "details": json.dumps(details)})
     df = pd.DataFrame(rows, columns=["symbol", "action", "date", "amount", "ratio", "details"])
-    return df.drop_duplicates(["symbol", "action", "date", "ratio"]).reset_index(drop=True)
+    return df.drop_duplicates().reset_index(drop=True)
 
 
 # ---- point-in-time rows ---------------------------------------------------------------------
@@ -458,7 +458,14 @@ def update_facts(st: Settings, files: list[Path] | None = None, today: date | No
     store.write_table(FACTS, facts)
     ca = corporate_actions([f for f in files if f.name == "corporate_actions.json"])
     if not ca.empty:
-        store.append_table("upstox_corp_actions", ca, keys=["symbol", "action", "date", "ratio"])
+        # what Upstox says now replaces what it said before for the same stock and days, so a changed
+        # amount is not kept next to the old one; older events it no longer lists stay
+        old = store.read_table("upstox_corp_actions")
+        if old is not None:
+            first = pd.to_datetime(ca["date"], errors="coerce", dayfirst=True).groupby(ca["symbol"]).min()
+            old = old[~(pd.to_datetime(old["date"], errors="coerce", dayfirst=True) >= old["symbol"].map(first))]
+            ca = pd.concat([old, ca], ignore_index=True)
+        store.write_table("upstox_corp_actions", ca)
     touched = sorted(set(new["symbol"])) if not new.empty else []
     rows = pit_rows(facts, touched, today)
     old = load_rows(store)
