@@ -66,9 +66,27 @@ def adjusted_bars(st: Settings, symbols: list[str] | None = None, start=None, en
     return bars.sort_values(["symbol", "date"]).reset_index(drop=True)[cols]
 
 
+COMPLETE_SHARE = 0.9    # a day with prices for fewer of the recently trading stocks is still arriving
+COMPLETE_LOOKBACK = 10  # sessions that say which stocks are trading
+
+
+def latest_complete(rows: pd.DataFrame) -> pd.Timestamp:
+    """The newest day that has prices for most stocks. "Track daily" stores today's price for a few
+    stocks only; treating that as today would empty the screener and skew the market mood.
+    `rows` needs the columns date and symbol."""
+    by_day = {d: set(g) for d, g in rows.groupby("date")["symbol"]}
+    days = sorted(by_day)
+    for i in range(len(days) - 1, 0, -1):
+        recent = set().union(*(by_day[d] for d in days[max(0, i - COMPLETE_LOOKBACK):i]))
+        if len(by_day[days[i]]) >= COMPLETE_SHARE * len(recent):
+            return pd.Timestamp(days[i])
+    return pd.Timestamp(days[0])
+
+
 def latest_date(st: Settings) -> pd.Timestamp | None:
-    d = Store(st.data_dir).read_partitioned(EOD, columns=["date"])
-    return None if d.empty else pd.Timestamp(d["date"].max())
+    """The newest complete day of stored prices."""
+    d = Store(st.data_dir).read_partitioned(EOD, columns=["date", "symbol"])
+    return None if d.empty else latest_complete(d)
 
 
 def _constituents(st: Settings) -> pd.DataFrame | None:

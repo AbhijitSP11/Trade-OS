@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import latest_complete
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
@@ -110,10 +111,10 @@ def trend_label(row: dict) -> str:
 
 def load_bars(st: Settings) -> pd.DataFrame:
     store = Store(st.data_dir)
-    probe = store.read_partitioned(EOD, columns=["date"])
+    probe = store.read_partitioned(EOD, columns=["date", "symbol"])
     if probe.empty:
         return probe
-    end = probe["date"].max()
+    end = latest_complete(probe)
     start = end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS)
     cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
     try:  # delivery % is in rows from NSE's full bhavcopy; older files and Upstox rows lack it
