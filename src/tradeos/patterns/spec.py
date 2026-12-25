@@ -44,6 +44,9 @@ import re
 import numpy as np
 import pandas as pd
 
+from ..backtest.significance import by_month, month_t
+from .candles import MIN_MONTHS, holds_up
+
 HORIZONS = (5, 10, 20)
 COLORS = {"green", "red", "doji", "any"}
 RANGE_FIELDS = {"body_pct", "upper_wick_pct", "lower_wick_pct", "size_vs_avg", "change_pct", "gap_pct",
@@ -228,7 +231,7 @@ def matches(bars: pd.DataFrame, spec: dict) -> np.ndarray:
 def run(prices: dict[str, pd.DataFrame], sector: dict[str, str], spec: dict, cutoff: pd.Timestamp,
         recent_sessions: int = 5) -> dict:
     """Every place the pattern appeared, what followed, its track record and the latest matches."""
-    rows, base = [], {n: [] for n in HORIZONS}
+    rows, base, when = [], {n: [] for n in HORIZONS}, []
     latest = max((p["date"].max() for p in prices.values()), default=None)
     for sym, p in prices.items():
         m = matches(p, spec)
@@ -238,6 +241,8 @@ def run(prices: dict[str, pd.DataFrame], sector: dict[str, str], spec: dict, cut
             if len(c) > hz:
                 ok_dates = d[hz:] < cutoff
                 base[hz].append(((c[hz:] / c[:-hz] - 1) * 100)[ok_dates])
+                if hz == 10:
+                    when.append(d[:-hz][ok_dates])
         for i in np.where(m)[0]:
             r = {"symbol": sym, "sector": sector.get(sym, ""), "date": d[i], "close": float(c[i])}
             for hz in HORIZONS:
@@ -263,16 +268,14 @@ def run(prices: dict[str, pd.DataFrame], sector: dict[str, str], spec: dict, cut
                               "p90": float(np.percentile(k, 90)) if len(k) else None}
         halves = {}
         if split is not None:
+            months = by_month(np.concatenate(when), np.concatenate(base[10]))
             for name, part in (("find", known[known["date"] < split]), ("verify", known[known["date"] >= split])):
                 x = part["ret_10"].dropna().to_numpy()
-                t = None
-                if len(x) >= 5 and x.std(ddof=1) > 0:
-                    t = float((x.mean() - base_mean[10]) / (x.std(ddof=1) / np.sqrt(len(x))))
+                t = month_t(by_month(part["date"], part["ret_10"]), months, 10, MIN_MONTHS) if len(x) else None
                 halves[name] = {"n": int(len(x)), "edge": float(x.mean() - base_mean[10]) if len(x) else None, "t": t}
         sign = {"bullish": 1, "bearish": -1}.get(spec["direction"], 0)
         f, vv = halves.get("find", {}), halves.get("verify", {})
-        holds = None if sign == 0 else bool(f.get("t") is not None and vv.get("edge") is not None and
-                                            np.sign(f["edge"]) == sign and abs(f["t"]) >= 2 and np.sign(vv["edge"]) == sign)
+        holds = None if sign == 0 else holds_up(sign, f.get("edge"), f.get("t"), vv.get("edge"))
         stats["halves"] = {**halves, "split": None if split is None else str(split.date())}
         stats["holds_up"] = holds
     recent = pd.DataFrame()

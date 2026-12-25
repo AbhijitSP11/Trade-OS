@@ -37,7 +37,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
-from .sectors import FOLLOW, WINDOW, Z, zscores
+from .sectors import FOLLOW, WINDOW, Z, apart, zscores
 from ..files import guarded, write_text
 
 DEFAULTS = {
@@ -109,7 +109,7 @@ def backtest(ex: pd.DataFrame, links: list[dict], cutoff: pd.Timestamp, cfg: dic
         kind_sign = 1.0 if l["kind"] == "follows" else -1.0
         za = z[a]
         ev = za.reindex(days)
-        ev = ev[ev.abs() >= Z].dropna()
+        ev = apart(ev[ev.abs() >= Z].dropna(), ex.index)
         sign = np.sign(ev) * kind_sign
         res = (total[b].reindex(ev.index) * sign).dropna()
         late = (total[b] - per_day[0][b]).reindex(ev.index) * sign       # skipping the first session
@@ -130,7 +130,7 @@ def backtest(ex: pd.DataFrame, links: list[dict], cutoff: pd.Timestamp, cfg: dic
             reasons.append(f"average follow-through {st_all['avg'] or 0:+.2f}% is under {cfg['min_avg_pct']}%")
         # unseen period: shown, never used to choose
         uev = za.reindex(unseen_days)
-        uev = uev[uev.abs() >= Z].dropna()
+        uev = apart(uev[uev.abs() >= Z].dropna(), ex.index)
         unseen = _stats((total[b].reindex(uev.index) * np.sign(uev) * kind_sign).dropna())
         p = {"id": f"{a}>{b}", "leader": a, "follower": b, "kind": l["kind"],
              "status": "active" if not reasons else "not active", "reasons": reasons,

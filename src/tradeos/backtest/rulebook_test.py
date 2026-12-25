@@ -36,6 +36,7 @@ from ..rules.rulebook import Rulebook
 from ..rules.scoring import evaluate
 from ..screener.engine import snapshots_at
 from .costs import CostModel
+from .significance import by_month, month_t
 
 HORIZONS = {"3m": 63, "6m": 126, "1y": 252}
 BANDS = [(0, 30, "0-30"), (30, 50, "30-50"), (50, 70, "50-70"), (70, 100.01, "70-100")]
@@ -145,13 +146,7 @@ def _tstat(dates: pd.Series, values: pd.Series, when_true: pd.Series, when_false
     """How sure the gap between the two groups is, counted as in journal.prove: stocks in one month
     move together, so each month gives one difference; and a result spanning several months overlaps
     its neighbours, so the t-stat across months is shrunk by sqrt(months each result spans)."""
-    month = pd.to_datetime(dates).dt.to_period("M")
-    a, b = values[when_true].dropna(), values[when_false].dropna()
-    d = (a.groupby(month.loc[a.index]).mean() - b.groupby(month.loc[b.index]).mean()).dropna()
-    if len(d) < 3 or not d.std(ddof=1) > 0:
-        return None
-    t = d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))
-    return float(t / np.sqrt(max(1.0, sessions / 21)))
+    return month_t(by_month(dates[when_true], values[when_true]), by_month(dates[when_false], values[when_false]), sessions)
 
 
 def rule_stats(df: pd.DataFrame, rb: Rulebook, horizon: str = "3m") -> list[dict]:

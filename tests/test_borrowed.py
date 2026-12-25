@@ -164,7 +164,7 @@ def test_explore_counts_events_with_baseline_and_cooldown(st):
     assert sum(r["first_hit"][k] for k in ("target", "stop", "neither", "open")) <= r["events"]
     st.raw["research"]["holdout_start"] = "2024-01-01"
     clipped = explore(st, [{"field": "day_pct", "op": "<=", "value": -1.5}], cooldown=0)
-    assert clipped["end"] == "2023-12-31" and clipped["events"] < r["events"]
+    assert clipped["end"] == "2023-12-29" and clipped["events"] < r["events"]
     assert (st.reports_dir / "variants.csv").read_text().count("explore") >= 3
 
 

@@ -26,14 +26,15 @@ import json
 import numpy as np
 import pandas as pd
 
+from ..backtest.significance import by_month, month_t
 from ..config import Settings
 from ..data.store import Store
 from . import params as P
-from .candles import _t
+from .candles import MIN_MONTHS, holds_up
 from .history import History, cached, load_history, stamp
 
 HORIZONS = (10, 20)
-VERSION = "s1.1"
+VERSION = "s1.2"
 # fields where a change in points reads better than a % change
 POINTS = {"rsi14", "ret_1w", "ret_1m", "ret_3m", "from_52w_high_pct", "dist_sma20_pct", "dist_sma50_pct",
           "dist_sma200_pct", "range_10_pct", "atr_pct", "sector_ret_1m", "vs_sector_1m", "volume_ratio",
@@ -128,7 +129,7 @@ def _snap_conditions(store: Store, symbols: list[str], conds: list[dict], w: int
 
 
 def _history_stats(frames: dict[str, pd.DataFrame], masks: dict[str, np.ndarray], cutoff: pd.Timestamp) -> dict:
-    rows, base = [], {n: [] for n in HORIZONS}
+    rows, base, when = [], {n: [] for n in HORIZONS}, {n: [] for n in HORIZONS}
     for sym, f in frames.items():
         c = f["close"].to_numpy(float)
         dates = f["date"].to_numpy()
@@ -141,6 +142,7 @@ def _history_stats(frames: dict[str, pd.DataFrame], masks: dict[str, np.ndarray]
                 fwd[:-n] = (c[n:] / c[:-n] - 1) * 100
                 ok[:-n] = dates[n:] < np.datetime64(cutoff)
             base[n].append(fwd[ok])
+            when[n].append(dates[ok])
             for i in np.flatnonzero(first & ok):
                 rows.append({"symbol": sym, "date": dates[i], "h": n, "ret": fwd[i]})
     ev = pd.DataFrame(rows)
@@ -154,6 +156,7 @@ def _history_stats(frames: dict[str, pd.DataFrame], masks: dict[str, np.ndarray]
     for n in HORIZONS:
         b = np.concatenate(base[n]) if base[n] else np.array([])
         bm = float(np.nanmean(b)) if len(b) else 0.0
+        months = by_month(np.concatenate(when[n]), b) if len(b) else pd.Series(dtype=float)
         e = ev[ev["h"] == n]
         x = e["ret"].to_numpy()
         out[f"n_{n}"] = int(len(x))
@@ -165,10 +168,10 @@ def _history_stats(frames: dict[str, pd.DataFrame], masks: dict[str, np.ndarray]
             xp = e.loc[sel, "ret"].to_numpy()
             out[f"{part}_n_{n}"] = int(len(xp))
             out[f"{part}_edge_{n}"] = float(xp.mean() - bm) if len(xp) else None
-            out[f"{part}_t_{n}"] = _t(xp, bm)
+            out[f"{part}_t_{n}"] = month_t(by_month(e.loc[sel, "date"], xp), months, n, MIN_MONTHS) if len(xp) else None
     out["n"] = out["n_10"]
     fe, ft, ve = out["find_edge_10"], out["find_t_10"], out["verify_edge_10"]
-    out["holds_up"] = bool(fe is not None and ft is not None and ve is not None and abs(ft) >= 2 and np.sign(fe) == np.sign(ve))
+    out["holds_up"] = holds_up(np.sign(fe or 0), fe, ft, ve)
     out["direction"] = None if fe is None else ("up" if fe > 0 else "down")
     recent = ev[ev["h"] == 10].sort_values("date").tail(12)
     out["recent"] = [{"symbol": r.symbol, "date": str(pd.Timestamp(r.date).date()), "ret_10": round(float(r.ret), 2)}

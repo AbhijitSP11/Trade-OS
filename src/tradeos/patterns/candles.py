@@ -9,13 +9,14 @@ Hit rates are judged honestly:
   find      the first 70% of the dates before the held-back period
   verify    the last 30%: a pattern only "holds up" if its edge has the expected sign and t >= 2 in
             find, and the same sign again in verify
-Events from the same stock overlap in time, so t values are a little optimistic; read them as rough.
+t values count each month once and compare with all stocks that month (backtest/significance.py).
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
+from ..backtest.significance import by_month, month_t
 from .chart import CHART_PATTERNS, detect_chart
 
 HORIZONS = (5, 10, 20)
@@ -119,11 +120,14 @@ def events(prices: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
-def _t(x: np.ndarray, base_mean: float) -> float | None:
-    if len(x) < 5:
-        return None
-    sd = x.std(ddof=1)
-    return None if sd == 0 else float((x.mean() - base_mean) / (sd / np.sqrt(len(x))))
+MIN_MONTHS = 6      # months with matches before a pattern can be called more than luck
+MIN_T = 2.0
+
+
+def holds_up(sign: float, find_edge, find_t, verify_edge) -> bool:
+    """Right way round in the first 70% of the dates, more than luck there, and again in the rest."""
+    return bool(find_edge is not None and find_t is not None and verify_edge is not None and sign != 0
+                and np.sign(find_edge) == sign and find_t * sign >= MIN_T and np.sign(verify_edge) == sign)
 
 
 def pattern_stats(ev: pd.DataFrame, cutoff: pd.Timestamp, horizon: int = 10) -> list[dict]:
@@ -136,10 +140,12 @@ def pattern_stats(ev: pd.DataFrame, cutoff: pd.Timestamp, horizon: int = 10) -> 
     dates = np.sort(known["date"].unique())
     split = dates[int(len(dates) * 0.7)] if len(dates) > 10 else dates[-1]
     halves = {"find": known[known["date"] < split], "verify": known[known["date"] >= split]}
+    parts = {"all": known, **halves}
+    months = {name: by_month(part["date"], part[f"fwd_{horizon}"]) for name, part in parts.items()}
     out = []
     for pid, (label, direction, desc) in PATTERNS.items():
         row = {"id": pid, "label": label, "direction": direction, "description": desc, "horizon": horizon}
-        for name, part in (("all", known), *halves.items()):
+        for name, part in parts.items():
             col = f"fwd_{horizon}"
             base = part[col].dropna().to_numpy()
             x = part.loc[part[pid], col].dropna().to_numpy()
@@ -149,19 +155,15 @@ def pattern_stats(ev: pd.DataFrame, cutoff: pd.Timestamp, horizon: int = 10) -> 
             row[f"{name}_edge"] = float(x.mean() - bm) if len(x) else None
             row[f"{name}_up_pct"] = float((x > 0).mean() * 100) if len(x) else None
             row[f"{name}_base_up_pct"] = float((base > 0).mean() * 100) if len(base) else None
-            row[f"{name}_t"] = _t(x, bm)
+            hit = part[pid].to_numpy()
+            row[f"{name}_t"] = month_t(by_month(part["date"].to_numpy()[hit], part[col].to_numpy()[hit]), months[name], horizon, MIN_MONTHS)
         for n in HORIZONS:
             col = f"fwd_{n}"
             x = known.loc[known[pid], col].dropna().to_numpy()
             b = known[col].dropna().to_numpy()
             row[f"edge_{n}"] = float(x.mean() - b.mean()) if len(x) and len(b) else None
         sign = {"bullish": 1, "bearish": -1}.get(direction, 0)
-        fe, ft, ve = row["find_edge"], row["find_t"], row["verify_edge"]
-        if sign == 0:
-            row["holds_up"] = None
-        else:
-            row["holds_up"] = bool(fe is not None and ft is not None and ve is not None
-                                   and np.sign(fe) == sign and abs(ft) >= 2 and np.sign(ve) == sign)
+        row["holds_up"] = None if sign == 0 else holds_up(sign, row["find_edge"], row["find_t"], row["verify_edge"])
         row["period"] = {"from": str(pd.Timestamp(dates[0]).date()), "split": str(pd.Timestamp(split).date()),
                          "to": str(pd.Timestamp(dates[-1]).date())}
         out.append(row)

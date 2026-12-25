@@ -170,6 +170,8 @@ def explore(st: Settings, conditions: list[dict], universe: str = "nifty500", sy
     need_deliv = any(f == "deliv_pct" for f, _, _ in conds)
     load_start = pd.Timestamp(start) - pd.Timedelta(days=420) if start else None
     load_end = pd.Timestamp(end) + pd.Timedelta(days=120) if end else None   # forward returns need later bars
+    if not include_holdout:
+        load_end = min(load_end, cap)      # but never a held-back one: those results are not known yet
     bars = adjusted_bars(st, symbols=pool, start=load_start, end=load_end, with_delivery=need_deliv)
     if bars.empty:
         raise ExploreError("No stored prices for that selection. Run: tradeos eod --backfill")
