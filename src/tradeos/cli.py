@@ -16,7 +16,7 @@ from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
 from .data.universe import parse_constituents
-from .files import write_text
+from .files import LockTimeout, write_text
 
 log = logging.getLogger("tradeos")
 
@@ -1453,7 +1453,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     st = load_settings(args.config)
-    {
+    run = {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
@@ -1465,7 +1465,11 @@ def main(argv: list[str] | None = None) -> None:
         "lookalike": cmd_lookalike, "setup": cmd_setup, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
         "yt-alias": cmd_yt_alias, "yt-strategy": cmd_yt_strategy, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
-    }[args.cmd](st, args)
+    }[args.cmd]
+    try:
+        run(st, args)
+    except LockTimeout as e:  # another run is writing, or a restore was cut off
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 import threading
 import time
@@ -19,7 +20,14 @@ LOCK_TIMEOUT = 600.0
 _REPLACE_WAITS = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0)  # Windows refuses while another program has the file open
 
 
+UNFINISHED = "restore-unfinished.json"  # in the data folder while backup.restore_replace changes files
+
+
 class LockTimeout(RuntimeError):
+    pass
+
+
+class UnfinishedRestore(LockTimeout):
     pass
 
 
@@ -98,8 +106,9 @@ _held_guard = threading.Lock()
 
 
 @contextlib.contextmanager
-def locked(data_dir: Path, name: str, timeout: float | None = None):
-    """Hold the named lock for this data folder. Safe to take again while already holding it."""
+def locked(data_dir: Path, name: str, timeout: float | None = None, restoring: bool = False):
+    """Hold the named lock for this data folder. Safe to take again while already holding it.
+    Refused after a restore was cut off, because the files are then a mix of old and new."""
     path = Path(data_dir).resolve() / "locks" / f"{name}.lock"
     timeout = LOCK_TIMEOUT if timeout is None else timeout
     with _held_guard:
@@ -117,6 +126,14 @@ def locked(data_dir: Path, name: str, timeout: float | None = None):
                     fh.close()
                     raise LockTimeout(busy)
                 time.sleep(0.05)
+            left = path.parent.parent / UNFINISHED
+            if left.exists() and not restoring:
+                _unlock(fh)
+                fh.close()
+                cut = json.loads(left.read_text())
+                raise UnfinishedRestore(f"A restore was cut off, so your data is part old and part new. Finish it with: "
+                                        f"tradeos restore \"{cut['archive']}\" --replace. To go back instead, restore "
+                                        f"\"{cut['before']}\" the same way.")
             held.fh = fh
         held.depth += 1
         try:

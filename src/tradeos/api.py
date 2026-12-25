@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import local_only, runs
 from .config import Settings
+from .files import LockTimeout
 
 UI_DIST = Path(__file__).resolve().parents[2] / "ui" / "dist"
 
@@ -131,6 +132,10 @@ def create_app(st: Settings) -> FastAPI:
         if no:
             return JSONResponse({"detail": no[1]}, status_code=no[0])
         return await call_next(request)
+
+    @app.exception_handler(LockTimeout)
+    async def busy(request, e):
+        return JSONResponse({"detail": str(e)}, status_code=503)
 
     run_lock = threading.Lock()
     if "PYTEST_CURRENT_TEST" not in os.environ:

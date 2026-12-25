@@ -543,10 +543,12 @@ def cmd_deep_pack(st: Settings, args) -> None:
 
 def cmd_backup(st: Settings, args) -> None:
     from . import backup
+    if not backup.current_files(st):
+        sys.exit(f"There is no data to back up in {st.data_dir}. Run this from your Trade OS folder.")
     try:
         path = backup.backup(st, args.to)
-    except backup.BackupError as e:
-        sys.exit(str(e))
+    except (backup.BackupError, OSError) as e:
+        sys.exit(f"No backup was made: {e}")
     print(f"Backup written and checked: {path} ({len(backup.verify(path))} files)")
     print("It holds your holdings and trades. Keep it on your own drives, ideally a second one.")
 
@@ -555,7 +557,7 @@ def cmd_restore(st: Settings, args) -> None:
     from . import backup
     try:
         if args.into:
-            n = backup.restore_into(args.archive, args.into)
+            n = backup.restore_into(args.archive, args.into, st)
             print(f"Restored {n} files into {args.into}. Every file matched its recorded hash.")
         elif args.replace:
             n, safety = backup.restore_replace(st, args.archive)
@@ -563,7 +565,7 @@ def cmd_restore(st: Settings, args) -> None:
         else:
             sys.exit("Say where to restore: --into <empty folder> to check a backup, or --replace to overwrite "
                      "your current data (it is backed up first).")
-    except backup.BackupError as e:
+    except (backup.BackupError, OSError) as e:
         sys.exit(str(e))
 
 

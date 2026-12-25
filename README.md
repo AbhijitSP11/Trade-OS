@@ -171,9 +171,11 @@ All on stored end-of-day data, paper only.
 
 ## Backup and restore
 
-`tradeos backup` writes a checked zip of your data, settings and reports to `backups/` (or `--to <folder>`, ideally
-another drive). It never includes `.env`, and it does hold your holdings and trades. `tradeos restore <zip> --into
-<empty folder>` unpacks it for checking; `--replace` overwrites current data after backing that up first.
+`tradeos backup` writes a checked zip of your data, settings, reports and run logs to `backups/` (or `--to <folder>`,
+ideally another drive). It never includes `.env` or the raw price downloads, and it does hold your holdings and trades.
+`tradeos restore <zip> --into <empty folder>` unpacks it for checking; `--replace` overwrites current data after backing
+that up first. A restore that fails is undone. If the computer stops half way through one, every command says so and
+gives the line that finishes it.
 `tradeos serve` accepts requests only for this computer and refuses changes sent by other websites.
 
 ## First real backtest
