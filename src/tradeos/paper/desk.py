@@ -27,6 +27,7 @@ The ledger is data/store/paper/desk.json (private, git-ignored). Nothing here ca
 from __future__ import annotations
 
 import json
+import logging
 import math
 import shutil
 from dataclasses import dataclass
@@ -35,6 +36,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..accounting import desk as accounts
+from ..accounting.ledger import LedgerError
 from ..backtest.costs import CostModel
 from ..config import Settings
 from ..data import sessions
@@ -44,6 +47,8 @@ from ..data.pipeline import EOD
 from ..data.store import Store
 from ..risk.rules import RiskConfig, check_exit, exit_levels, sector_ok, share_quantity, target_allocation, loss_at_stop
 from ..files import guarded, locked, write_text
+
+log = logging.getLogger(__name__)
 
 NO_BAR_GIVE_UP = 5          # sessions a buy waits for the price of its fill day before it is rejected
 MAX_SESSIONS_BEHIND = 1     # today's close can take until tomorrow morning; anything older stops new buys
@@ -128,7 +133,7 @@ def _value_at(p: dict, close: float, day: str) -> None:
 def load(st: Settings, create: bool = True) -> dict:
     p = _path(st)
     if p.exists():
-        return json.loads(p.read_text())
+        return accounts.adopt(json.loads(p.read_text()))
     days = _all_dates(st)
     if not days and not create:
         return {}
@@ -155,6 +160,10 @@ def save(st: Settings, led: dict) -> None:
             raise DeskError("The paper desk changed while this was running. Nothing was saved; please try again.")
         led["revision"] = stored + 1
         write_text(p, json.dumps(led, indent=1, default=str))
+        try:     # a failure here is shown by `tradeos reconcile`, which tries again; it never stops the desk
+            accounts.sync(st, led)
+        except (LedgerError, OSError, ValueError) as e:
+            log.warning("paper desk events not recorded: %s", e)
 
 
 @guarded('desk')
@@ -469,13 +478,15 @@ def resolve(st: Settings, position_id: str, action: str, shares_per_share: float
         whole = int(exact + 1e-6)
         fraction = max(exact - whole, 0.0) if whole else 0.0
         p["qty"] = whole or exact
-        for k in ("entry_price", "stop", "target"):
+        p["entry_price"] = round(p["entry_price"] * f, 8)   # 4 places lost up to ten paise on 2,000 shares
+        for k in ("stop", "target"):
             p[k] = round(p[k] * f, 4)
+        paid = round(fraction * stored, 2)
         if fraction:
-            led["cash"] += fraction * stored
-            p["adjust_pnl"] = round(p.get("adjust_pnl", 0.0) + fraction * (stored - p["entry_price"]), 2)
+            led["cash"] += paid
+            p["adjust_pnl"] = p.get("adjust_pnl", 0.0) + paid - fraction * p["entry_price"]
         p.setdefault("actions", []).append({"ex_date": ex, "shares_per_share": float(shares_per_share),
-                                            "confirmed_on": day})
+                                            "confirmed_on": day, "cash": paid})
         text = (f"{p['symbol']}: you confirmed a split or bonus (ex-date {ex}). Restated from {old_qty} to "
                 f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
     else:
@@ -583,7 +594,7 @@ def update(st: Settings) -> dict:
         pnl = gross - cost - p["qty"] * p["entry_price"] - p["buy_cost"] + p.get("adjust_pnl", 0.0)
         led["cash"] += gross - cost
         p.update({"status": "closed", "exit_date": day, "exit_price": round(fill, 4), "exit_reason": reason,
-                  "sell_cost": round(cost, 2), "pnl": round(pnl, 2),
+                  "sell_cost": round(cost, 2), "sell_value": round(gross, 2), "pnl": round(pnl, 2),
                   "pnl_pct": round(pnl / (p["qty"] * p["entry_price"] + p["buy_cost"]) * 100, 3)})
         note = ""
         if day <= done:
@@ -652,7 +663,8 @@ def update(st: Settings) -> dict:
             led["positions"].append({
                 "id": pid, "symbol": o["symbol"], "company": names.get(o["symbol"], ""), "sector": o["sector"],
                 "order_id": o["id"], "source": o["source"], "note": o["note"], "qty": int(qty),
-                "entry_date": day, "entry_price": round(fill, 4), "buy_cost": round(cost, 2),
+                "entry_date": day, "entry_price": round(fill, 8), "buy_cost": round(cost, 2),
+                "bought_qty": int(qty), "buy_value": round(qty * fill, 2),   # never restated
                 "stop": round(stop, 4), "target": round(target, 4), "days_held": 0, "last_close": float(b.close),
                 "last_close_date": day, "checked_through": str((d - pd.Timedelta(days=1)).date()), "status": "open"})
             if not new:
