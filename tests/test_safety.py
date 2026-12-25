@@ -458,16 +458,6 @@ def test_confirming_no_trade_lets_the_checks_continue(st):
     assert pos["checked_through"] == "2025-01-03" and pos["days_held"] == 2
 
 
-def test_you_can_still_sell_a_held_position(st):
-    pos = holding(st)
-    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50, 50, 50)])
-    assert desk.update(st)["ledger"]["positions"][0]["hold"]
-    desk.place_sell(st, pos["id"])
-    add_days(st, [("BANKA", "2025-01-02", 51, 51, 51, 51)])
-    sold = desk.update(st)["ledger"]["positions"][0]
-    assert sold["status"] == "closed" and sold["exit_reason"] == "manual" and sold["qty"] == pos["qty"]
-
-
 def test_other_websites_cannot_use_the_local_api(st):
     from fastapi.testclient import TestClient
     from tradeos.api import create_app

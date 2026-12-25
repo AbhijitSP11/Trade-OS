@@ -10,15 +10,20 @@ Same rules as the backtester, so paper results and backtests can be compared:
     (risk.rules.check_exit), or your own sell order, filled at the next open
 Every order is kept, including rejected ones with the reason, so the desk is an audit trail.
 
-A split or bonus re-adjusts the stored prices, so open positions are restated to match (more
-shares at a lower price, same value) before any exit is checked. A fraction of a share is paid
-into cash.
+Every session is checked in order and once. A day NSE was open with no usable price for a held stock
+stops the walk for that stock, and your own sale of it waits too, until the price arrives or you say
+it did not trade.
+
+A split or bonus re-adjusts the stored prices, so an open position goes on hold until you confirm
+which it was, and is then restated to match (more shares at a lower price, same value) before any
+exit is checked. A fraction of a share is paid into cash.
 
 The ledger is data/store/paper/desk.json (private, git-ignored). Nothing here can reach a broker.
 """
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +33,7 @@ import pandas as pd
 
 from ..backtest.costs import CostModel
 from ..config import Settings
+from ..data import sessions
 from ..data.bars import adjusted_bars, company_of, rebase_factor, sector_of
 from ..data.pipeline import EOD
 from ..data.store import Store
@@ -76,6 +82,28 @@ def _all_dates(st: Settings, after=None) -> list[pd.Timestamp]:
         return []
     days = sorted(pd.to_datetime(d["date"]).unique())
     return [pd.Timestamp(x) for x in days if after is None or pd.Timestamp(x) > pd.Timestamp(after)]
+
+
+def _sessions(st: Settings, after, stored: list[pd.Timestamp] | None = None) -> list[pd.Timestamp]:
+    """Sessions after `after`, up to the newest stored day: every day with prices, and every day the
+    NSE calendar says was open even if no price has arrived for it."""
+    stored = _all_dates(st, after=after) if stored is None else stored
+    if not stored:
+        return []
+    cal = sessions.load(st)
+    held = cal.between(pd.Timestamp(after) + pd.Timedelta(days=1), stored[-1])
+    return sorted(set(stored) | {pd.Timestamp(d) for d in held if cal.covers(d)})
+
+
+def _usable(b) -> bool:
+    """Open, high, low and close are all there, above zero, and in the right order (to 0.1%)."""
+    o, h, low, c = (float(b.open), float(b.high), float(b.low), float(b.close))
+    return (all(math.isfinite(x) and x > 0 for x in (o, h, low, c))
+            and low <= min(o, c) * 1.001 and h >= max(o, c) * 0.999)
+
+
+def _value_at(p: dict, close: float, day: str) -> None:
+    p.update({"last_close": float(close), "last_close_date": day, "read_on": str(sessions.today_ist())})
 
 
 @guarded('desk')
@@ -259,6 +287,7 @@ def cancel(st: Settings, order_id: str) -> dict:
 # ---- prices that changed after the fact ----------------------------------------------------
 
 HOLD_RATIO_TOLERANCE = 0.02   # how far your split ratio may be from the change seen in stored prices
+FINAL_CLOSE_TOLERANCE = 0.03  # a close read the same evening may move this much when the exchange's own arrives
 
 
 def _stored_close(st: Settings, symbol: str, day: str) -> float | None:
@@ -287,6 +316,9 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
         if f == 1.0 and not p.get("hold"):
             continue
         stored = float(p["last_close"]) * f
+        if not p.get("hold") and p.get("read_on") == ref and abs(f - 1) <= FINAL_CLOSE_TOLERANCE:
+            _value_at(p, stored, ref)
+            continue
         if p.get("hold"):
             p["hold"]["stored_close"] = round(stored, 4)
         else:
@@ -347,6 +379,8 @@ def resolve(st: Settings, position_id: str, action: str, shares_per_share: float
     else:
         raise DeskError("action must be split or correction")
     p["last_close"] = stored
+    if action == "split":
+        p.pop("last_bar", None)   # it is on the old scale
     del p["hold"]
     _event(led, day, "resolved", p["symbol"], text, f"{p['id']}-{day}")
     save(st, led)
@@ -362,9 +396,9 @@ def confirm_no_trade(st: Settings, position_id: str) -> dict:
     first = p.get("waiting_for")
     if not first:
         raise DeskError(f"{p['symbol']} is not waiting for a price")
-    have = set(adjusted_bars(st, symbols=[p["symbol"]], start=first)["date"])
+    have = {b.date for b in adjusted_bars(st, symbols=[p["symbol"]], start=first).itertuples() if _usable(b)}
     missing = []
-    for d in _all_dates(st, after=p["checked_through"]):
+    for d in _sessions(st, after=p["checked_through"]):
         if d in have:
             break
         missing.append(str(d.date()))
@@ -395,7 +429,7 @@ def _start_tracking_checks(st: Settings, led: dict) -> None:
             continue
         day = p["checked_through"] = led["processed_through"]
         have = set(adjusted_bars(st, symbols=[p["symbol"]], start=p["entry_date"], end=day)["date"])
-        gaps = [str(d.date()) for d in _all_dates(st, after=pd.Timestamp(p["entry_date"]))
+        gaps = [str(d.date()) for d in _sessions(st, after=p["entry_date"])
                 if str(d.date()) <= day and d not in have]
         if gaps:
             _event(led, day, "review", p["symbol"],
@@ -410,8 +444,9 @@ def update(st: Settings) -> dict:
     """Fill orders, check exits and mark to market.
 
     Each position keeps its own checked-through date and walks every later session in order. A
-    session with no price for the stock stops the walk there until the price arrives, so a stop is
-    never skipped. Orders and the equity curve move forward with the newest session."""
+    session with no usable price for the stock stops the walk there until the price arrives, so a stop
+    is never skipped. The last session is checked again if its price has changed since. Orders and the
+    equity curve move forward with the newest session."""
     led = load(st)
     before = json.dumps(led, default=str)
     n_events = len(led["events"])
@@ -424,11 +459,15 @@ def update(st: Settings) -> dict:
         p.pop("waiting_note", None)
     floor = min([done] + [p["checked_through"] for p in _open(led) if not p.get("hold")]
                 + [o["placed"] for o in _pending(led, "sell")])
-    sessions = _all_dates(st, after=floor)
+    priced = _all_dates(st, after=floor)
+    days = _sessions(st, floor, priced)
     cfg = DeskConfig.from_settings(st)
     syms = sorted({p["symbol"] for p in _open(led)} | {o["symbol"] for o in _pending(led)})
-    bars = adjusted_bars(st, symbols=syms, start=sessions[0]) if syms and sessions else pd.DataFrame()
-    by = {(r.symbol, pd.Timestamp(r.date)): r for r in bars.itertuples()} if not bars.empty else {}
+    bars = adjusted_bars(st, symbols=syms, start=floor) if syms else pd.DataFrame()
+    by = {(r.symbol, pd.Timestamp(r.date)): r for r in bars.itertuples() if _usable(r)} if not bars.empty else {}
+    cal = sessions.load(st)
+    shut = {d for d in days if cal.covers(d) and not cal.is_session(d)}   # stray rows on a day NSE was closed
+    days = [d for d in days if d not in shut or any((s, d) in by for s in syms)]
     names = company_of(st)
     late: list[str] = []
     processed = 0
@@ -450,7 +489,26 @@ def update(st: Settings) -> dict:
         _event(led, day, "exit", p["symbol"], f"Paper sold {p['qty']} {p['symbol']} at {fill:,.2f} ({REASONS.get(reason, reason)}), "
                f"P&L Rs {pnl:,.0f} ({p['pnl_pct']:+.1f}%){note}", p["id"])
 
-    for d in sessions:
+    def check(p: dict, day: str, b) -> None:
+        """One session's stop, target and time check. The bar is kept, to notice if it changes."""
+        dec = check_exit(float(b.open), float(b.high), float(b.low), float(b.close), p["stop"], p["target"],
+                         p["days_held"], cfg.risk, entered_today=day == p["entry_date"],
+                         same_bar_priority=cfg.same_bar_priority, gap_fill_at_open=cfg.gap_fill_at_open)
+        p["checked_through"], p["last_bar"] = day, [float(b.open), float(b.high), float(b.low), float(b.close)]
+        if dec is not None:
+            sell(p, day, dec.price, dec.reason)
+
+    for p in _open(led):
+        day = p["checked_through"]
+        b = by.get((p["symbol"], pd.Timestamp(day)))
+        if p.get("hold") or b is None or not p.get("last_bar") or day in p.get("no_trade", []):
+            continue
+        if any(abs(new / old - 1) > 1e-6 for new, old in zip((b.open, b.high, b.low, b.close), p["last_bar"])):
+            if p["last_close_date"] == day:
+                _value_at(p, b.close, day)
+            check(p, day, b)
+
+    for d in days:
         day = str(d.date())
         new = day > done
         prev_equity = led["equity"][-1]["equity"]
@@ -488,42 +546,41 @@ def update(st: Settings) -> dict:
             o.update({"status": "filled", "fill_date": day, "fill_price": round(fill, 4), "qty": int(qty), "position_id": pid})
             _event(led, day, "fill", o["symbol"], f"Paper bought {qty} {o['symbol']} at {fill:,.2f}; stop {stop:,.2f}, "
                    f"target {target:,.2f}", o["id"])
-        # your own sell orders fill at the first price after you placed them, held or not
+        # your own sell orders fill at the first price after you placed them, once every earlier day is checked
         for o in _pending(led, "sell"):
             p = next((p for p in _open(led) if p["id"] == o["position_id"]), None)
             if p is None:
                 o["status"], o["reason"] = "cancelled", "position already closed"
+                continue
+            if p.get("hold") or p.get("waiting_for"):   # a stop may already have closed it on an unchecked day
+                o["reason"] = ("waits until you say why its past price changed" if p.get("hold")
+                               else f"waits for the price of {p['waiting_for']}")
                 continue
             b = by.get((o["symbol"], d))
             if b is None or day <= o["placed"]:
                 continue
             p["days_held"] += 1
             sell(p, day, float(b.open), "manual")
-            o.update({"status": "filled", "fill_date": day, "fill_price": p["exit_price"], "qty": p["qty"]})
+            o.update({"status": "filled", "reason": "", "fill_date": day, "fill_price": p["exit_price"], "qty": p["qty"]})
         for p in _open(led):
             if p.get("hold") or p.get("waiting_for") or day <= p["checked_through"]:
                 continue
             b = by.get((p["symbol"], d))
             if b is None:
-                if day in p.get("no_trade", []):
+                if day in p.get("no_trade", []) or d in shut:
                     p["checked_through"] = day
                 else:
                     p["waiting_for"] = day
                 continue
             p["days_held"] += 1
-            dec = check_exit(float(b.open), float(b.high), float(b.low), float(b.close), p["stop"], p["target"],
-                             p["days_held"], cfg.risk, entered_today=day == p["entry_date"],
-                             same_bar_priority=cfg.same_bar_priority, gap_fill_at_open=cfg.gap_fill_at_open)
-            p["last_close"], p["last_close_date"], p["checked_through"] = float(b.close), day, day
-            if dec is not None:
-                sell(p, day, dec.price, dec.reason)
-            elif p["days_held"] == cfg.risk.time_exit_days - 5:
+            _value_at(p, b.close, day)
+            check(p, day, b)
+            if p["status"] == "open" and p["days_held"] == cfg.risk.time_exit_days - 5:
                 _event(led, day, "time_warning", p["symbol"], f"{p['symbol']}: 5 sessions left before the "
                        f"{cfg.risk.time_exit_days}-session time exit", p["id"])
         if new:
-            mv = sum(p["qty"] * p["last_close"] for p in _open(led))
-            led["equity"].append({"date": day, "cash": round(led["cash"], 2), "invested": round(mv, 2),
-                                  "equity": round(led["cash"] + mv, 2), "positions": len(_open(led))})
+            if d in priced:
+                led["equity"].append({"date": day, **_totals(led)})
             led["processed_through"] = day
             processed += 1
 
@@ -531,27 +588,31 @@ def update(st: Settings) -> dict:
         missing = p.get("waiting_for")
         if not missing:
             continue
-        later = bars[(bars["symbol"] == p["symbol"]) & (bars["date"] > pd.Timestamp(missing))] if not bars.empty else bars
-        if not later.empty:   # value it at the newest price, even though the stop is not checked yet
-            p["last_close"] = float(later["close"].iloc[-1])
-            p["last_close_date"] = str(later["date"].iloc[-1].date())
-            below = later[later["low"] <= p["stop"]]
-            if not below.empty:
-                p["waiting_note"] = f"The price on {below['date'].iloc[0].date()} was at or below your stop"
+        later = [by[k] for k in sorted(by) if k[0] == p["symbol"] and k[1] > pd.Timestamp(missing)]
+        if later:   # value it at the newest price, even though the stop is not checked yet
+            _value_at(p, later[-1].close, str(later[-1].date.date()))
+            below = next((b for b in later if b.low <= p["stop"]), None)
+            if below is not None:
+                p["waiting_note"] = f"The price on {below.date.date()} was at or below your stop"
         if was_waiting.get(p["id"]) != missing:
             _event(led, led["processed_through"], "waiting", p["symbol"],
-                   f"{p['symbol']}: no price for {missing}. Its stop is not checked past that day until the price "
+                   f"{p['symbol']}: no usable price for {missing}. Its stop is not checked past that day until the price "
                    f"arrives. {p.get('waiting_note', 'Fetch prices again')}", f"{p['id']}-{missing}")
-    if late and not processed:
-        row = led["equity"][-1]
-        mv = sum(p["qty"] * p["last_close"] for p in _open(led))
-        row.update({"cash": round(led["cash"], 2), "invested": round(mv, 2), "equity": round(led["cash"] + mv, 2),
-                    "positions": len(_open(led))})
-        _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late exit in "
-               f"{', '.join(late)}", row["date"])
+    row, now = led["equity"][-1], _totals(led)
+    if not processed and abs(now["equity"] - row["equity"]) > 0.005:   # late prices or exits belong to the last row
+        row.update(now)
+        if late:
+            _event(led, row["date"], "correction", "", f"Equity for {row['date']} restated after a late exit in "
+                   f"{', '.join(late)}", row["date"])
     if json.dumps(led, default=str) != before:
         save(st, led)
     return {"ledger": led, "processed": processed, "events": led["events"][n_events:]}
+
+
+def _totals(led: dict) -> dict:
+    mv = sum(p["qty"] * p["last_close"] for p in _open(led))
+    return {"cash": round(led["cash"], 2), "invested": round(mv, 2), "equity": round(led["cash"] + mv, 2),
+            "positions": len(_open(led))}
 
 
 REASONS = {"stop": "stop hit", "stop_gap": "opened below the stop", "target": "target hit",
