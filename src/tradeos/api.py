@@ -157,6 +157,19 @@ def create_app(st: Settings) -> FastAPI:
         ch["date"] = pd.to_datetime(ch["date"]).dt.strftime("%Y-%m-%d")
         return {**check(st), "price_changes": _records(ch)}
 
+    @app.get("/api/setup")
+    def setup_status():
+        from .data.setup import status as what
+        return {"items": what(st)}
+
+    @app.post("/api/setup/files")
+    async def setup_files(files: list[UploadFile]):
+        from .data.setup import take_all
+        got = [(f.filename or "file.csv", await f.read()) for f in files[:50]]
+        if sum(len(d) for _, d in got) > 50_000_000:
+            raise HTTPException(413, "The files are larger than 50 MB together")
+        return {"files": take_all(st, got)}
+
     @app.get("/api/status")
     def status():
         return runs.data_status(st)

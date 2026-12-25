@@ -17,6 +17,7 @@ import { num, pct } from '../format'
 import { axis } from '../components/Bits'
 import { api2, type SystemStatus } from '../api2'
 import { HealthPanel, PriceChanges } from '../components/HealthPanel'
+import { SetupPanel } from '../components/SetupPanel'
 
 const FILL: Record<QualityStatus, string> = {
   VERIFIED: 'var(--color-ok)',
@@ -137,6 +138,7 @@ export function Quality() {
       {prov.config_error && <Banner status="error" title="Data settings conflict" description={prov.config_error} collapsible={false} />}
 
       <HealthPanel system={system} error={systemError} />
+      <SetupPanel />
 
       {q.rows === 0 ? (
         <div className="panel py-10">

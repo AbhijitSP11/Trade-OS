@@ -187,6 +187,10 @@ Steps 1 and 4 are the paid Dhan route (`ENABLE_DHAN=true`). On the free route, r
 
 1. **Dhan credentials.** Put `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `.env` (Data API plan needed for
    historical candles). The token expires; regenerate it on web.dhan.co when calls start failing with 401.
+Steps 2, 3, 5 and 6 in one go: put the downloaded CSVs in a folder and run `tradeos data-setup FOLDER --fetch`,
+or drop them on the Data quality page. It checks each file, then lists what is here and what is missing.
+`tradeos data-report` says how deep, complete and confirmed the stored prices are.
+
 2. **Current Nifty 500 list.** Download `ind_nifty500list.csv` from niftyindices.com
    (Indices > Broad Based > Nifty 500 > Index constituents) and run
    `tradeos import-constituents ~/Downloads/ind_nifty500list.csv`.

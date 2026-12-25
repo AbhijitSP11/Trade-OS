@@ -226,7 +226,7 @@ function DataFreshness({ status, system, error, onOpen }: { status: DataStatus |
     : last ? `Prices to ${fmtDate(last)}. Click for Data quality.` : 'No prices stored yet. Click for Data quality.'
   return (
     <button type="button" className="fresh-pill" onClick={onOpen} title={title}>
-      <span className={`status-dot ${tone}`} />{last ? <>Data <b>{fmtDate(last, true)}</b></> : 'No data'}{broken.length > 0 && <span>· {broken.length} broken</span>}
+      <span className={`status-dot ${tone}`} />{last ? <>Data <b>{fmtDate(last, true)}</b></> : 'No data'}{broken.length > 0 && <span>&nbsp;· {broken.length} broken</span>}
     </button>
   )
 }

@@ -27,9 +27,9 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P1 | 9 Same-evening close + change log | Built | tonight's Upstox price is used the same evening and replaced by the official one; every later change of a stored price is logged. Not tried on the live endpoint |
 | P1 | 10 Health check + clearer alerts | Built | `tradeos health`, the Data quality page and the Inbox: late prices, failed parts, an expiring key, no backup, failed Telegram messages, sums that disagree |
 | P1 | 11 Nightly self-start + catch-up | Built | `tradeos daily-schedule --install`; one failing part no longer stops the rest; a run missed while the PC was off starts later. Not yet run by Windows itself |
-| P1 | 12 One-step data setup | Not started | |
+| P1 | 12 One-step data setup | Built | `tradeos data-setup FOLDER --fetch` or drop the files on the Data quality page. A wrong file (another index, the price index without dividends, half a list) changes nothing. The second price source is still Yahoo, which this plan does not list: see §9 |
 | P1 | 13 Faster screener | Built | same numbers in a fifth of the time: 36 s instead of about 170 s for a made-up market the size of the PC's. Under 30 s still has to be measured there |
-| P1 | 14 Data report for PC | Not started | |
+| P1 | 14 Data report for PC | Built | `tradeos data-report`: depth, gaps, share confirmed, stopped stocks per year, and how many evenings in a row were complete (the gate needs 20). Not yet run on the PC's data |
 | P2 | 21–29 | Not started | |
 | P3 | 30–34 | Not started | |
 | P4 | 35–42 | Not started | |

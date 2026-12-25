@@ -169,8 +169,8 @@ def _desk(st: Settings) -> dict:
         return _c("desk", "Paper desk", UNKNOWN, "Not started.")
     held = [p["symbol"] for p in led["positions"] if p.get("hold")]
     wait = [p["symbol"] for p in led["positions"] if p.get("waiting_for")]
-    bits = ([f"on hold, stops paused: {', '.join(held)}"] if held else []) + ([f"waiting for a price: {', '.join(wait)}"] if wait else [])
-    return _c("desk", "Paper desk", BAD if bits else OK, "; ".join(bits).capitalize() + "." if bits else
+    bits = ([f"On hold, stops paused: {', '.join(held)}"] if held else []) + ([f"{'waiting' if held else 'Waiting'} for a price: {', '.join(wait)}"] if wait else [])
+    return _c("desk", "Paper desk", BAD if bits else OK, "; ".join(bits) + "." if bits else
               f"{len(led['positions'])} open, processed to {led.get('processed_through') or 'nothing yet'}.", "Open Paper desk and answer the question on the stock")
 
 

@@ -14,7 +14,7 @@ export function HealthPanel({ system, error }: { system: SystemStatus | null; er
   const note = system.bad || system.warn ? `${system.bad} broken · ${system.warn} to look at` : 'everything checked is working'
   return (
     <Panel title="Is it working?" note={note} bodyClassName="p-0">
-      <ul className="divide-y" style={{ borderColor: 'var(--color-rule)' }}>
+      <ul className="divide-y divide-[var(--color-rule)]">
         {system.checks.map((c) => (
           <li key={c.key} className="grid gap-x-4 gap-y-1 px-4 py-2.5 text-sm sm:grid-cols-[180px_130px_1fr]">
             <span className="font-medium">{c.label}</span>

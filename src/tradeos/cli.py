@@ -15,7 +15,6 @@ from . import runs
 from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
-from .data.universe import parse_constituents
 from .files import LockTimeout, write_text
 
 log = logging.getLogger("tradeos")
@@ -64,11 +63,56 @@ def cmd_init(st: Settings, args) -> None:
 
 
 def cmd_import_constituents(st: Settings, args) -> None:
-    store = _store(st)
-    text = Path(args.file).read_text()
-    df = parse_constituents(text)
-    write_text((store.manual / CONSTITUENTS_FILE), text)
-    print(f"imported {len(df)} constituents, {df['industry'].nunique()} industries")
+    _take(st, [args.file])
+
+
+def _take(st: Settings, paths: list[str]) -> None:
+    """Check and store downloaded files; exit code 1 when one was refused."""
+    from .data import setup
+    try:
+        files = [(p.name, p.read_bytes()) for p in setup.csv_files(paths)]
+    except (setup.SetupFileError, OSError) as e:
+        sys.exit(str(e))
+    if not files:
+        sys.exit("There is no CSV file there")
+    done = setup.take_all(st, files)
+    for r in done:
+        print(f"[{'ok  ' if r['ok'] else 'NOT '}] {r['file']}: {r['label']}. {r['text']}.")
+    if not all(r["ok"] for r in done):
+        sys.exit(1)
+
+
+def cmd_data_setup(st: Settings, args) -> None:
+    """Import downloaded files, fetch what can be fetched, then list what is here and what is missing."""
+    from . import cli_extra, jobs
+    from .data import instruments, setup
+    failed = 0
+    if args.files:
+        try:
+            _take(st, args.files)
+        except SystemExit as e:
+            print(e.code if isinstance(e.code, str) else "The files marked NOT were left out; nothing was stored from them.")
+            failed = 1
+    if args.fetch:
+        from .data.pipeline import run_eod
+        parts = [("list of shares", lambda: print(f"Upstox list of shares: {instruments.refresh(st)}")),
+                 ("prices", lambda: run_eod(st)), ("fundamentals", lambda: cli_extra.upstox_daily(st))]
+        for name, fn in parts:
+            if err := jobs.run_part(st, name, fn):
+                print(f"{name} failed: {err}")
+                failed = 1
+    word = {"have": "ok     ", "partial": "PARTLY ", "missing": "MISSING"}
+    print()
+    for i in setup.status(st):
+        print(f"[{word[i['state']]}] {i['label']}: {i['detail']}" + (f"\n          Without it: {i['without']}\n          Get it: {i['how']}" if i["how"] else ""))
+    if failed:
+        sys.exit(1)
+
+
+def cmd_data_report(st: Settings, args) -> None:
+    from .data import report
+    r = report.build(st)
+    print(json.dumps(r, indent=1) if args.json else "\n".join(report.lines(r)))
 
 
 def cmd_universe(st: Settings, args) -> None:
@@ -710,21 +754,11 @@ def cmd_nse_delivery(st: Settings, args) -> None:
 
 
 def cmd_import_corp_actions(st: Settings, args) -> None:
-    from .data.nse import parse_corporate_actions
-    store = _store(st)
-    frames = [parse_corporate_actions(Path(f).read_text()) for f in args.files]
-    df = pd.concat(frames, ignore_index=True)
-    all_ = store.append_table("corporate_actions", df, ["symbol", "ex_date", "kind", "value"])
-    print(f"parsed {len(df)} events ({df['kind'].value_counts().to_dict()}); table now {len(all_)} rows")
+    _take(st, args.files)
 
 
 def cmd_import_tri(st: Settings, args) -> None:
-    from .data.benchmark import parse_tri
-    store = _store(st)
-    df = pd.concat([parse_tri(Path(f).read_text()) for f in args.files])
-    all_ = store.append_table("benchmark_tri", df, ["date"]).sort_values("date")
-    store.write_table("benchmark_tri", all_)
-    print(f"benchmark has {len(all_)} days, {all_['date'].min().date()} to {all_['date'].max().date()}")
+    _take(st, args.files)
 
 
 def cmd_check_data(st: Settings, args) -> None:
@@ -1309,6 +1343,11 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("init", help="create settings.toml, .env and the index-changes file")
+    s = sub.add_parser("data-setup", help="one step: import downloaded CSVs (files or a folder), fetch the rest, list what is missing")
+    s.add_argument("files", nargs="*", help="CSV files from niftyindices.com and nseindia.com, or a folder with them")
+    s.add_argument("--fetch", action="store_true", help="also fetch the list of shares, prices and company results")
+    s = sub.add_parser("data-report", help="how deep, complete and confirmed the stored prices are (counts only, no holdings)")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("import-constituents", help="import the current Nifty 500 CSV from niftyindices.com")
     s.add_argument("file")
     s = sub.add_parser("universe", help="show point-in-time index members on a date")
@@ -1478,7 +1517,7 @@ def main(argv: list[str] | None = None) -> None:
         "watch-add": cmd_watch_add, "watch-drop": cmd_watch_drop, "signal": cmd_signal, "journal": cmd_journal,
         "review": cmd_review, "pattern": cmd_pattern, "patterns": cmd_patterns, "news": cmd_news, "news-watch": cmd_news_watch, "news-alias": cmd_news_alias, "predict-context": cmd_predict_context, "nse-masters": cmd_nse_masters, "eod": cmd_eod, "validate": cmd_validate,
         "dhan-master": cmd_dhan_master, "dhan-fetch": cmd_dhan_fetch, "nse-delivery": cmd_nse_delivery,
-        "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri,
+        "import-corp-actions": cmd_import_corp_actions, "import-tri": cmd_import_tri, "data-setup": cmd_data_setup, "data-report": cmd_data_report,
         "check-data": cmd_check_data, "backtest": cmd_backtest, "demo": cmd_demo, "compare": cmd_compare, "rulebook-test": cmd_rulebook_test, "candles": cmd_candles,
         "lookalike": cmd_lookalike, "setup": cmd_setup, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
