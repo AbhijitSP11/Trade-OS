@@ -162,3 +162,92 @@ def test_a_price_that_arrives_after_its_day_updates_that_days_value(st):
     add_days(st, [("BANKA", "2025-01-02", 104, 106, 103, 105)])
     led = desk.update(st)["ledger"]
     assert led["equity"][-1]["equity"] == pytest.approx(led["cash"] + pos["qty"] * 105, abs=0.01)
+
+
+# ---- an overnight jump that may not be real --------------------------------------------------
+
+def test_the_evening_of_a_split_does_not_sell_at_a_false_loss(st):
+    """On the ex-date the new price is halved, while the stored history is only re-adjusted later."""
+    before = holding(st)
+    add_days(st, [("BANKA", "2025-01-02", 50.5, 51, 50, 50.4)])
+    pos = position(st)
+    assert pos["status"] == "open" and pos["hold"]["kind"] == "jump" and pos["qty"] == before["qty"]
+    assert desk.update(st)["events"] == []                              # said once
+    with pytest.raises(desk.DeskError, match="ratio"):
+        desk.resolve(st, "BANKA", "split", 5, "2025-01-02")
+    with pytest.raises(desk.DeskError, match="ex-date"):
+        desk.resolve(st, "BANKA", "split", 2, "2025-01-03")
+    pos = desk.resolve(st, "BANKA", "split", 2, "2025-01-02")
+    assert pos["status"] == "open" and "hold" not in pos and pos["checked_through"] == "2025-01-02"
+    assert pos["qty"] == 2 * before["qty"] and pos["stop"] == pytest.approx(before["stop"] / 2, abs=0.01)
+    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50.5, 49.75, 50)])
+    pos = position(st)                                                  # the history follows: nothing is applied twice
+    assert "hold" not in pos and pos["qty"] == 2 * before["qty"]
+
+
+def test_a_jump_becomes_exact_once_the_history_is_adjusted(st):
+    before = holding(st)
+    add_days(st, [("BANKA", "2025-01-02", 52, 53, 51, 52)])
+    assert position(st)["hold"]["kind"] == "jump"
+    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50.5, 49.75, 50)])
+    hold = position(st)["hold"]
+    assert "kind" not in hold and hold["factor"] == 0.5
+    assert desk.resolve(st, "BANKA", "split", 2, "2025-01-02")["qty"] == 2 * before["qty"]
+
+
+def test_a_real_crash_is_booked_on_its_own_day_at_the_open(st):
+    holding(st)
+    add_days(st, [("BANKA", "2025-01-02", 60, 62, 55, 58), ("BANKA", "2025-01-03", 58, 70, 57, 69)])
+    assert position(st)["hold"]["kind"] == "jump"
+    sold = desk.resolve(st, "BANKA", "real")
+    assert sold["status"] == "closed" and sold["exit_date"] == "2025-01-02" and sold["exit_reason"] == "stop_gap"
+    assert sold["exit_price"] == pytest.approx(60 * 0.999)
+
+
+@pytest.mark.parametrize("open_, held, status", [(91, False, "closed"), (90, True, "open"), (88, True, "open"),
+                                                  (119, False, "open"), (121, True, "open")])
+def test_only_large_jumps_are_held(st, open_, held, status):
+    holding(st)
+    add_days(st, [("BANKA", "2025-01-02", open_, open_ + 0.5, open_ - 1, open_)])
+    pos = position(st)
+    assert bool(pos.get("hold")) is held and pos["status"] == status
+
+
+def test_your_sale_waits_on_the_day_of_the_jump(st):
+    pos = holding(st)
+    desk.place_sell(st, pos["id"])
+    add_days(st, [("BANKA", "2025-01-02", 50, 51, 49, 50)])
+    assert position(st)["status"] == "open"
+    sold = desk.resolve(st, "BANKA", "split", 2, "2025-01-02")
+    assert sold["exit_reason"] == "manual" and sold["qty"] == 2 * pos["qty"] and sold["pnl_pct"] > -1
+
+
+def test_a_wrong_price_that_is_corrected_lifts_the_hold(st):
+    holding(st)
+    add_days(st, [("BANKA", "2025-01-02", 10.1, 101, 10, 100)])         # a misplaced decimal
+    assert position(st)["hold"]
+    add_days(st, [("BANKA", "2025-01-02", 101, 101, 99, 100)])
+    pos = position(st)
+    assert "hold" not in pos and pos["status"] == "open" and pos["checked_through"] == "2025-01-02"
+
+
+def test_a_jump_after_days_without_trading_is_held_too(st):
+    before = holding(st)
+    market(st, "2025-01-02", "2025-01-03")
+    add_days(st, [("BANKA", "2025-01-06", 50, 51, 49, 50), ("BANKA", "2025-01-07", 50, 51, 49, 50.5)])
+    pos = position(st)
+    assert pos["waiting_for"] == "2025-01-02" and pos["last_close"] == 100   # half price may be a split, so not a loss yet
+    pos = desk.confirm_no_trade(st, "BANKA")
+    assert pos["hold"]["kind"] == "jump" and pos["hold"]["recorded_close"] == 100
+    pos = desk.resolve(st, "BANKA", "split", 2, "2025-01-03")           # the ex-date fell while it was not trading
+    assert pos["status"] == "open" and pos["qty"] == 2 * before["qty"] and pos["checked_through"] == "2025-01-07"
+    assert pos["last_close"] == 50.5
+
+
+def test_real_is_only_for_a_jump(st):
+    holding(st)
+    add_days(st, [("BANKA", "2024-12-31", 50, 50, 50, 50), ("BANKA", "2025-01-01", 50, 50, 50, 50)])
+    position(st)
+    with pytest.raises(desk.DeskError):
+        desk.resolve(st, "BANKA", "real")
+    assert desk.load(st)["positions"][0]["hold"]

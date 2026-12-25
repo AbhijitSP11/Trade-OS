@@ -58,7 +58,7 @@ export type PaperOrder = {
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
   position_id?: string; est_qty?: number
 }
-export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number }
+export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number; kind?: 'jump' }
 export type PaperPosition = {
   id: string; symbol: string; company: string; sector: string; source: string; note: string; qty: number
   entry_date: string; entry_price: number; buy_cost: number; stop: number; target: number; days_held: number; last_close: number
@@ -172,7 +172,7 @@ export const api2 = {
   timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
   paperBuy: (symbol: string, source = 'manual', note = '', ignore_stale = false) => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note, ignore_stale }),
-  paperResolve: (id: string, body: { action: 'split' | 'correction'; shares_per_share?: number; ex_date?: string }) =>
+  paperResolve: (id: string, body: { action: 'split' | 'correction' | 'real'; shares_per_share?: number; ex_date?: string }) =>
     post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/resolve`, body),
   paperNoTrade: (id: string) => post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/no-trade`, {}),
   paperSell: (position: string, note = '') => post<PaperOrder>('/api/paper/sell', { position, note }),

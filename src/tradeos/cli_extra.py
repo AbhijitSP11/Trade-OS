@@ -37,10 +37,12 @@ def cmd_paper(st: Settings, args) -> None:
     for p in v["positions"]:
         if p.get("hold"):
             h = p["hold"]
-            print(f"ON HOLD {p['symbol']} ({p['id']}): stored close for {h['price_date']} moved {h['recorded_close']:,.2f} -> "
-                  f"{h['stored_close']:,.2f}; {_pct(h['unadjusted_pct'])} against your entry if nothing is adjusted. Stop and target are paused.")
+            jumped = h.get("kind") == "jump"
+            what = f"opened on {h['date']} at" if jumped else f"stored close for {h['price_date']} moved"
+            print(f"ON HOLD {p['symbol']} ({p['id']}): {what} {h['stored_close']:,.2f}, from {h['recorded_close']:,.2f}; "
+                  f"{_pct(h['unadjusted_pct'])} against your entry if nothing is adjusted. Stop and target are paused.")
             print(f"  split or bonus: tradeos paper-resolve {p['id']} split --new-per-old 2 --ex-date YYYY-MM-DD")
-            print(f"  price correction: tradeos paper-resolve {p['id']} correction")
+            print(f"  {'a real move' if jumped else 'price correction'}: tradeos paper-resolve {p['id']} {'real' if jumped else 'correction'}")
         if p.get("waiting_for"):
             print(f"WAITING {p['symbol']} ({p['id']}): no price for {p['waiting_for']}, stop not checked since. {p.get('waiting_note', '')}")
             print(f"  fetch prices again, or if it did not trade: tradeos paper-no-trade {p['id']}")
@@ -582,8 +584,8 @@ def register(sub) -> dict:
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
     s.add_argument("symbol"); s.add_argument("--source", default="manual"); s.add_argument("--note", default="")
     s.add_argument("--ignore-stale", action="store_true", help="buy even if a held stock is waiting for a price or on hold")
-    r = sub.add_parser("paper-resolve", help="say why a held stock's past price changed")
-    r.add_argument("position"); r.add_argument("action", choices=["split", "correction"])
+    r = sub.add_parser("paper-resolve", help="say why a held stock's price changed: a split or bonus, a price correction, or a real move")
+    r.add_argument("position"); r.add_argument("action", choices=["split", "correction", "real"])
     r.add_argument("--new-per-old", type=float, help="shares you now have for each old share (2 for a 1:1 bonus)")
     r.add_argument("--ex-date")
     r = sub.add_parser("paper-no-trade", help="confirm a held stock did not trade on the days with no price")

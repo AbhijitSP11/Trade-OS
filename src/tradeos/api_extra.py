@@ -19,7 +19,7 @@ class PaperBuy(BaseModel):
 
 
 class PaperResolve(BaseModel):
-    action: str = Field(..., pattern="^(split|correction)$")
+    action: str = Field(..., pattern="^(split|correction|real)$")
     shares_per_share: float | None = Field(None, gt=0, le=1000)
     ex_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 

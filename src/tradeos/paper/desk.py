@@ -14,9 +14,10 @@ Every session is checked in order and once. A day NSE was open with no usable pr
 stops the walk for that stock, and your own sale of it waits too, until the price arrives or you say
 it did not trade.
 
-A split or bonus re-adjusts the stored prices, so an open position goes on hold until you confirm
-which it was, and is then restated to match (more shares at a lower price, same value) before any
-exit is checked. A fraction of a share is paid into cash.
+A split or bonus halves the new price first and re-adjusts the stored prices later. Either sign (an
+open 10% down or 20% up on the last close, or a past close that changed) puts an open position on
+hold until you say what it was. After a split it is restated to match (more shares at a lower price,
+same value) before any exit is checked. A fraction of a share is paid into cash.
 
 The ledger is data/store/paper/desk.json (private, git-ignored). Nothing here can reach a broker.
 """
@@ -288,6 +289,8 @@ def cancel(st: Settings, order_id: str) -> dict:
 
 HOLD_RATIO_TOLERANCE = 0.02   # how far your split ratio may be from the change seen in stored prices
 FINAL_CLOSE_TOLERANCE = 0.03  # a close read the same evening may move this much when the exchange's own arrives
+JUMP_DOWN, JUMP_UP = 0.90, 1.20  # an open this far from the last close can be a split, a bonus or a demerger
+JUMP_RATIO_TOLERANCE = 0.25   # on the ex-date itself the market move is mixed into the ratio
 
 
 def _stored_close(st: Settings, symbol: str, day: str) -> float | None:
@@ -312,6 +315,8 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
         # ledgers written before last_close_date: last_close came from the latest bar processed
         upto = b[b["date"] <= pd.Timestamp(day)]
         ref = p.get("last_close_date") or (day if upto.empty else str(upto["date"].iloc[-1].date()))
+        if ref < p.get("rescaled", ""):
+            continue   # already restated for a split that the stored history may or may not show yet
         f = rebase_factor(b, ref, p["last_close"])
         if f == 1.0 and not p.get("hold"):
             continue
@@ -319,7 +324,17 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
         if not p.get("hold") and p.get("read_on") == ref and abs(f - 1) <= FINAL_CLOSE_TOLERANCE:
             _value_at(p, stored, ref)
             continue
-        if p.get("hold"):
+        if p.get("hold", {}).get("kind") == "jump":
+            if f == 1.0:
+                now = b[b["date"] == pd.Timestamp(p["hold"]["date"])]
+                if not now.empty and _usable(now.iloc[-1]) and not _is_jump(p["hold"]["recorded_close"], now.iloc[-1]["open"]):
+                    _event(led, day, "resolved", p["symbol"], f"{p['symbol']}: the price for {p['hold']['date']} was corrected, "
+                           "so its stop and target are checked again", f"{p['id']}-{day}-price")
+                    del p["hold"]
+                continue
+            p["hold"] = {"date": p["hold"]["date"], "price_date": ref, "recorded_close": p["last_close"],
+                         "stored_close": round(stored, 4), "factor": f}   # the history now shows the exact ratio
+        elif p.get("hold"):
             p["hold"]["stored_close"] = round(stored, 4)
         else:
             p["last_close_date"] = ref
@@ -332,23 +347,58 @@ def _hold_changed_prices(st: Settings, led: dict) -> None:
         p["hold"]["unadjusted_pct"] = round((stored / p["entry_price"] - 1) * 100, 2)
 
 
+def _last_checked(p: dict) -> tuple[str, float] | None:
+    """The last day that traded and had its stop checked, with its close. last_close can already be
+    a newer price than that, while an older day is still missing."""
+    if p.get("last_bar"):
+        return p.get("last_bar_date", p["checked_through"]), p["last_bar"][3]
+    if p.get("last_close_date", "9999") <= p["checked_through"]:
+        return p["last_close_date"], p["last_close"]
+    return None
+
+
+def _is_jump(close: float, open_: float) -> bool:
+    """An open too far from the last close to be taken as a plain move."""
+    r = float(open_) / close
+    return r <= JUMP_DOWN + 1e-9 or r >= JUMP_UP - 1e-9
+
+
+def _hold_jump(led: dict, p: dict, day: str, open_: float, ref: str, close: float) -> None:
+    ratio = float(open_) / close
+    p["hold"] = {"date": day, "price_date": ref, "recorded_close": round(close, 4),
+                 "stored_close": round(float(open_), 4), "factor": ratio, "kind": "jump",
+                 "unadjusted_pct": round((float(open_) / p["entry_price"] - 1) * 100, 2)}
+    _event(led, day, "hold", p["symbol"],
+           f"{p['symbol']} is on hold: it opened at {float(open_):,.2f} on {day}, {(ratio - 1) * 100:+.0f}% from the last "
+           f"close of {close:,.2f}. That can be a split, a bonus or a demerger, or a real move. Its stop and target wait "
+           "until you say which", f"{p['id']}-{day}")
+
+
 @guarded('desk')
 def resolve(st: Settings, position_id: str, action: str, shares_per_share: float | None = None,
             ex_date: str | None = None) -> dict:
     """Clear a hold. action "split": a split or bonus, with how many shares one old share became
     (2 for a 1:1 bonus, 5 for a 1:5 split) and its ex-date. action "correction": the old stored
-    price was wrong and the position keeps its quantity, stop and target."""
+    price was wrong and the position keeps its quantity, stop and target. action "real": the stock
+    really opened that far away, so its exits are checked against that price."""
     led = update(st)["ledger"]
     p = _find_open(led, position_id)
     hold = p.get("hold")
     if not hold:
         raise DeskError(f"{p['symbol']} is not on hold")
-    ref = hold["price_date"]
+    ref, jumped = hold["price_date"], hold.get("kind") == "jump"
+    if action == ("correction" if jumped else "real"):
+        raise DeskError("A jump to a new price is either a split or bonus, or real. If the new price is wrong, fetch it again."
+                        if jumped else "A past price changed, so this is either a split or bonus, or a price correction")
     stored = _stored_close(st, p["symbol"], ref)
-    if stored is None:
+    if stored is None and not jumped:
         raise DeskError(f"No stored price for {p['symbol']} on {ref}. Fetch prices again first.")
     day = led["processed_through"]
-    if action == "correction":
+    if action == "real":
+        p.setdefault("real_moves", []).append(hold["date"])
+        stored = p["last_close"]
+        text = f"{p['symbol']}: you confirmed the move of {(hold['factor'] - 1) * 100:+.0f}% on {hold['date']} was real"
+    elif action == "correction":
         text = f"{p['symbol']}: you confirmed a price correction. Quantity, stop and target are unchanged"
     elif action == "split":
         if not shares_per_share or shares_per_share <= 0 or not ex_date:
@@ -359,10 +409,16 @@ def resolve(st: Settings, position_id: str, action: str, shares_per_share: float
             raise DeskError(f"Ex-date {ex_date!r} is not a date") from e
         if ex <= p["entry_date"]:
             raise DeskError(f"The ex-date must be after you bought ({p['entry_date']})")
+        if jumped and not ref < ex <= hold["date"]:
+            raise DeskError(f"The price changed between {ref} and {hold['date']}, so the ex-date must be after {ref} and "
+                            f"not later than {hold['date']}")
         f = 1.0 / float(shares_per_share)
-        if abs(hold["factor"] / f - 1) > HOLD_RATIO_TOLERANCE:
-            raise DeskError(f"That ratio moves prices x{f:.4g}, but the stored price moved x{hold['factor']:.4g}. "
+        if abs(hold["factor"] / f - 1) > (JUMP_RATIO_TOLERANCE if jumped else HOLD_RATIO_TOLERANCE):
+            raise DeskError(f"That ratio moves prices x{f:.4g}, but the price moved x{hold['factor']:.4g}. "
                             "Check the ratio.")
+        if jumped:   # the stored history is still on the old scale
+            stored = hold["recorded_close"] * f
+            p["last_close_date"], p["rescaled"] = ref, ex
         old_qty, exact = p["qty"], p["qty"] / f
         whole = int(exact + 1e-6)
         fraction = max(exact - whole, 0.0) if whole else 0.0
@@ -377,7 +433,7 @@ def resolve(st: Settings, position_id: str, action: str, shares_per_share: float
         text = (f"{p['symbol']}: you confirmed a split or bonus (ex-date {ex}). Restated from {old_qty} to "
                 f"{p['qty']:g} shares; stop {p['stop']:,.2f}, target {p['target']:,.2f}")
     else:
-        raise DeskError("action must be split or correction")
+        raise DeskError("action must be split, correction or real")
     p["last_close"] = stored
     if action == "split":
         p.pop("last_bar", None)   # it is on the old scale
@@ -494,7 +550,8 @@ def update(st: Settings) -> dict:
         dec = check_exit(float(b.open), float(b.high), float(b.low), float(b.close), p["stop"], p["target"],
                          p["days_held"], cfg.risk, entered_today=day == p["entry_date"],
                          same_bar_priority=cfg.same_bar_priority, gap_fill_at_open=cfg.gap_fill_at_open)
-        p["checked_through"], p["last_bar"] = day, [float(b.open), float(b.high), float(b.low), float(b.close)]
+        p["checked_through"] = p["last_bar_date"] = day
+        p["last_bar"] = [float(b.open), float(b.high), float(b.low), float(b.close)]
         if dec is not None:
             sell(p, day, dec.price, dec.reason)
 
@@ -512,6 +569,13 @@ def update(st: Settings) -> dict:
         day = str(d.date())
         new = day > done
         prev_equity = led["equity"][-1]["equity"]
+        for p in _open(led):
+            b = by.get((p["symbol"], d))
+            if b is None or day <= p["checked_through"] or p.get("hold") or p.get("waiting_for") or day in p.get("real_moves", []):
+                continue
+            seen = _last_checked(p)
+            if seen and _is_jump(seen[1], b.open):
+                _hold_jump(led, p, day, b.open, *seen)
         for o in _pending(led, "buy") if new else []:
             b = by.get((o["symbol"], d))
             if b is None:
@@ -553,7 +617,7 @@ def update(st: Settings) -> dict:
                 o["status"], o["reason"] = "cancelled", "position already closed"
                 continue
             if p.get("hold") or p.get("waiting_for"):   # a stop may already have closed it on an unchecked day
-                o["reason"] = ("waits until you say why its past price changed" if p.get("hold")
+                o["reason"] = ("waits until you say why its price changed" if p.get("hold")
                                else f"waits for the price of {p['waiting_for']}")
                 continue
             b = by.get((o["symbol"], d))
@@ -590,7 +654,12 @@ def update(st: Settings) -> dict:
             continue
         later = [by[k] for k in sorted(by) if k[0] == p["symbol"] and k[1] > pd.Timestamp(missing)]
         if later:   # value it at the newest price, even though the stop is not checked yet
-            _value_at(p, later[-1].close, str(later[-1].date.date()))
+            close = (_last_checked(p) or ("", p["last_close"]))[1]
+            for b in later:
+                if _is_jump(close, b.open):   # maybe a split: the same quantity at the new price would be a false loss
+                    break
+                close = b.close
+                _value_at(p, close, str(b.date.date()))
             below = next((b for b in later if b.low <= p["stop"]), None)
             if below is not None:
                 p["waiting_note"] = f"The price on {below.date.date()} was at or below your stop"

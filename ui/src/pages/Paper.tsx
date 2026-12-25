@@ -137,15 +137,17 @@ function Attention({ p, onDone }: { p: PaperPosition; onDone: () => void }) {
       <div className="font-medium">{p.symbol} {h ? 'is on hold' : `has no price for ${fmtDate(p.waiting_for)}`}</div>
       {h ? (
         <>
-          <p>The stored close for {fmtDate(h.price_date)} changed from {h.recorded_close.toFixed(2)} to {h.stored_close.toFixed(2)}.
-            With nothing adjusted you are at {pct(h.unadjusted_pct, 1, true)}. Say what happened, and the missed days are then checked.</p>
+          <p>{h.kind === 'jump'
+            ? `It opened at ${h.stored_close.toFixed(2)} on ${fmtDate(h.date)}, after a close of ${h.recorded_close.toFixed(2)}. A split, bonus or demerger does this, and so does a real move.`
+            : `The stored close for ${fmtDate(h.price_date)} changed from ${h.recorded_close.toFixed(2)} to ${h.stored_close.toFixed(2)}.`}
+            {' '}With nothing adjusted you are at {pct(h.unadjusted_pct, 1, true)}. Say what happened, and the missed days are then checked.</p>
           <div className="flex flex-wrap items-end gap-3">
             <TextInput label="New shares per old share" value={shares} onChange={setShares} placeholder="2 for a 1:1 bonus" width={200} size="sm" />
             <TextInput label="Ex-date" value={exDate} onChange={setExDate} placeholder="YYYY-MM-DD" width={140} size="sm" />
             <Button label="Confirm split or bonus" size="sm" variant="primary" isDisabled={busy || !(Number(shares) > 0) || !exDate}
                     onClick={() => run(() => api2.paperResolve(p.id, { action: 'split', shares_per_share: Number(shares), ex_date: exDate.trim() }))} />
-            <Button label="It was a price correction" size="sm" variant="secondary" isDisabled={busy}
-                    onClick={() => run(() => api2.paperResolve(p.id, { action: 'correction' }))} />
+            <Button label={h.kind === 'jump' ? 'It was a real move' : 'It was a price correction'} size="sm" variant="secondary" isDisabled={busy}
+                    onClick={() => run(() => api2.paperResolve(p.id, { action: h.kind === 'jump' ? 'real' : 'correction' }))} />
           </div>
         </>
       ) : (
