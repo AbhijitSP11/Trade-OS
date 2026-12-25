@@ -11,7 +11,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { api2, type Desk, type PaperOrder, type PaperPosition } from '../api2'
+import { api2, type Desk, type PaperOrder, type PaperPosition, type DividendDue } from '../api2'
 import { Panel } from '../components/Panel'
 import { TimeMachineButton } from '../components/TimeMachine'
 import { PaperBuyButton, Signed, axis, tooltip } from '../components/Bits'
@@ -90,6 +90,15 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
           : <Positions rows={d.positions} onOpenStock={onOpenStock} onSell={async (id) => { await api2.paperSell(id); load() }} />}
       </Panel>
 
+      {d.accounting && (d.accounting.clean === false || d.accounting.due.length > 0 || !!d.accounting.dividends) && (
+        <Panel title="Dividends and the books" note={d.accounting.text}>
+          {d.accounting.clean === false && <p className="text-sm is-bad">The two ways of adding up do not agree, so this page shows the older sums, without dividends. Run <code>tradeos reconcile</code> to see each difference.</p>}
+          {d.accounting.due.length > 0 && (
+            <ul className="space-y-2 text-sm">{d.accounting.due.map((x) => <Due key={x.event} x={x} onDone={load} />)}</ul>
+          )}
+        </Panel>
+      )}
+
       {d.pending.length > 0 && (
         <Panel title="Waiting for the next open" bodyClassName="p-2">
           <ul className="px-2 py-1 space-y-2 text-sm">
@@ -115,10 +124,29 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
       </div>
 
       <p className="footnote">
-        The desk uses the backtester's rules on end-of-day NSE data, so paper results and backtests compare like for like. It advances
+        The desk uses the backtester's rules on Upstox's end-of-day prices, so paper results and backtests compare like for like. It advances
         with <span className="measured">tradeos daily</span>. It never sends an order anywhere.
       </p>
     </div>
+  )
+}
+
+function Due({ x, onDone }: { x: DividendDue; onDone: () => void }) {
+  const [amount, setAmount] = useState(x.amount.toFixed(2))
+  const [date, setDate] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const save = async () => {
+    setMsg(null)
+    try { await api2.paperDividendPaid(x.event, { amount: Number(amount), date: date.trim() }); onDone() } catch (e) { setMsg(String(e).replace(/^Error: /, '')) }
+  }
+  return (
+    <li className="flex flex-wrap items-end gap-3">
+      <span><span className="font-medium">{x.symbol}</span> {rupees(x.amount)} due, ex-date {fmtDate(x.ex_date)}</span>
+      <TextInput label="Received, after tax" value={amount} onChange={setAmount} width={150} size="sm" />
+      <TextInput label="Paid on" value={date} onChange={setDate} placeholder="YYYY-MM-DD" width={130} size="sm" />
+      <Button label="Mark as paid" size="sm" variant="secondary" isDisabled={!(Number(amount) > 0) || !date} onClick={save} />
+      {msg && <span className="is-bad">{msg}</span>}
+    </li>
   )
 }
 
@@ -155,7 +183,7 @@ function Attention({ p, onDone }: { p: PaperPosition; onDone: () => void }) {
       {h ? (
         <>
           <p>{h.kind === 'jump'
-            ? `It opened at ${h.stored_close.toFixed(2)} on ${fmtDate(h.date)}, after a close of ${h.recorded_close.toFixed(2)}. A split, bonus or demerger does this, and so does a real move.`
+            ? `It opened at ${h.stored_close.toFixed(2)} on ${fmtDate(h.date)}, after a close of ${h.recorded_close.toFixed(2)}. A split, bonus or demerger does this, and so does a real move. A demerger or rights issue is entered on the Portfolio page.`
             : `The stored close for ${fmtDate(h.price_date)} changed from ${h.recorded_close.toFixed(2)} to ${h.stored_close.toFixed(2)}.`}
             {' '}With nothing adjusted you are at {pct(h.unadjusted_pct, 1, true)}. Say what happened, and the missed days are then checked.</p>
           <div className="flex flex-wrap items-end gap-3">

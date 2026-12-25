@@ -18,6 +18,11 @@ class PaperBuy(BaseModel):
     ignore_stale: bool = False
 
 
+class DividendPaid(BaseModel):
+    amount: float = Field(..., gt=0, le=1e9)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class ActionEntry(BaseModel):
     symbol: str = Field(..., max_length=30)
     kind: str
@@ -154,6 +159,15 @@ def register(app: FastAPI, st: Settings, records) -> None:
             return fn(*a, **k)
         except desk.DeskError as e:
             raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/reconcile")
+    def reconcile_all():
+        from .accounting import reconcile
+        return reconcile.everything(st)
+
+    @app.post("/api/paper/dividends/{event}/paid")
+    def paper_dividend_paid(event: str, req: DividendPaid):
+        return _desk(desk.dividend_paid, st, event, req.amount, req.date)
 
     @app.get("/api/actions")
     def actions_list(symbols: str = ""):

@@ -11,7 +11,7 @@ and a split or dividend that NSE and Upstox disagree about. data/manual/actions.
   real      a big fall that was only a fall: nothing changes, and it is not asked about again
 
 `books` says where it counts: paper, portfolio or both. An entry the paper desk already used cannot be
-dropped; that is what `tradeos ledger-reverse` is for.
+dropped, because its shares and cash were changed by it.
 """
 from __future__ import annotations
 

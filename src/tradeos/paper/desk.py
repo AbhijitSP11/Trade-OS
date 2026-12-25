@@ -37,6 +37,8 @@ from pathlib import Path
 import pandas as pd
 
 from ..accounting import desk as accounts
+from ..accounting import ledger, reconcile
+from ..accounting.book import replay
 from ..accounting.ledger import LedgerError
 from ..backtest.costs import CostModel
 from ..config import Settings
@@ -950,6 +952,45 @@ def _stopped_trading(st: Settings, led: dict) -> None:
 
 
 @guarded('desk')
+def dividend_paid(st: Settings, event: str, amount: float, day: str) -> dict:
+    """A dividend that was due has been paid: `amount` as received, after any tax taken off."""
+    led = update(st)["ledger"]
+    due = next((d for d in dividends_due(st, led) if d["event"] == event), None)
+    if due is None:
+        raise DeskError(f"No dividend {event!r} is due")
+    try:
+        d = str(pd.Timestamp(day).date())
+    except ValueError as e:
+        raise DeskError(f"{day!r} is not a date") from e
+    if not due["ex_date"] <= d <= str(_now(st).date()):
+        raise DeskError(f"It is paid after its ex-date ({due['ex_date']}) and not in the future")
+    if not (math.isfinite(amount) and 0 < amount <= due["amount"] * 1.001 + 0.01):
+        raise DeskError(f"Rs {due['amount']:,.2f} is due. Enter what was paid, after tax")
+    led.setdefault("dividends_paid", []).append({"event": event, "symbol": due["symbol"], "amount": round(amount, 2), "day": d})
+    led["cash"] += round(amount, 2)
+    _event(led, led["processed_through"], "dividend", due["symbol"], f"{due['symbol']} dividend of Rs {amount:,.2f} received", event)
+    save(st, led)
+    update(st)
+    return {**due, "paid": round(amount, 2)}
+
+
+def dividends_due(st: Settings, led: dict) -> list[dict]:
+    """Dividends counted on their ex-date and not yet marked as paid."""
+    ev = ledger.read(st, accounts.book_name(led))
+    paid = {e.refers_to for e in ev if e.type in ("dividend_paid", "reversal")}
+    out = []
+    for e in ev:
+        if e.type == "dividend" and e.id not in paid:
+            before = [x for x in ev if x.day < e.day or (x.day == e.day and x.id == e.id)]
+            known = {x.id for x in before}
+            amount = float(replay([x for x in before if x.type not in ("dividend_paid", "reversal") or x.refers_to in known]).receivable
+                           - replay([x for x in before if x.id != e.id and (x.type not in ("dividend_paid", "reversal") or x.refers_to in known)]).receivable)
+            if amount:
+                out.append({"event": e.id, "symbol": e.symbol, "ex_date": e.day, "per_share": float(e.per_share), "amount": round(amount, 2), "source": e.source})
+    return out
+
+
+@guarded('desk')
 def settle(st: Settings, position_id: str, price: float, day: str, why: str) -> dict:
     """Close a stock that stopped trading with what was really paid a share: a buyback at delisting, or 0
     to write it off. Only for a stock with no price for 20 sessions, and never automatic."""
@@ -1038,7 +1079,15 @@ def _benchmark(st: Settings, start: str) -> pd.Series | None:
 def view(st: Settings) -> dict:
     led = update(st)["ledger"]
     cfg = DeskConfig.from_settings(st)
+    check = reconcile.desk(st, led)
+    # the event list is used only while it agrees with the desk; otherwise the page shows the desk's own sums and says so
+    book = replay(ledger.read(st, accounts.book_name(led))) if accounts.use_events(st) and check["clean"] else None
     eq = pd.DataFrame(led["equity"])
+    if book is not None and book.dividends:
+        ev = ledger.read(st, accounts.book_name(led))
+        steps = {d: float(replay(ev, as_of=d).receivable) for d in sorted({e.day for e in ev if e.type in ("dividend", "dividend_paid", "reversal")})}
+        eq["due"] = [next((v for d, v in reversed(steps.items()) if d <= day), 0.0) for day in eq["date"]]
+        eq["equity"] = eq["equity"] + eq.pop("due")
     eq["date"] = pd.to_datetime(eq["date"])
     bench = _benchmark(st, led["started"])
     if bench is not None and len(bench):
@@ -1054,6 +1103,9 @@ def view(st: Settings) -> dict:
         if p.get("stopped_since"):   # what it would do to you if the last price is not what you get
             p["if_half"], p["if_nothing"] = round(-value / 2, 2), round(-value, 2)
         cost_basis = p["qty"] * p["entry_price"] + p["buy_cost"]
+        if book is not None:
+            cost_basis = float(book.lots[p["id"]].cost)
+            p["dividends"] = round(float(book.lots[p["id"]].dividends), 2)
         opened.append({**p, "value": round(value, 2), "unrealised": round(value - cost_basis, 2),
                        "unrealised_pct": round((value / cost_basis - 1) * 100, 2),
                        "to_stop_pct": round((p["stop"] / p["last_close"] - 1) * 100, 2),
@@ -1063,7 +1115,12 @@ def view(st: Settings) -> dict:
     sectors: dict[str, float] = {}
     for p in opened:
         sectors[p["sector"]] = sectors.get(p["sector"], 0.0) + p["value"]
-    closed = sorted([p for p in led["positions"] if p["status"] == "closed"], key=lambda p: p["exit_date"], reverse=True)
+    closed = sorted([dict(p) for p in led["positions"] if p["status"] == "closed"], key=lambda p: p["exit_date"], reverse=True)
+    for p in closed if book is not None else ():
+        x = book.lots[p["id"]]
+        basis = p["pnl"] / p["pnl_pct"] * 100 if p["pnl_pct"] else p["qty"] * p["entry_price"] + p["buy_cost"]
+        p.update({"dividends": round(float(x.dividends), 2), "pnl": round(float(x.realised + x.dividends), 2)})
+        p["pnl_pct"] = round(p["pnl"] / basis * 100, 3)
     return {
         "as_of": led["processed_through"], "started": led["started"], "capital": led["capital"],
         "cash": round(led["cash"], 2), "equity": float(last["equity"]), "invested": float(last["invested"]),
@@ -1075,6 +1132,9 @@ def view(st: Settings) -> dict:
                   "max_sector_weight": cfg.risk.max_sector_weight, "time_exit_days": cfg.risk.time_exit_days,
                   "slippage_bps": cfg.slip * 10_000},
         "positions": opened,
+        "accounting": {"source": "events" if book is not None else "desk", "clean": check["clean"], "text": check["text"],
+                       "dividends": float(book.dividends) if book is not None else None, "receivable": float(book.receivable) if book is not None else None,
+                       "due": dividends_due(st, led) if book is not None else []},
         "pending": _pending(led),
         "orders": sorted(led["orders"], key=lambda o: (o["placed"], int(o["id"][1:])), reverse=True)[:200],
         "closed": closed,

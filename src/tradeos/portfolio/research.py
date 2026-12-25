@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..accounting import desk as accounts
 from ..accounting.portfolio import since_statement
 from ..config import Settings
 from ..data import entered
@@ -199,7 +200,8 @@ def trend_label(r: dict) -> str:
     return "Mixed"
 
 
-def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
+def portfolio_report(st: Settings, as_of: str | None = None, use_events: bool | None = None) -> dict | None:
+    use_events = accounts.use_events(st) if use_events is None else use_events
     store = Store(st.data_dir)
     snaps = snapshots(store)
     if not snaps:
@@ -246,7 +248,7 @@ def portfolio_report(st: Settings, as_of: str | None = None) -> dict | None:
         sym, qty = r["symbol"], float(r["qty"] or 0)
         cost = float(r["buy_value"] or 0) if r["cost_known"] else None
         now = {"lots": [{"symbol": sym, "qty": qty, "cost": cost, "dividends": 0.0}], "notes": [], "unsure": False}
-        if isinstance(sym, str) and not bars.empty:
+        if use_events and isinstance(sym, str) and not bars.empty:
             now = since_statement(sym, qty, cost, r["close"], as_of, adjusted[adjusted["symbol"] == sym], listed, yours, latest_market)
         for k, lot in enumerate(now["lots"]):
             res = look(lot["symbol"])

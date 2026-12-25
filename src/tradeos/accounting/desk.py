@@ -69,7 +69,13 @@ def events(led: dict, dividends: pd.DataFrame | None = None) -> list[Event]:
             out.append(Event("settlement" if p["exit_reason"] == "settlement" else "sell", p["exit_date"], f"{p['id']}:sell", p["symbol"],
                              qty=str(p["qty"]), fee=money(p["sell_cost"]), amount=money(p.get("sell_value", p["qty"] * p["exit_price"])),
                              note=p["exit_reason"], **first))
+    for d in led.get("dividends_paid", []):
+        out.append(Event("dividend_paid", d["day"], f"paid:{d['event']}", d["symbol"], amount=money(d["amount"]), refers_to=d["event"], source="you"))
     return out
+
+
+def use_events(st: Settings) -> bool:
+    return bool(st.section("accounting").get("use_events", True))
 
 
 def sync(st: Settings, led: dict) -> dict:

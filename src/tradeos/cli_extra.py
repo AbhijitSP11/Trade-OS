@@ -100,6 +100,38 @@ def cmd_paper_resolve(st: Settings, args) -> None:
     print(f"{p['symbol']}: resolved. Now {p['qty']:g} shares, stop {p['stop']:,.2f}, target {p['target']:,.2f}, {p['status']}.")
 
 
+def cmd_reconcile(st: Settings, args) -> None:
+    from .accounting import reconcile
+    from .paper import desk
+    if desk.load(st, create=False):
+        desk.update(st)
+    out = reconcile.everything(st)
+    for r in out:
+        print(f"{'OK ' if r['clean'] else '-- ' if r['clean'] is None else 'NOT EQUAL '}{r['book']}: {r['text']}")
+        for x in r["lines"]:
+            if args.all or not x["ok"] or x["explained"]:
+                print(f"    {'ok' if x['ok'] else 'DIFFERENT'}  {x['what']}: {x['old']} | {x['new']}" + (f"  ({x['explained']})" if x["explained"] else ""))
+    if any(r["clean"] is False for r in out):
+        sys.exit(1)
+
+
+def cmd_paper_dividend(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        if args.event is None:
+            due = desk.dividends_due(st, desk.update(st)["ledger"])
+            for d in due:
+                print(f"{d['event']:<6} {d['symbol']:<12} ex-date {d['ex_date']}  Rs {d['amount']:,.2f} due")
+            print("" if due else "No dividends are due.")
+            return
+        if args.amount is None or args.date is None:
+            sys.exit("Give --amount and --date as well")
+        r = desk.dividend_paid(st, args.event, args.amount, args.date)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{r['symbol']}: Rs {r['paid']:,.2f} received.")
+
+
 def cmd_actions(st: Settings, args) -> None:
     import pandas as pd
     from .data import actions, entered
@@ -637,6 +669,10 @@ def register(sub) -> dict:
     r.add_argument("position"); r.add_argument("action", choices=["split", "correction", "real"])
     r.add_argument("--new-per-old", type=float, help="shares you now have for each old share (2 for a 1:1 bonus)")
     r.add_argument("--ex-date")
+    r = sub.add_parser("reconcile", help="compare the old sums with the event list; ends with an error if they differ")
+    r.add_argument("--all", action="store_true", help="also show every line that agrees")
+    r = sub.add_parser("paper-dividend", help="list the dividends due on paper holdings, or mark one as paid")
+    r.add_argument("event", nargs="?"); r.add_argument("--amount", type=float, help="rupees received, after tax"); r.add_argument("--date")
     r = sub.add_parser("actions", help="splits, bonuses and dividends: what is listed, what is unclear, what you entered")
     r.add_argument("symbol", nargs="?"); r.add_argument("--all", action="store_true")
     r = sub.add_parser("action-add", help="enter a rights issue, merger or demerger, or correct a split or dividend")
@@ -728,7 +764,7 @@ def register(sub) -> dict:
     return {
         "backup": cmd_backup, "restore": cmd_restore,
         "paper-resolve": cmd_paper_resolve, "paper-no-trade": cmd_paper_no_trade, "paper-settle": cmd_paper_settle,
-        "actions": cmd_actions, "action-add": cmd_action_add, "action-drop": cmd_action_drop,
+        "reconcile": cmd_reconcile, "paper-dividend": cmd_paper_dividend, "actions": cmd_actions, "action-add": cmd_action_add, "action-drop": cmd_action_drop,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,
