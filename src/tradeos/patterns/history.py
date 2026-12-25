@@ -15,6 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import COMPLETE_LOOKBACK, latest_complete
 from ..data.store import Store
 from ..files import write_text
 
@@ -39,6 +40,9 @@ def load_history(st: Settings, demo: bool = False) -> History:
             prices, universe, _, _, notes = runs._real_inputs(st, "pit")
         except runs.SetupError:
             prices, universe, _, _, notes = runs._real_inputs(st, "current")
+        newest = pd.concat([p[["date"]].tail(2 * COMPLETE_LOOKBACK).assign(symbol=s) for s, p in prices.items()])
+        end = latest_complete(newest)
+        prices = {s: p[p["date"] <= end] for s, p in prices.items()}
     clean = {}
     for s, p in prices.items():
         p = p.sort_values("date").reset_index(drop=True)

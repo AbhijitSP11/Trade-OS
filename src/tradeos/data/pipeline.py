@@ -208,12 +208,16 @@ def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog 
     published = usable_ohlcv(v, usable)
     for sym, df in published.items():
         store.write_ohlcv(sym, df, merge=False)  # the NSE history is the source of truth
+    withdrawn = sorted(set() if v.empty else {s for s in set(v["symbol"]) - set(published) if store.ohlcv_path(s).exists()})
+    for sym in withdrawn:
+        store.drop_ohlcv(sym)  # none of its prices pass any more, so backtests must not keep the old ones
     summary = summarize_quality(v)
-    runlog.step("validate", rows=summary["rows"], counts=summary["counts"], published_symbols=len(published),
+    runlog.step("validate", rows=summary["rows"], counts=summary["counts"], published_symbols=len(published), withdrawn=withdrawn[:50],
                 usable_statuses=usable, scope="tracked universe" if symbols else "all NSE symbols")
     c = summary["counts"]
     echo(f"validated {summary['rows']} rows: {c['VERIFIED']} VERIFIED, {c['UNVERIFIED']} UNVERIFIED, "
-         f"{c['INVALID']} INVALID; {len(published)} symbols published for backtests ({', '.join(usable)} rows only)")
+         f"{c['INVALID']} INVALID; {len(published)} symbols published for backtests ({', '.join(usable)} rows only)"
+         + (f"; {len(withdrawn)} taken out, because none of their prices pass any more" if withdrawn else ""))
     if own_log:
         runlog.save(summary={k: summary[k] for k in ("rows", "symbols", "counts", "last_date")})
     return summary

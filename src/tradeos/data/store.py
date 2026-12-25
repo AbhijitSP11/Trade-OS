@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..files import locked, read_parquet, write_parquet
+from ..files import locked, read_parquet, remove, write_parquet
 
 OHLCV_COLS = ["date", "open", "high", "low", "close", "volume"]
 
@@ -42,6 +42,11 @@ class Store:
         df = read_parquet(path)
         df["date"] = pd.to_datetime(df["date"])
         return df
+
+    def drop_ohlcv(self, symbol: str) -> None:
+        path = self.ohlcv_path(symbol)
+        with locked(self.data_dir, f"ohlcv-{path.stem}"):
+            remove(path)
 
     def ohlcv_symbols(self) -> list[str]:
         return sorted(p.stem for p in (self.store / "ohlcv").glob("*.parquet"))

@@ -276,3 +276,41 @@ def test_api_flow(st, monkeypatch):
     assert c.post(f"/api/deep/ACME/docs/{doc['id']}", json={"period": "FY25"}).json()["period"] == "FY25"
     assert c.delete(f"/api/deep/ACME/docs/{doc['id']}").status_code == 200
     assert c.get("/api/deep/bad sym!").status_code == 400
+
+
+def test_holdings_trades_and_notes_never_reach_gemini(st, monkeypatch):
+    """Google may read what is sent on the free tier."""
+    import json
+    import pandas as pd
+    from tradeos.data.store import Store
+    from tradeos.journal.store import log_signal
+    from tradeos.paper import desk
+    from tradeos.portfolio.research import save_statement
+    from tradeos.portfolio.statement import parse_statement
+    from tradeos.rules import watchlist
+    from test_borrowed import frame
+    from test_portfolio import csv, statement_rows
+    root = load_settings().root
+    (st.root / "config").mkdir()
+    (st.root / "config" / "rules.example.toml").write_bytes((root / "config" / "rules.example.toml").read_bytes())
+    s = Store(st.data_dir)
+    s.upsert_partitioned("eod", pd.concat([frame("ACME", [100.0] * 400), frame("NIFTYBEES", [100.0] * 400)]), ["symbol", "date"])
+    s.write_table("equity_list", pd.DataFrame([{"symbol": "ACME", "company": "Acme Industries Limited", "isin": "INE000A01011", "series": "EQ"}]))
+    raw = csv(statement_rows(holdings=[["Acme Industries Limited", "INE000A01011", 918273, 64.21, 58962309, 100, 91827300, 32864991]]))
+    save_statement(st, parse_statement(raw, "h.csv"), raw, "h.csv")
+    desk.place_buy(st, "ACME", note="SECRETNOTE desk")
+    watchlist.add_manual(st, "ACME", note="SECRETNOTE watchlist")
+    log_signal(st, {"symbol": "ACME", "call": "Buy", "reasoning": "SECRETNOTE journal", "source": "claude",
+                    "forecasts": {"3m": {"direction": "up", "confidence": 0.6}}, "stop": 90, "target": 120})
+    add_docs(st)
+    sent = []
+
+    def fake(parts, key, model, http=None, on_retry=None):
+        sent.append(json.dumps(parts, default=str))
+        return FakeGemini()(parts, key, model)
+
+    monkeypatch.setattr(analyze.sources, "gemini_json", fake)
+    analyze.run(st, "ACME", http=Models(), sleep=lambda s: None)
+    assert len(sent) == len(analyze.SECTIONS) + 1 and "rule_score" in "".join(sent)
+    for private in ("SECRETNOTE", "918273", "64.21", "in_portfolio"):
+        assert private not in "".join(sent), private

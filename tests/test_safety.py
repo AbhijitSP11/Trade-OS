@@ -503,3 +503,64 @@ def test_a_part_filled_day_is_not_treated_as_today(st):
     assert len(cached_screen(st)) == len(full)
     add_days(st, [(s, "2025-01-01", 100, 101, 99, 100) for s in ("BANKB", "ITA", "ITB", "NIFTYBEES")])
     assert str(latest_date(st).date()) == "2025-01-01" and cached_screen(st)["date"].iloc[0] == "2025-01-01"
+
+
+def many_old_stocks(st, n=40):
+    """What NSE's files leave behind: far more stocks than Upstox is asked for."""
+    days = [str(d.date()) for d in pd.bdate_range(end="2024-12-31", periods=15)]
+    add_days(st, [(f"OLD{i}", d, 100, 101, 99, 100) for i in range(n) for d in days])
+
+
+FIVE = ("BANKA", "BANKB", "ITA", "ITB", "NIFTYBEES")
+
+
+def test_moving_from_nse_files_to_upstox_does_not_freeze_the_screens(st):
+    from tradeos.data import sessions
+    from tradeos.data.bars import latest_date
+    from tradeos.screener.engine import cached_screen
+    many_old_stocks(st)
+    add_days(st, [("BANKA", "2025-01-01", 100, 101, 99, 100)])                       # "Track daily" only
+    assert str(latest_date(st).date()) == "2024-12-31"
+    assert [p["date"] for p in sessions.check(st, start="2024-12-20")["partial"]] == ["2025-01-01"]
+    add_days(st, [(s, "2025-01-01", 100, 101, 99, 100) for s in FIVE])               # every stock Upstox is asked for
+    assert str(latest_date(st).date()) == "2025-01-01"
+    assert set(cached_screen(st)["date"]) == {"2025-01-01"} and not sessions.check(st, start="2024-12-20")["partial"]
+
+
+@pytest.mark.parametrize("why", ["nse_files", "no_stock_list"])
+def test_a_handful_of_stocks_is_not_a_full_day(st, why, monkeypatch):
+    from tradeos.data.bars import latest_date
+    many_old_stocks(st)
+    if why == "nse_files":
+        monkeypatch.setenv("PRIMARY_EOD_PROVIDER", "NSE")
+    else:
+        (Store(st.data_dir).manual / "ind_nifty500list.csv").unlink()
+    add_days(st, [(s, "2025-01-01", 100, 101, 99, 100) for s in FIVE])
+    assert str(latest_date(st).date()) == "2024-12-31"
+
+
+def test_pattern_and_sector_pages_ignore_a_part_filled_day(st):
+    from tradeos.data.bars import adjusted_bars
+    from tradeos.patterns.history import load_history
+    store = Store(st.data_dir)
+    for sym, g in adjusted_bars(st).groupby("symbol"):
+        store.write_ohlcv(sym, g.drop(columns="symbol"), merge=False)
+    late = pd.DataFrame({"date": [pd.Timestamp("2025-01-01")], "open": [100.0], "high": [101.0], "low": [99.0],
+                         "close": [100.0], "volume": [1000]})
+    store.write_ohlcv("BANKA", late)
+    assert {str(p["date"].max().date()) for p in load_history(st).prices.values()} == {"2024-12-31"}
+    for sym in FIVE[1:4]:
+        store.write_ohlcv(sym, late)
+    assert {str(p["date"].max().date()) for p in load_history(st).prices.values()} == {"2025-01-01"}
+
+
+def test_prices_that_fail_a_later_check_leave_the_backtests(st, monkeypatch):
+    from tradeos.data import pipeline
+    monkeypatch.setitem(st.raw, "validation", {**st.validation(), "usable_statuses": ["UNVERIFIED", "VERIFIED"]})
+    store = Store(st.data_dir)
+    pipeline.run_validate(st, symbols=["BANKA", "BANKB"], echo=lambda *_: None)
+    assert store.read_ohlcv("BANKA") is not None
+    monkeypatch.setitem(st.raw, "validation", {**st.validation(), "usable_statuses": ["VERIFIED"]})
+    pipeline.run_validate(st, symbols=["BANKA"], echo=lambda *_: None)
+    assert store.read_ohlcv("BANKA") is None
+    assert store.read_ohlcv("BANKB") is not None            # it was not checked in that run

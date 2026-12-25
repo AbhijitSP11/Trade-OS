@@ -154,7 +154,7 @@ def check(st: Settings, start=None, end=None, table: str = "eod") -> dict:
     conflicts: days the list says were closed that have a full market of prices, or the reverse
     unlisted:  years with no official list, where a gap cannot be told from a holiday
     """
-    from .bars import COMPLETE_LOOKBACK, COMPLETE_SHARE
+    from .bars import COMPLETE_SHARE, asked_stocks, expected_on
     from .store import Store
     cal = load(st)
     d = Store(st.data_dir).read_partitioned(table, start=start, end=end, columns=["date", "symbol"])
@@ -169,16 +169,16 @@ def check(st: Settings, start=None, end=None, table: str = "eod") -> dict:
                                | {y for y in range(first.year, last.year + 1) if y not in cal.years}))
     days = sorted(by_day)
     pos = {x: i for i, x in enumerate(days)}
+    asked = asked_stocks(st)
     for x in expected:
         if x not in by_day:
             if cal.covers(x):
                 out["conflicts" if cal.is_special(x) else "missing"].append(
                     {"date": str(x), "why": f"no prices for the special session ({cal.days[x][1]})"} if cal.is_special(x) else str(x))
             continue
-        i = pos[x]
-        recent = set().union(*(by_day[k] for k in days[max(0, i - COMPLETE_LOOKBACK):i])) if i else set()
-        if recent and len(by_day[x] & recent) < COMPLETE_SHARE * len(recent):
-            out["partial"].append({"date": str(x), "stocks": len(by_day[x]), "expected": len(recent)})
+        due = expected_on(by_day, days, pos[x], asked)
+        if len(by_day[x] & due) < COMPLETE_SHARE * len(due):
+            out["partial"].append({"date": str(x), "stocks": len(by_day[x]), "expected": len(due)})
     typical = pd.Series([len(v) for v in by_day.values()]).median()
     for x in days:
         if not cal.is_session(x) and cal.covers(x) and len(by_day[x]) >= 0.5 * typical:

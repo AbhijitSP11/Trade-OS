@@ -70,15 +70,34 @@ COMPLETE_SHARE = 0.9    # a day with prices for fewer of the recently trading st
 COMPLETE_LOOKBACK = 10  # sessions that say which stocks are trading
 
 
-def latest_complete(rows: pd.DataFrame) -> pd.Timestamp:
+def asked_stocks(st: Settings) -> set[str] | None:
+    """The stocks the daily run asks Upstox for, one by one. None: the whole market, from NSE's files."""
+    from .pipeline import tracked_symbols
+    from .upstox_eod import targets
+    if st.data("PRIMARY_EOD_PROVIDER").upper() != "UPSTOX":
+        return None
+    store = Store(st.data_dir)
+    tracked = tracked_symbols(st, store)
+    return set(targets(st, store, tracked)) if tracked else None
+
+
+def expected_on(by_day: dict, days: list, i: int, asked: set[str] | None = None) -> set[str]:
+    """The stocks that should have a price on days[i]: those that traded in the sessions before it.
+    After a move from NSE's files to Upstox only the asked ones count, or every day would look
+    part-filled until the last NSE day is out of sight."""
+    recent = set().union(*(by_day[d] for d in days[max(0, i - COMPLETE_LOOKBACK):i])) if i else set()
+    return (recent & asked) or recent if asked else recent
+
+
+def latest_complete(rows: pd.DataFrame, asked: set[str] | None = None) -> pd.Timestamp:
     """The newest day that has prices for most stocks. "Track daily" stores today's price for a few
     stocks only; treating that as today would empty the screener and skew the market mood.
-    `rows` needs the columns date and symbol."""
+    `rows` needs the columns date and symbol; `asked` comes from asked_stocks()."""
     by_day = {d: set(g) for d, g in rows.groupby("date")["symbol"]}
     days = sorted(by_day)
     for i in range(len(days) - 1, 0, -1):
-        recent = set().union(*(by_day[d] for d in days[max(0, i - COMPLETE_LOOKBACK):i]))
-        if len(by_day[days[i]]) >= COMPLETE_SHARE * len(recent):
+        due = expected_on(by_day, days, i, asked)
+        if len(by_day[days[i]] & due) >= COMPLETE_SHARE * len(due):
             return pd.Timestamp(days[i])
     return pd.Timestamp(days[0])
 
@@ -86,7 +105,7 @@ def latest_complete(rows: pd.DataFrame) -> pd.Timestamp:
 def latest_date(st: Settings) -> pd.Timestamp | None:
     """The newest complete day of stored prices."""
     d = Store(st.data_dir).read_partitioned(EOD, columns=["date", "symbol"])
-    return None if d.empty else latest_complete(d)
+    return None if d.empty else latest_complete(d, asked_stocks(st))
 
 
 def _constituents(st: Settings) -> pd.DataFrame | None:

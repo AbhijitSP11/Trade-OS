@@ -35,14 +35,23 @@ class UnfinishedRestore(LockTimeout):
     pass
 
 
-def _replace(src: Path, dst: Path) -> None:
+def _patiently(change: Callable[[], object]) -> None:
+    """Windows refuses to swap or delete a file while another program has it open, usually for a moment."""
     for wait in _REPLACE_WAITS:
         try:
-            os.replace(src, dst)
+            change()
             return
         except PermissionError:
             time.sleep(wait)
-    os.replace(src, dst)
+    change()
+
+
+def _replace(src: Path, dst: Path) -> None:
+    _patiently(lambda: os.replace(src, dst))
+
+
+def remove(path: Path) -> None:
+    _patiently(lambda: Path(path).unlink(missing_ok=True))
 
 
 def atomic_write(path: Path, write: Callable[[Path], object]) -> Path:
