@@ -18,7 +18,7 @@ What runs it:
   * `tradeos track-run`, for Windows Task Scheduler (`tradeos track-schedule --install` adds a
     weekday 15:45 task) when the server is not open;
   * `tradeos daily` runs it too if today's run has not happened.
-A weekday with no candle for today (an NSE holiday) is recorded as "no trading today".
+NSE holidays are skipped; a session with no candle for today is recorded as "no trading today".
 
 Measurements only, not advice. Files (git-ignored, private):
     data/manual/portfolio_tracking.json   which stocks are tracked and since when
@@ -40,7 +40,7 @@ import pandas as pd
 
 from ..accounting.portfolio import since_statement
 from ..config import Settings
-from ..data import entered
+from ..data import entered, sessions
 from ..data.actions import recorded
 from ..data.bars import adjusted_bars, rebase_factor
 from ..data.instruments import issuer
@@ -54,9 +54,7 @@ TRACK_FILE = "portfolio_tracking.json"
 TABLE = "portfolio_track"
 RUN_FILE = "portfolio_track_run.json"
 SOURCE = "UPSTOX"
-MARKET_CLOSE = (15, 30)   # NSE equities close at 15:30 IST; earlier candles are still moving
 DEFAULTS = {"run_after": "15:45", "in_app": True, "check_every_minutes": 5, "big_move_pct": 5.0}
-INTRADAY_URL = "https://api.upstox.com/v3/historical-candle/intraday/NSE_EQ%7C{isin}/days/1"
 
 
 def settings(st: Settings) -> dict:
@@ -129,8 +127,9 @@ def due(st: Settings, now: datetime | None = None) -> tuple[bool, str]:
     now = now or datetime.now(_tz(st))
     if not tracked(st):
         return False, "nothing tracked"
-    if now.weekday() >= 5:
-        return False, "weekend"
+    shut = sessions.load(st).why_closed(now.date())
+    if shut:
+        return False, shut
     hh, mm = (int(x) for x in str(settings(st)["run_after"]).split(":"))
     if (now.hour, now.minute) < (hh, mm):
         return False, f"waiting for {hh:02d}:{mm:02d}"
@@ -141,18 +140,6 @@ def due(st: Settings, now: datetime | None = None) -> tuple[bool, str]:
 
 
 # ---- fetching ------------------------------------------------------------------------------------
-
-def today_candle(client, isin: str, day: date) -> tuple[list | None, str | None]:
-    """Today's daily candle from the Upstox intraday endpoint, or (None, reason)."""
-    status, body = client.request(INTRADAY_URL.format(isin=isin), label=f"today's candle for {isin}")
-    if status != 200:
-        return None, f"HTTP {status}: {str(body)[:160]}"
-    candles = ((body.get("data") if isinstance(body, dict) else None) or {}).get("candles") or []
-    for c in candles:
-        if isinstance(c, list) and len(c) >= 6 and str(c[0])[:10] == str(day):
-            return c, None
-    return None, "no candle for today"
-
 
 def _metrics(bars: pd.DataFrame, cfg: dict, since_close: float | None, avg_price: float | None,
              qty: float | None) -> dict:
@@ -255,9 +242,9 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
     if not stocks:
         info.update(status="idle", message="No stocks are tracked yet.")
         return info
-    if now.weekday() < 5 and (now.hour, now.minute) < MARKET_CLOSE:
+    if sessions.load(st).is_session(today) and now.time() < sessions.MARKET_CLOSE:
         return {**info, "status": "skipped",
-                "message": "The market is still open; today's close is recorded after 15:30 IST"}
+                "message": "The market is still open; today's close is recorded after 15:35 IST"}
     if not force:
         ok, why = due(st, now)
         if not ok:
@@ -289,9 +276,9 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
             now_isin = isins.get(sym, meta["isin"])
             if issuer(now_isin) == issuer(meta["isin"]):   # a split gave the share a new ISIN
                 meta = {**meta, "isin": now_isin}
-            candle, err = today_candle(client, meta["isin"], today)
+            candle, err = upstox.today_candle(client, meta["isin"], today)
             if candle is None:
-                if err == "no candle for today":
+                if err == upstox.NO_CANDLE:
                     no_candle.append(sym)
                 else:
                     info["errors"][sym] = err

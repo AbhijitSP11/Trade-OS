@@ -32,8 +32,8 @@ import type { TmLevels } from './components/TimeMachine'
 import { Practice } from './pages/Practice'
 import { DeepResearch } from './pages/DeepResearch'
 import { CommandBar, type Command } from './components/CommandBar'
-import { api2 } from './api2'
-import { fmtDate, sessionsBehind } from './format'
+import { api2, type SystemStatus } from './api2'
+import { fmtDate } from './format'
 
 type NavTab = { id: string; label: string; icon: LucideIcon }
 const NAV: { title: string; tabs: NavTab[] }[] = [
@@ -74,6 +74,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
   const [settings, setSettings] = useState<Settings | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [unread, setUnread] = useState(0)
+  const [system, setSystem] = useState<SystemStatus | null>(null)
   const [ctx, setCtx] = useState<{ symbol: string; nav: number; levels?: TmLevels }>({ symbol: '', nav: 0 })
   const loadUnread = useCallback(() => { api2.inbox().then((i) => setUnread(i.unread)).catch(() => {}) }, [])
   useEffect(() => { loadUnread() }, [loadUnread, tab])
@@ -98,6 +99,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
     try {
       const [list, st, cfg] = await Promise.all([api.reports(), api.status(), api.settings()])
       setReports(list); setStatus(st); setSettings(cfg); setServerError(null)
+      api2.system().then(setSystem).catch(() => setSystem(null))
       return list
     } catch (e) {
       setServerError(String(e))
@@ -162,7 +164,7 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
                     title={mode === 'dark' ? 'Light theme' : 'Dark theme'}>
               {mode === 'dark' ? <Sun className="nav-icon" aria-hidden /> : <Moon className="nav-icon" aria-hidden />}
             </button>
-            <DataFreshness status={status} error={serverError} onOpen={() => setTab('quality')} />
+            <DataFreshness status={status} system={system} error={serverError} onOpen={() => setTab('quality')} />
             <span className="paper-badge" title="Trade OS never places a real order">Paper only</span>
           </div>
         </div>
@@ -213,18 +215,18 @@ export default function App({ mode, onToggleMode }: { mode: ColorMode; onToggleM
 }
 
 /** Top bar pill: how current the stored prices are, so every screen's numbers can be trusted at a glance. */
-function DataFreshness({ status, error, onOpen }: { status: DataStatus | null; error: string | null; onOpen: () => void }) {
+function DataFreshness({ status, system, error, onOpen }: { status: DataStatus | null; system: SystemStatus | null; error: string | null; onOpen: () => void }) {
   if (error) return <span className="fresh-pill"><span className="status-dot is-bad" />API offline</span>
   if (!status) return null
   const last = status.eod_last_date ?? status.price_last_date
-  const behind = sessionsBehind(last)
-  const tone = behind == null ? 'is-bad' : behind <= 1 ? 'is-ok' : behind <= 3 ? 'is-warn' : 'is-bad'
-  const title = last
-    ? `Prices to ${fmtDate(last)} for ${status.price_symbols.toLocaleString('en-IN')} stocks${behind && behind > 1 ? `, ${behind} sessions behind: run tradeos daily` : ''}. Click for Data quality.`
-    : 'No prices stored yet. Click for Data quality.'
+  // The server compares prices with NSE's calendar, and counts every other fault too.
+  const broken = system?.checks.filter((c) => c.state === 'bad') ?? []
+  const tone = !system ? '' : broken.length ? 'is-bad' : system.warn ? 'is-warn' : 'is-ok'
+  const title = broken.length ? `${broken.map((c) => `${c.label}: ${c.detail}`).join('\n')}\nClick for Data quality.`
+    : last ? `Prices to ${fmtDate(last)}. Click for Data quality.` : 'No prices stored yet. Click for Data quality.'
   return (
     <button type="button" className="fresh-pill" onClick={onOpen} title={title}>
-      <span className={`status-dot ${tone}`} />{last ? <>Data <b>{fmtDate(last, true)}</b></> : 'No data'}
+      <span className={`status-dot ${tone}`} />{last ? <>Data <b>{fmtDate(last, true)}</b></> : 'No data'}{broken.length > 0 && <span>· {broken.length} broken</span>}
     </button>
   )
 }

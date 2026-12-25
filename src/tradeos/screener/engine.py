@@ -12,9 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
-from ..data.actions import recorded, rescale_unadjusted
-from ..data.bars import asked_stocks, latest_complete
-from ..data.instruments import renames
+from ..data.bars import adjusted_bars, asked_stocks, latest_complete
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
@@ -117,22 +115,7 @@ def load_bars(st: Settings) -> pd.DataFrame:
     if probe.empty:
         return probe
     end = latest_complete(probe, asked_stocks(st))
-    start = end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS)
-    cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
-    try:  # delivery % is in rows from NSE's full bhavcopy; older files and Upstox rows lack it
-        bars = store.read_partitioned(EOD, start=start, end=end, columns=cols + ["deliv_pct"])
-    except Exception:  # noqa: BLE001
-        bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
-    bars = bars[~bars["symbol"].isin(renames(st))]
-    val = store.read_partitioned(VALIDATED, start=start, end=end, columns=["date", "symbol", "status", "split_factor"])
-    if not val.empty:
-        bars = bars.merge(val, on=["date", "symbol"], how="left")
-        bars = bars[bars["status"] != "INVALID"]
-        f = bars["split_factor"].fillna(1.0).astype(float)
-        for k in ("open", "high", "low", "close"):
-            bars[k] = bars[k] / f
-        bars["volume"] = bars["volume"] * f
-    return rescale_unadjusted(bars.dropna(subset=["close"]).sort_values(["symbol", "date"]).reset_index(drop=True), recorded(st))
+    return adjusted_bars(st, start=end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS), end=end, with_delivery=True)
 
 
 def _bench_returns(st: Settings, bars: pd.DataFrame) -> dict[str, float | None]:

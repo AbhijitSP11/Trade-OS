@@ -17,9 +17,14 @@ Automatic alerts (switch off in [alerts] of settings.toml):
                tends to follow (links/ripple.py; untested patterns never alert)
   news         a watchlist or portfolio stock got a negative headline, or far more headlines than usual
                today (news/store.py news_alerts; also added by the 15-minute market-hours news poll)
+  health       part of Trade OS is broken: stale prices, a failed nightly part, no backup (health.py)
+
+Price, move and volume alerts are checked for every session since the last check, so a crossing on a
+day the PC was off still reaches you. When a stock's stored history was re-adjusted (split, bonus) after
+you set a price alert, the alert asks you to look at its level instead of comparing two scales.
 
 Everything lands in data/store/alerts/inbox.json, once (each item has a stable id), and is
-evaluated on end-of-day data after `tradeos daily`. Optional Telegram message for new items when
+evaluated on end-of-day data after `tradeos daily`. An alert source that fails becomes an item itself. Optional Telegram message for new items when
 TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env and [alerts] telegram = true.
 """
 from __future__ import annotations
@@ -33,9 +38,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from .. import jobs
 from ..config import Settings
 from ..data.bars import adjusted_bars, rebase_factor
 from ..data.instruments import renames
+from ..data.sessions import now_ist, today_ist
 from ..data.store import Store
 from ..files import guarded, write_text
 
@@ -43,7 +50,7 @@ KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
     "volume": "Volume spike", "screen_enter": "Stock joins a screen", "screen_exit": "Stock leaves a screen",
 }
-AUTO = ("paper", "watchlist", "radar", "journal", "ripple", "news")
+AUTO = ("paper", "watchlist", "radar", "journal", "ripple", "news", "health")
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 KEEP_ITEMS = 2000
 SCALE_TOLERANCE = 0.03   # a smaller change in a stored close is a correction, not a split
@@ -190,7 +197,7 @@ def _on_todays_scale(st: Settings, rules_: list[dict]) -> list[dict]:
     for r in rules_:
         f = rebase_factor(by.get(r["symbol"]), r["ref_date"], r["ref_close"]) if r in mine else 1.0
         if abs(f - 1) > SCALE_TOLERANCE:
-            r = {**r, "level": r["level"] * f, "note": "; ".join(x for x in (r.get("note"), f"set at {r['level']:,.2f} before a split or bonus") if x)}
+            r = {**r, "ref_close": None, "level": r["level"] * f, "note": "; ".join(x for x in (r.get("note"), f"set at {r['level']:,.2f} before a split or bonus") if x)}
         out.append(r)
     return out
 
@@ -207,9 +214,18 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     date = str(screen["date"].iloc[0])
     by = {r["symbol"]: r for r in screen.to_dict(orient="records")}
     out = []
+    state = _read(_dir(st) / "state.json", {})
+    checked = state.get("checked_to")
+    mine = _on_todays_scale(st, rules(st))
+    own = sorted({r["symbol"] for r in mine if r.get("active", True) and r.get("symbol")})
+    if own:
+        far = pd.Timestamp(date) - pd.Timedelta(days=400)
+        bars = {k: g.reset_index(drop=True) for k, g in adjusted_bars(st, own, start=far, end=date).groupby("symbol")}
+    else:
+        bars = {}
     hits = _screen_hits(st, screen, date)
     prev = _prev_hits(st, date)
-    for r in _on_todays_scale(st, rules(st)):
+    for r in mine:
         if not r.get("active", True):
             continue
         k = r["kind"]
@@ -225,25 +241,45 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
                                  f"Close {row.get('close', 0):,.2f}, day {row.get('day_pct') or 0:+.2f}%" if row else "",
                                  key=f"{r['id']}:{s}"))
             continue
-        row = by.get(r["symbol"])
-        if row is None or row.get("close") is None:
-            continue
-        close, day = float(row["close"]), row.get("day_pct")
-        prev_close = close / (1 + day / 100) if day is not None else None
-        fired = False
+        out += _price_rule(r, bars.get(r["symbol"]), checked)
+    return out
+
+
+CATCH_UP = 30          # sessions a price alert looks back after a break
+SCALE_MOVED = 0.02     # the stored close for the day an alert was set moved by more than this
+
+
+def _price_rule(r: dict, b: pd.DataFrame | None, checked: str | None) -> list[dict]:
+    """Every session after `checked` on which this rule fired (the newest session only on a first run)."""
+    if b is None or len(b) < 2:
+        return []
+    if r.get("ref_close"):
+        on = b.loc[b["date"] == pd.Timestamp(r["ref_date"]), "close"]
+        if not on.empty and abs(float(on.iloc[0]) / r["ref_close"] - 1) > SCALE_MOVED:
+            return [_item(r["ref_date"], "alert_scale", r["symbol"], f"{r['symbol']}: set your price alert again",
+                          f"The close stored for {r['ref_date']} moved from {r['ref_close']:,.2f} to {float(on.iloc[0]):,.2f}, "
+                          f"as after a split or bonus. Your level {r['level']:,.2f} is on the old scale, so it is not being checked.",
+                          key=r["id"])]
+    c, v = b["close"].astype(float), b["volume"].astype(float)
+    first = len(b) - 1 if checked is None else max(1, len(b) - CATCH_UP, int((b["date"] <= pd.Timestamp(checked)).sum()))
+    k, out = r["kind"], []
+    for i in range(first, len(b)):
+        close, prev = float(c.iloc[i]), float(c.iloc[i - 1])
+        day = (close / prev - 1) * 100
+        base = float(v.iloc[max(0, i - 20):i].mean())
+        vr = float(v.iloc[i]) / base if base else None
         if k == "price_above":
-            fired = close >= r["level"] and (prev_close is None or prev_close < r["level"])
+            fired = prev < r["level"] <= close
         elif k == "price_below":
-            fired = close <= r["level"] and (prev_close is None or prev_close > r["level"])
+            fired = prev > r["level"] >= close
         elif k == "move":
-            fired = day is not None and abs(day) >= r["pct"]
-        elif k == "volume":
-            fired = (row.get("volume_ratio") or 0) >= r["ratio"]
+            fired = abs(day) >= r["pct"]
+        else:
+            fired = (vr or 0) >= r["ratio"]
         if fired:
-            vr = row.get("volume_ratio")
-            out.append(_item(date, k, r["symbol"], describe(r).replace(" closes", " closed").replace(" moves", " moved")
-                             .replace(" trades", " traded"),
-                             f"Close {close:,.2f}, day {day or 0:+.2f}%" + (f", volume {vr:.1f}x average" if vr else "")
+            out.append(_item(str(b["date"].iloc[i].date()), k, r["symbol"],
+                             describe(r).replace(" closes", " closed").replace(" moves", " moved").replace(" trades", " traded"),
+                             f"Close {close:,.2f}, day {day:+.2f}%" + (f", volume {vr:.1f}x average" if vr else "")
                              + (f". Note: {r['note']}" if r.get("note") else ""), key=r["id"]))
     return out
 
@@ -309,8 +345,8 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
                                 "title": f"{h['symbol']} {h['setup_label']} setup from {h['date']}: {h['status'].lower()}{res}",
                                 "detail": f"Trigger {h['trigger']:,.2f}, stop {h['stop']:,.2f}, target {h['target']:,.2f}",
                                 "source": "radar"})
-        except Exception:  # noqa: BLE001 - radar alerts are best effort
-            pass
+        except Exception as e:  # noqa: BLE001 - one source failing must not hide the others
+            out.append(_fault("radar", e))
     if cfg["journal"]:
         from ..journal.grading import TABLE, events
         g = Store(st.data_dir).read_table(TABLE)
@@ -326,15 +362,23 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
         try:
             from ..patterns.service import ripple_daily
             out.extend(ripple_daily(st))
-        except Exception:  # noqa: BLE001 - needs stored history; best effort like radar
-            pass
+        except Exception as e:  # noqa: BLE001
+            out.append(_fault("ripple", e))
     if cfg["news"]:
         try:
             from ..news.store import news_alerts
             out.extend(news_alerts(st))
-        except Exception:  # noqa: BLE001 - best effort
-            pass
+        except Exception as e:  # noqa: BLE001
+            out.append(_fault("news", e))
+    if cfg["health"]:
+        from ..health import alerts
+        out.extend(alerts(st))
     return out
+
+
+def _fault(source: str, e: Exception) -> dict:
+    day = str(today_ist())
+    return _item(day, "fault", None, f"The {source} alerts could not be checked", f"{type(e).__name__}: {e}", "health", key=source)
 
 
 def inbox(st: Settings) -> list[dict]:
@@ -345,7 +389,10 @@ def run(st: Settings, notify: bool = True) -> dict:
     """Evaluate every alert on the latest data; add new items to the inbox. Returns the new items."""
     from ..screener.engine import cached_screen
     screen = cached_screen(st)
-    return add_items(st, user_alerts(st, screen) + auto_alerts(st, screen), notify)
+    out = add_items(st, user_alerts(st, screen) + auto_alerts(st, screen), notify)
+    if not screen.empty:
+        _write(_dir(st) / "state.json", {"checked_to": str(screen["date"].iloc[0])[:10]})
+    return out
 
 
 def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
@@ -383,7 +430,7 @@ def mark_read(st: Settings, ids: list[str] | None = None) -> int:
 
 
 def telegram(st: Settings, items: list[dict]) -> int:
-    """Send new items to your own Telegram bot chat. Off unless configured; failures are only logged."""
+    """Send new items to your own Telegram bot chat. Off unless configured; a failure shows in the health check."""
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not settings(st)["telegram"] or not token or not chat:
         return 0
@@ -393,6 +440,9 @@ def telegram(st: Settings, items: list[dict]) -> int:
         text += f"\n... and {len(items) - 30} more in the Inbox tab"
     try:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", data={"chat_id": chat, "text": text}, timeout=15)
-        return len(items) if r.ok else 0
-    except requests.RequestException:
-        return 0
+        err = None if r.ok else f"Telegram refused the message (HTTP {r.status_code})"
+    except requests.RequestException as e:   # the message can hold the address, which holds the token
+        err = f"Telegram could not be reached ({type(e).__name__})"
+    now = now_ist().isoformat(timespec="seconds")
+    jobs.note(st, "telegram", finished=now, error=err, **({} if err else {"last_ok": now}))
+    return 0 if err else len(items)

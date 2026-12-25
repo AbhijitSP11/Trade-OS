@@ -23,7 +23,9 @@ DATA_REFRESH_SCHEDULE = "18:30"         # IST, after NSE publishes the day's bha
 # A row is VERIFIED only when it passes the sanity checks AND the secondary source agrees.
 # UNVERIFIED rows are shown on the Data quality page but not used for signals or backtests.
 # INVALID rows are kept in the raw store, never used, never silently fixed.
-close_tolerance_pct = 0.5               # NSE close vs Yahoo close (both unadjusted for splits)
+close_tolerance_pct = 0.5               # our close vs Yahoo's close
+range_tolerance_pct = 0.5               # high and low vs Yahoo's: a bigger gap is noted, not blocking
+open_tolerance_pct = 1.0                # open vs Yahoo's: noted, not blocking
 max_unexplained_move_pct = 20.0         # bigger day moves need a corporate action or a matching secondary
 usable_statuses = ["VERIFIED"]          # which rows feed backtests and screens
 
@@ -127,7 +129,7 @@ poll_in_app = true                  # poll the RSS feeds while the local server 
 poll_minutes = 15
 market_open = "09:15"               # IST
 market_close = "15:30"
-holidays = []                       # NSE holidays to skip, e.g. ["2026-12-25"]
+holidays = []                       # extra days to skip; NSE's own holiday list is built in (tradeos calendar)
 alert_negative = true               # Inbox item for each negative headline on a watchlist/portfolio stock
 alert_volume_ratio = 3.0            # Inbox item when today's headlines >= this x the stock's 30-day daily average...
 alert_volume_min = 3                # ...and at least this many
@@ -154,6 +156,8 @@ daily_limit = 80                    # stocks per daily run (about 12 minutes at 
 max_age_days = 7                    # a stock fetched within this many days is skipped (weekly snapshots)
 seconds_between_requests = 1.0      # Upstox allows 2000 per 30 minutes; 1 a second stays under it
 basis = "consolidated"              # statements: consolidated first, standalone when a company has none
+same_evening = true                 # after the close, also fetch today's provisional price for every stock
+                                    # (Upstox adds today to its history only next morning; doubles the requests)
 eod_scope = "tracked"               # daily prices for: "tracked" = Nifty 500 (ever) + portfolio + watchlist + NIFTYBEES,
                                     # "all" = every NSE equity too (about 2,000 more requests a run)
 news = true                         # Upstox company news (last 7 days) for watched stocks in tradeos news / daily
@@ -165,6 +169,10 @@ run_after = "15:45"                 # IST; the server records once per weekday a
 in_app = true                       # record while `tradeos dev` / `tradeos serve` is open
 check_every_minutes = 5
 big_move_pct = 5.0                  # a day's move at least this big gets a note
+
+[nightly]
+# `tradeos daily-schedule --install` adds a Windows task that runs `tradeos daily` every evening.
+run_at = "19:30"   # this PC's clock, so set it to India time
 
 [paper]
 # Paper desk (Paper desk tab, `tradeos paper`). Simulation only: no real orders.
@@ -185,6 +193,7 @@ radar = true       # radar setups triggered, stopped or hit target
 journal = true     # forecasts graded at 3m / 6m / 1y
 ripple = true      # sector ripple alerts, only from patterns that passed the backtest in [links]
 news = true        # negative headlines and unusual headline volume on watchlist/portfolio stocks ([news] alert_*)
+health = true      # stale prices, a failed nightly part, no backup, an expired key (tradeos health)
 telegram = false   # also send to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env
 
 [regime]

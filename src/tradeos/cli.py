@@ -177,31 +177,47 @@ def cmd_portfolio(st: Settings, args) -> None:
 
 
 def cmd_daily(st: Settings, args) -> None:
-    """The daily update: fetch new NSE days, cross-check, validate, then research the portfolio."""
+    """The nightly run: fetch and check prices, then everything that reads them. One failing part does
+    not stop the others; what failed is recorded, shown by `tradeos health`, and makes the exit code 1."""
+    from . import cli_extra, jobs
     from .data.pipeline import run_eod
-    run_eod(st, use_yahoo=not args.no_yahoo)
-    from .screener.engine import cached_screen
-    n = len(cached_screen(st))
-    print(f"screener refreshed: {n} stocks with indicators")
-    from .screener.radar import run_radar, write_report
-    res = run_radar(st)
-    if res["date"]:
-        print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
-    from .cli_extra import upstox_daily
-    upstox_daily(st)
-    _update_watchlist(st)
-    _patterns_daily(st)
-    _youtube_daily(st)
-    _journal_daily(st, fetch_news=not args.no_news)
-    from .cli_extra import daily_hook
-    daily_hook(st)
-    from .portfolio.research import snapshots
-    from .data.store import Store
-    if snapshots(Store(st.data_dir)):
-        print()
-        _print_portfolio(st)
-    else:
-        print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
+
+    def screener() -> None:
+        from .screener.engine import cached_screen
+        print(f"screener refreshed: {len(cached_screen(st))} stocks with indicators")
+
+    def radar() -> None:
+        from .screener.radar import run_radar, write_report
+        res = run_radar(st)
+        if res["date"]:
+            print(f"setup radar: {len(res['setups'])} setups forming, saved {write_report(st, res)}")
+
+    def portfolio() -> None:
+        from .data.store import Store
+        from .portfolio.research import snapshots
+        if snapshots(Store(st.data_dir)):
+            print()
+            _print_portfolio(st)
+        else:
+            print("No holdings statement yet; skipped portfolio research (tradeos portfolio-import FILE).")
+
+    failed = jobs.run_parts(st, [
+        ("prices", lambda: run_eod(st, use_yahoo=not args.no_yahoo)),
+        ("screener", screener), ("radar", radar),
+        ("fundamentals", lambda: cli_extra.upstox_daily(st)),
+        ("watchlist", lambda: _update_watchlist(st)),
+        ("patterns", lambda: _patterns_daily(st)),
+        ("youtube", lambda: _youtube_daily(st)),
+        ("journal", lambda: _journal_daily(st)),
+        *([] if args.no_news else [("news", lambda: _news_daily(st))]),
+        ("tracking", lambda: cli_extra.tracking_daily(st)),
+        ("paper desk", lambda: cli_extra.desk_daily(st)),
+        ("portfolio", portfolio),
+        ("backup", lambda: cli_extra.backup_weekly(st)),
+        ("inbox", lambda: cli_extra.inbox_daily(st)),
+    ])
+    if failed:
+        sys.exit(1)
 
 
 def _patterns_daily(st: Settings) -> None:
@@ -322,7 +338,7 @@ def cmd_watchlist(st: Settings, args) -> None:
               f"{r['added_date']:<10} {f(r['since_added_pct']):>7} {f(r['vs_bench_pct']):>7}  {r['reason'] or ''}")
 
 
-def _journal_daily(st: Settings, fetch_news: bool = True) -> None:
+def _journal_daily(st: Settings) -> None:
     from .journal.changes import match_patterns
     from .journal.grading import grade_all
     g = grade_all(st)
@@ -332,10 +348,12 @@ def _journal_daily(st: Settings, fetch_news: bool = True) -> None:
     m = match_patterns(st)
     for x in m:
         print(f"pattern match: {x['symbol']} shows '{x['name']}' (since {x['since']}){'' if x['proven'] else ', not yet proven'}")
-    if fetch_news:
-        from .news.store import fetch_news as _fetch
-        r = _fetch(st)
-        print(f"news: {r['new']} new headlines ({r['fetched']} read, {r['symbols']} tracked stocks)" + (f" ({'; '.join(r['errors'])})" if r["errors"] else ""))
+
+
+def _news_daily(st: Settings) -> None:
+    from .news.store import fetch_news as _fetch
+    r = _fetch(st)
+    print(f"news: {r['new']} new headlines ({r['fetched']} read, {r['symbols']} tracked stocks)" + (f" ({'; '.join(r['errors'])})" if r["errors"] else ""))
 
 
 def _read_json_arg(path: str) -> dict:

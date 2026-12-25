@@ -9,7 +9,9 @@ or filled in silently: INVALID rows stay in the store, marked, and are never use
 
 Prices compared are ACTUAL closes for NSE bhavcopy rows. Upstox rows (source UPSTOX) are already
 split/bonus adjusted as of their fetch, so they get no split factor and are compared with Yahoo's
-close as served (also split-adjusted as of its fetch). Yahoo's Close is already adjusted for splits that
+close as served (also split-adjusted as of its fetch). The open, high and low are compared too: a
+difference there does not undo VERIFIED (that is about the close), but it is written in the reasons and
+in range_ok, because stops and targets are checked against the high and low. Yahoo's Close is already adjusted for splits that
 happened before Yahoo served the row, so we undo exactly those splits (ex-date after the
 row's date and on or before the day we fetched it).
 
@@ -34,7 +36,7 @@ STATUSES = [VERIFIED, UNVERIFIED, INVALID]
 SPLIT_LIKE_RATIO = 1.25
 
 VALIDATED_COLUMNS = ["date", "symbol", "series", "prev_close", "open", "high", "low", "close", "volume",
-                     "deliv_pct", "yahoo_close", "diff_pct", "split_factor", "adj_close", "status", "reasons"]
+                     "deliv_pct", "yahoo_close", "diff_pct", "range_ok", "split_factor", "adj_close", "status", "reasons"]
 
 
 @dataclass(frozen=True)
@@ -42,17 +44,22 @@ class ValidationConfig:
     close_tolerance_pct: float = 0.5
     max_unexplained_move_pct: float = 20.0
     secondary_enabled: bool = True
+    range_tolerance_pct: float = 0.5       # high and low
+    open_tolerance_pct: float = 1.0
 
     @classmethod
     def from_settings(cls, cfg: dict, secondary_enabled: bool) -> "ValidationConfig":
         return cls(float(cfg.get("close_tolerance_pct", 0.5)), float(cfg.get("max_unexplained_move_pct", 20.0)),
-                   secondary_enabled)
+                   secondary_enabled, float(cfg.get("range_tolerance_pct", 0.5)), float(cfg.get("open_tolerance_pct", 1.0)))
+
+
+YAHOO_COMPARED = ["date", "symbol", "yahoo_close", "yahoo_close_adj", "yahoo_open_adj", "yahoo_high_adj", "yahoo_low_adj"]
 
 
 def yahoo_unadjusted_close(yahoo: pd.DataFrame) -> pd.DataFrame:
     """Undo Yahoo's split adjustment. Needs columns date, symbol, close, split, fetched_at."""
     if yahoo is None or yahoo.empty:
-        return pd.DataFrame(columns=["date", "symbol", "yahoo_close", "yahoo_close_adj"])
+        return pd.DataFrame(columns=YAHOO_COMPARED)
     y = yahoo.copy()
     y["date"] = pd.to_datetime(y["date"]).dt.normalize()
     if "fetched_at" not in y:
@@ -65,7 +72,9 @@ def yahoo_unadjusted_close(yahoo: pd.DataFrame) -> pd.DataFrame:
     for _, e in events.iterrows():
         hit = (y["symbol"] == e["symbol"]) & (y["date"] < e["date"]) & (y["fetched_at"] >= e["date"])
         y.loc[hit, "yahoo_close"] *= float(e["split"])
-    return y[["date", "symbol", "yahoo_close", "yahoo_close_adj"]]
+    for k in ("open", "high", "low"):
+        y[f"yahoo_{k}_adj"] = y[k].astype(float) if k in y else np.nan
+    return y[YAHOO_COMPARED]
 
 
 def _split_events(actions: pd.DataFrame | None) -> pd.DataFrame:
@@ -142,7 +151,10 @@ def validate(nse: pd.DataFrame, yahoo: pd.DataFrame | None, actions: pd.DataFram
     if cfg.secondary_enabled and yahoo is not None and not yahoo.empty:
         df = df.merge(yahoo_unadjusted_close(yahoo), on=["symbol", "date"], how="left")
         # Adjusted rows (Upstox) are compared with Yahoo's adjusted close, actual rows with its actual close.
+        undo = (df["yahoo_close"] / df["yahoo_close_adj"]).where(~pre_adjusted, 1.0)
         df["yahoo_close"] = df["yahoo_close_adj"].where(pre_adjusted, df["yahoo_close"])
+        for k in ("open", "high", "low"):
+            df[f"_{k}_off"] = (df[f"yahoo_{k}_adj"] * undo / df[k].astype(float) - 1) * 100
     else:
         df["yahoo_close"] = np.nan
     df["diff_pct"] = ((df["close"] - df["yahoo_close"]).abs() / df["close"] * 100).round(3)
@@ -155,6 +167,15 @@ def validate(nse: pd.DataFrame, yahoo: pd.DataFrame | None, actions: pd.DataFram
         flag(has_y & ~agrees, lambda i: f"Yahoo close differs by {df['diff_pct'].iloc[i]:.2f}%")
     flag(big & ~agrees, lambda i: f"moved {move_pct.iloc[i]:+.1f}% with no corporate action")
     flag(big & agrees, lambda i: f"moved {move_pct.iloc[i]:+.1f}%, confirmed by Yahoo", blocks=False)
+
+    df["range_ok"] = np.nan
+    if "_low_off" in df:
+        limits = {"open": cfg.open_tolerance_pct, "high": cfg.range_tolerance_pct, "low": cfg.range_tolerance_pct}
+        compared = df["_low_off"].notna() & df["_high_off"].notna()
+        wrong = {k: agrees & (df[f"_{k}_off"].abs() > lim) for k, lim in limits.items()}
+        for k, mask in wrong.items():
+            flag(mask, lambda i, k=k: f"Yahoo {k} differs by {df[f'_{k}_off'].iloc[i]:+.2f}%", blocks=False)
+        df["range_ok"] = (~(wrong["high"] | wrong["low"])).astype(float).where(compared)
 
     df["status"] = np.where(invalid, INVALID, np.where(doubt, UNVERIFIED, VERIFIED))
     df["reasons"] = ["; ".join(r) for r in reasons]
@@ -217,6 +238,7 @@ def summarize_quality(validated: pd.DataFrame, recent_days: int = 30) -> dict:
     return {
         "rows": int(len(v)), "symbols": int(v["symbol"].nunique()), "counts": counts,
         "first_date": str(pd.Timestamp(v["date"].min()).date()), "last_date": str(pd.Timestamp(v["date"].max()).date()),
+        "range_disputed": int((v["range_ok"] == 0).sum()) if "range_ok" in v else 0,
         "by_date": by_date.astype({s: int for s in STATUSES}).to_dict(orient="records"),
         "top_reasons": [{"reason": k, "rows": int(n)} for k, n in reasons.items()],
     }

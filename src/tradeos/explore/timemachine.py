@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data import sessions
 from ..data.bars import adjusted_bars
 from ..research import holdout_start
 
@@ -144,6 +145,16 @@ def history(bars: pd.DataFrame, stop_pct: float, target_pct: float, horizon: int
             "to": str(pd.Timestamp(bars["date"].iloc[n - horizon - 1]).date()) if n > horizon else None}
 
 
+def _next_sessions(st: Settings, last_day: pd.Timestamp, n: int) -> list:
+    """The next n trading days, from the NSE calendar (weekdays only past its last listed year)."""
+    cal, out = sessions.load(st), []
+    d = last_day.date()
+    while len(out) < n:
+        d = cal.next(d)
+        out.append(pd.Timestamp(d))
+    return out
+
+
 def verdict(win_pct: float | None, breakeven_pct: float) -> dict:
     if win_pct is None:
         return {"label": "no decided trades", "tone": "neutral", "edge_points": None}
@@ -205,7 +216,7 @@ def run(st: Settings, symbol: str, entry: float | None = None, stop_pct: float |
     # fan chart: percentiles of the close each session, ignoring exits (where price could wander)
     fan = np.percentile(sim["closes"], FAN_PCTS, axis=0)
     last_day = pd.Timestamp(bars["date"].iloc[-1])
-    fan_dates = pd.bdate_range(last_day + pd.Timedelta(days=1), periods=horizon)   # weekdays; NSE holidays not skipped
+    fan_dates = _next_sessions(st, last_day, horizon)
     fan_rows = [{"day": d + 1, "date": str(fan_dates[d].date()),
                  **{f"p{q}": round(float(fan[i, d]), 2) for i, q in enumerate(FAN_PCTS)}} for d in range(horizon)]
     tail = bars.iloc[-RECENT_BARS:]

@@ -170,7 +170,14 @@ export type MonteCarlo = {
   histogram?: { from: number; to: number; count: number }[]; notes?: string[]
 }
 
+// ---- is it working ----------------------------------------------------------------------------
+export type HealthState = 'ok' | 'warn' | 'bad' | 'unknown'
+export type HealthCheck = { key: string; label: string; state: HealthState; detail: string; fix: string }
+export type PriceChange = { changed_at: string; symbol: string; date: string; kind: string; field: string; old: number; new: number; days: number }
+export type SystemStatus = { checked_at: string; state: HealthState; bad: number; warn: number; checks: HealthCheck[]; price_changes: PriceChange[] }
+
 export const api2 = {
+  system: () => get<SystemStatus>('/api/system'),
   desk: () => get<Desk>('/api/paper'),
   regime: () => get<Mood>('/api/regime'),
   levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),

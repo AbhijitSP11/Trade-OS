@@ -115,13 +115,17 @@ class Store:
                     old.unlink()
 
     def replace_symbol(self, name: str, symbol: str, df: pd.DataFrame, date_col: str = "date") -> int:
-        """Swap every stored row of one symbol for df. Each year file changes in a single write, so an
-        interrupted run never leaves the stock without its history."""
+        """Swap every stored row of one symbol for df."""
+        return self.replace_symbols(name, [symbol], df, date_col)
+
+    def replace_symbols(self, name: str, symbols: list[str], df: pd.DataFrame, date_col: str = "date") -> int:
+        """Swap every stored row of these symbols for df. Each year file changes in a single write, so an
+        interrupted run never leaves a stock without its history."""
         d = self._part_dir(name)
         d.mkdir(parents=True, exist_ok=True)
         new = df.copy()
         new[date_col] = pd.to_datetime(new[date_col]).dt.normalize()
-        keys = ["symbol", date_col]
+        keys, gone = ["symbol", date_col], set(symbols)
         with locked(self.data_dir, f"part-{name}"):
             years = {int(p.stem) for p in d.glob("*.parquet")} | set(new[date_col].dt.year)
             for year in sorted(years):
@@ -130,10 +134,10 @@ class Store:
                 add = new[new[date_col].dt.year == year]
                 if old is None:
                     part = add
-                elif add.empty and not (old["symbol"] == symbol).any():
+                elif add.empty and not old["symbol"].isin(gone).any():
                     continue
                 else:
-                    part = pd.concat([old[old["symbol"] != symbol], add], ignore_index=True)
+                    part = pd.concat([old[~old["symbol"].isin(gone)], add], ignore_index=True)
                 if part.empty:
                     path.unlink(missing_ok=True)
                     continue

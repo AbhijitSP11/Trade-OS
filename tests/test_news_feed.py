@@ -125,8 +125,9 @@ def test_market_hours_and_poll(st):
     assert not poll.in_market_hours(st, datetime(2026, 12, 17, 9, 0, tzinfo=ist))[0]
     assert not poll.in_market_hours(st, datetime(2026, 12, 17, 15, 45, tzinfo=ist))[0]
     assert poll.in_market_hours(st, datetime(2026, 12, 19, 11, 0, tzinfo=ist))[1] == "weekend"
-    st.raw["news"]["holidays"] = ["2026-12-25"]
-    assert poll.in_market_hours(st, datetime(2026, 12, 25, 11, 0, tzinfo=ist))[1] == "market holiday"
+    assert poll.in_market_hours(st, datetime(2026, 12, 25, 11, 0, tzinfo=ist))[1] == "market holiday (Christmas)"
+    st.raw["news"]["holidays"] = ["2026-12-22"]   # a day you add yourself
+    assert poll.in_market_hours(st, datetime(2026, 12, 22, 11, 0, tzinfo=ist))[1] == "market holiday"
     t = datetime(2026, 12, 17, 10, 0, tzinfo=ist).astimezone(timezone.utc)
     r = poll.poll_once(st, now=t, fetchers=feeds(t), notify=False)
     assert r["ran"] and r["new"] == 4

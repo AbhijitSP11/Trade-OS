@@ -22,7 +22,11 @@ evidence in §7 exists: tests on made-up data are not proof of market correctnes
 | P0 | 18 Renamed/suspended/delisted | Built | Upstox's daily list of shares keeps symbols and ISINs current; a stock with no price for 20 sessions frees its slot and is only closed with a price you enter |
 | P0 | 19 Rights/mergers/demergers | Built | entered on the Portfolio page or with `tradeos action-add`; used by the paper desk and the portfolio. A fall of 10% or more at the open with nothing listed is flagged and sent to the inbox |
 | P0 | 20 Shadow reconciliation | Built | `tradeos reconcile` lists every difference. 12 hand-worked trades match both ways within ₹1, checked every evening of the test. The pages use the new sums only while both agree; `[accounting] use_events = false` goes back. On the PC there is nothing to compare yet: the paper desk has made no trade |
-| P1 | 7–11 | Half done | on a side branch until P0 passes its gate |
+| P1 | 7 NSE holiday calendar + IST | Built | NSE's yearly lists ship with the app; a change can be added with `tradeos calendar --add`; a year without a list says "unknown", never "missing" |
+| P1 | 8 Retry missed days + OHLC checks | Built | a missing day inside a stock's history is asked for on three different days; open, high and low are compared too and a difference is written down |
+| P1 | 9 Same-evening close + change log | Built | tonight's Upstox price is used the same evening and replaced by the official one; every later change of a stored price is logged. Not tried on the live endpoint |
+| P1 | 10 Health check + clearer alerts | Built | `tradeos health`, the Data quality page and the Inbox: late prices, failed parts, an expiring key, no backup, failed Telegram messages, sums that disagree |
+| P1 | 11 Nightly self-start + catch-up | Built | `tradeos daily-schedule --install`; one failing part no longer stops the rest; a run missed while the PC was off starts later. Not yet run by Windows itself |
 | P1 | 12–14 | Not started | |
 | P2 | 21–29 | Not started | |
 | P3 | 30–34 | Not started | |

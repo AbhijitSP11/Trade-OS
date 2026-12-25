@@ -148,6 +148,15 @@ def create_app(st: Settings) -> FastAPI:
     def health():
         return {"ok": True, "paper_only": True}
 
+    @app.get("/api/system")
+    def system():
+        from .data.revisions import load as changes
+        from .data.store import Store
+        from .health import check
+        ch = changes(Store(st.data_dir)).tail(200).iloc[::-1].copy()
+        ch["date"] = pd.to_datetime(ch["date"]).dt.strftime("%Y-%m-%d")
+        return {**check(st), "price_changes": _records(ch)}
+
     @app.get("/api/status")
     def status():
         return runs.data_status(st)
