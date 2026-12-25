@@ -308,12 +308,13 @@ def _stamp(st: Settings) -> str:
 
 
 def cached_screen(st: Settings, force: bool = False) -> pd.DataFrame:
-    """The screen for the latest data, recomputed only when the stored EOD data changed."""
+    """The screen for the latest data, recomputed only when the stored EOD data changed. The company numbers
+    are joined again each time: they change, and expire, without a new price."""
     store = Store(st.data_dir)
     path, meta = store.store / "screener.parquet", store.store / "screener.stamp"
     stamp = _stamp(st)
     if not force and path.exists() and meta.exists() and meta.read_text() == stamp:
-        return read_parquet(path).replace({np.nan: None})
+        return add_fundamentals(read_parquet(path), st).replace({np.nan: None})
     df = run_screen(st)
     if not df.empty:
         write_parquet(path, df)
