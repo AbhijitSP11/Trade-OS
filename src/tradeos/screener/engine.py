@@ -12,12 +12,16 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data.actions import recorded, rescale_unadjusted
+from ..data.bars import asked_stocks, latest_complete
+from ..data.instruments import renames
 from ..data.pipeline import EOD, VALIDATED
 from ..data.store import Store
 from .indicators import crossed_above, days_since, macd, rsi, sma
 from .extra import add_relative_strength, extra_fields
 from .levels import level_fields
 from .more import add_fundamentals, candle_fields, delivery_fields, weekly_fields
+from ..files import read_parquet, write_parquet, write_text
 
 LOOKBACK_CALENDAR_DAYS = 1900     # 5 years: 3y/5y returns and the stored all-time high (indicators use the last 500 bars)
 RECENT_CROSS_DAYS = 5             # "recent" golden cross / MACD cross = within this many sessions
@@ -109,16 +113,17 @@ def trend_label(row: dict) -> str:
 
 def load_bars(st: Settings) -> pd.DataFrame:
     store = Store(st.data_dir)
-    probe = store.read_partitioned(EOD, columns=["date"])
+    probe = store.read_partitioned(EOD, columns=["date", "symbol"])
     if probe.empty:
         return probe
-    end = probe["date"].max()
+    end = latest_complete(probe, asked_stocks(st))
     start = end - pd.Timedelta(days=LOOKBACK_CALENDAR_DAYS)
     cols = ["date", "symbol", "open", "high", "low", "close", "volume"]
     try:  # delivery % is in rows from NSE's full bhavcopy; older files and Upstox rows lack it
         bars = store.read_partitioned(EOD, start=start, end=end, columns=cols + ["deliv_pct"])
     except Exception:  # noqa: BLE001
         bars = store.read_partitioned(EOD, start=start, end=end, columns=cols)
+    bars = bars[~bars["symbol"].isin(renames(st))]
     val = store.read_partitioned(VALIDATED, start=start, end=end, columns=["date", "symbol", "status", "split_factor"])
     if not val.empty:
         bars = bars.merge(val, on=["date", "symbol"], how="left")
@@ -127,7 +132,7 @@ def load_bars(st: Settings) -> pd.DataFrame:
         for k in ("open", "high", "low", "close"):
             bars[k] = bars[k] / f
         bars["volume"] = bars["volume"] * f
-    return bars.dropna(subset=["close"]).sort_values(["symbol", "date"])
+    return rescale_unadjusted(bars.dropna(subset=["close"]).sort_values(["symbol", "date"]).reset_index(drop=True), recorded(st))
 
 
 def _bench_returns(st: Settings, bars: pd.DataFrame) -> dict[str, float | None]:
@@ -296,9 +301,9 @@ def cached_screen(st: Settings, force: bool = False) -> pd.DataFrame:
     path, meta = store.store / "screener.parquet", store.store / "screener.stamp"
     stamp = _stamp(st)
     if not force and path.exists() and meta.exists() and meta.read_text() == stamp:
-        return pd.read_parquet(path).replace({np.nan: None})
+        return read_parquet(path).replace({np.nan: None})
     df = run_screen(st)
     if not df.empty:
-        df.to_parquet(path, index=False)
-        meta.write_text(stamp)
+        write_parquet(path, df)
+        write_text(meta, stamp)
     return df

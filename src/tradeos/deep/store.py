@@ -12,19 +12,18 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Settings
 from ..data.store import Store
 from . import pdftext
+from ..files import locked, write_bytes, write_text
 
 MAX_BYTES = 80_000_000
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 _DOC = re.compile(r"^[0-9a-f]{12}$")
 _REP = re.compile(r"^\d{8}T\d{6}Z$")
-_lock = threading.Lock()
 
 
 class DeepError(ValueError):
@@ -58,9 +57,7 @@ def _store_dir(st: Settings, symbol: str) -> Path:
 
 def _write(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    write_text(path, json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
 def docs(st: Settings, symbol: str) -> list[dict]:
@@ -114,12 +111,12 @@ def add(st: Settings, symbol: str, data: bytes, filename: str, kind: str | None 
     page_texts = pdftext.extract_pages(data)
     if not page_texts:
         raise DeepError("this PDF has no pages")
-    with _lock:
+    with locked(st.data_dir, "deep"):
         items = docs(st, symbol)
         old = next((d for d in items if d["id"] == doc_id), None)
         d = _docs_dir(st, symbol)
         d.mkdir(parents=True, exist_ok=True)
-        (d / f"{doc_id}.pdf").write_bytes(data)
+        write_bytes((d / f"{doc_id}.pdf"), data)
         _write(_store_dir(st, symbol) / "pages" / f"{doc_id}.json", page_texts)
         meta = {
             "id": doc_id, "name": Path(filename or "document.pdf").name[:160],
@@ -138,7 +135,7 @@ def update(st: Settings, symbol: str, doc_id: str, kind: str | None = None, peri
     check_doc(doc_id)
     if kind is not None and kind not in pdftext.KINDS:
         raise DeepError(f"kind must be one of {', '.join(pdftext.KINDS)}")
-    with _lock:
+    with locked(st.data_dir, "deep"):
         items = docs(st, symbol)
         meta = next((d for d in items if d["id"] == doc_id), None)
         if meta is None:
@@ -154,7 +151,7 @@ def update(st: Settings, symbol: str, doc_id: str, kind: str | None = None, peri
 
 def remove(st: Settings, symbol: str, doc_id: str) -> bool:
     check_doc(doc_id)
-    with _lock:
+    with locked(st.data_dir, "deep"):
         items = docs(st, symbol)
         if not any(d["id"] == doc_id for d in items):
             return False

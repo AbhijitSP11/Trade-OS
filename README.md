@@ -148,9 +148,14 @@ Your statement, snapshots and reports never leave your computer and are git-igno
 All on stored end-of-day data, paper only.
 
 - **Paper desk** (`tradeos paper`, `paper-buy SYMBOL [--preview]`, `paper-sell`, `paper-cancel`, `paper-reset --yes`):
-  orders fill at the next open plus slippage, through the same risk rules as the backtester (position size,
+  an order fills at the open of the first session that starts after you place it (09:00 IST is the cut-off), plus
+  slippage. If that day's price arrives late, it still fills at that open. It uses Upstox prices only, because NSE's
+  terms do not allow its data for simulated trading, and takes no new buys on prices that are days old. Orders go through the same risk rules as the backtester (position size,
   max positions, 30% sector cap, 7% stop, 20% target, 40-session time exit). Buy from Stock lookup, Radar or the
   command bar. Each `tradeos daily` moves the desk forward.
+- **Prices that change or go missing**: a held stock with no price for a session is not checked past that day until
+  the price arrives, or you confirm it did not trade (`tradeos paper-no-trade`). If a past close changes, the
+  position is held with its stop and target paused until you say why (`tradeos paper-resolve`, or the Paper desk page).
 - **Inbox and alerts** (`tradeos inbox`, `alerts`, `alert-add`, `alert-drop`): your price, move, volume and
   screen alerts, plus automatic ones from the paper desk, watchlist, radar and journal. Telegram is optional.
 - **Market** tab (`tradeos breadth`): advancers/decliners, share above the 50 and 200-day averages, new highs and
@@ -165,6 +170,15 @@ All on stored end-of-day data, paper only.
 - **Risk-based sizing**: set `[portfolio] position_size_mode = "risk"` and `risk_per_trade_pct = 0.01` so a stop-out loses about 1% of equity (still capped by `max_position_weight`). Applies to the paper desk and backtests; the buy preview shows the loss at the stop.
 - **/screen** in Claude Code turns a plain-English screen into a saved screen (`screen-save`, `screen-drop`).
 - **Command bar**: press `/` or Ctrl+K, type a symbol, then DES, CMP, SEAS, BUY, ALRT or REPLAY.
+
+## Backup and restore
+
+`tradeos backup` writes a checked zip of your data, settings, reports and run logs to `backups/` (or `--to <folder>`,
+ideally another drive). It never includes `.env` or the raw price downloads, and it does hold your holdings and trades.
+`tradeos restore <zip> --into <empty folder>` unpacks it for checking; `--replace` overwrites current data after backing
+that up first. A restore that fails is undone. If the computer stops half way through one, every command says so and
+gives the line that finishes it.
+`tradeos serve` accepts requests only for this computer and refuses changes sent by other websites.
 
 ## First real backtest
 

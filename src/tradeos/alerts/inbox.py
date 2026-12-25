@@ -34,7 +34,10 @@ from pathlib import Path
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import renames
 from ..data.store import Store
+from ..files import guarded, write_text
 
 KINDS = {
     "price_above": "Price closes above", "price_below": "Price closes below", "move": "Big daily move",
@@ -43,6 +46,7 @@ KINDS = {
 AUTO = ("paper", "watchlist", "radar", "journal", "ripple", "news")
 _SYM = re.compile(r"^[A-Z0-9&._-]{1,30}$")
 KEEP_ITEMS = 2000
+SCALE_TOLERANCE = 0.03   # a smaller change in a stored close is a correction, not a split
 
 
 class AlertError(ValueError):
@@ -64,9 +68,7 @@ def _read(path: Path, default):
 
 
 def _write(path: Path, obj) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, indent=1, default=str))
-    tmp.replace(path)
+    write_text(path, json.dumps(obj, indent=1, default=str))
 
 
 def settings(st: Settings) -> dict:
@@ -80,6 +82,7 @@ def rules(st: Settings) -> list[dict]:
     return _read(_rules_path(st), [])
 
 
+@guarded('alerts')
 def add_rule(st: Settings, raw: dict) -> dict:
     kind = raw.get("kind")
     if kind not in KINDS:
@@ -105,12 +108,17 @@ def add_rule(st: Settings, raw: dict) -> dict:
         if v <= 0:
             raise AlertError(f"{key} must be above zero")
         r[key] = v
+        if key == "level":   # the newest close says which price scale the level is on, should there be a split later
+            ref = adjusted_bars(st, symbols=[sym], start=pd.Timestamp.now() - pd.Timedelta(days=45))
+            if not ref.empty:
+                r["ref_date"], r["ref_close"] = str(ref["date"].iloc[-1].date()), float(ref["close"].iloc[-1])
     all_ = rules(st)
     all_.append(r)
     _write(_rules_path(st), all_)
     return r
 
 
+@guarded('alerts')
 def drop_rule(st: Settings, rule_id: str) -> bool:
     all_ = rules(st)
     keep = [r for r in all_ if r["id"] != rule_id]
@@ -118,6 +126,7 @@ def drop_rule(st: Settings, rule_id: str) -> bool:
     return len(keep) < len(all_)
 
 
+@guarded('alerts')
 def toggle_rule(st: Settings, rule_id: str, active: bool) -> bool:
     all_ = rules(st)
     hit = False
@@ -166,6 +175,26 @@ def _screen_hits(st: Settings, screen: pd.DataFrame, date: str) -> dict[str, lis
     return hits
 
 
+def _on_todays_scale(st: Settings, rules_: list[dict]) -> list[dict]:
+    """Price alerts with their level moved along with splits and bonuses since they were set. The saved
+    alert is not changed. When it is not known how the price scale moved, the level stays. A stock
+    that trades under a new name is followed there."""
+    new = renames(st)
+    rules_ = [{**r, "symbol": new.get(r["symbol"], r["symbol"])} if r.get("symbol") else r for r in rules_]
+    mine = [r for r in rules_ if r["kind"] in ("price_above", "price_below") and r.get("ref_date")]
+    if not mine:
+        return rules_
+    bars = adjusted_bars(st, symbols=sorted({r["symbol"] for r in mine}), start=min(r["ref_date"] for r in mine))
+    by = {s: g for s, g in bars.groupby("symbol")}
+    out = []
+    for r in rules_:
+        f = rebase_factor(by.get(r["symbol"]), r["ref_date"], r["ref_close"]) if r in mine else 1.0
+        if abs(f - 1) > SCALE_TOLERANCE:
+            r = {**r, "level": r["level"] * f, "note": "; ".join(x for x in (r.get("note"), f"set at {r['level']:,.2f} before a split or bonus") if x)}
+        out.append(r)
+    return out
+
+
 def _prev_hits(st: Settings, date: str) -> dict[str, list[str]]:
     d = _dir(st) / "screen_hits"
     prior = sorted(p for p in d.glob("*.json") if p.stem < date) if d.exists() else []
@@ -180,7 +209,7 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     out = []
     hits = _screen_hits(st, screen, date)
     prev = _prev_hits(st, date)
-    for r in rules(st):
+    for r in _on_todays_scale(st, rules(st)):
         if not r.get("active", True):
             continue
         k = r["kind"]
@@ -219,6 +248,26 @@ def user_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     return out
 
 
+def _unexplained_drops(st: Settings) -> list[dict]:
+    """A stock you hold or follow that opened 10% or more lower this week with nothing listed for it."""
+    from ..data.actions import recorded
+    from ..data.entered import unexplained_drops
+    from ..paper import desk
+    from ..portfolio.tracking import _holdings
+    store = Store(st.data_dir)
+    wl = store.read_table("watchlist")
+    syms = {p["symbol"] for p in (desk.load(st, create=False) or {"positions": []})["positions"] if p["status"] == "open"} | set(_holdings(st))
+    syms |= set() if wl is None or wl.empty else set(wl.loc[wl["status"] == "active", "symbol"])
+    if not syms:
+        return []
+    bars = adjusted_bars(st, symbols=sorted(syms), start=pd.Timestamp.today() - pd.Timedelta(days=20))
+    if bars.empty:
+        return []
+    drops = unexplained_drops(st, bars, recorded(st, sorted(syms)), bars["date"].max() - pd.Timedelta(days=7))
+    return [_item(d["date"], "unexplained_drop", d["symbol"], f"{d['symbol']} opened {-d['pct']:.0f}% lower and nothing is listed for it",
+                  "It may be a rights issue, merger or demerger. Enter it on the Portfolio page, or say it was a real fall", "watchlist") for d in drops]
+
+
 def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
     cfg = settings(st)
     out: list[dict] = []
@@ -229,6 +278,7 @@ def auto_alerts(st: Settings, screen: pd.DataFrame) -> list[dict]:
         for e in (led or {}).get("events", [])[-200:]:
             out.append({"id": e["id"], "date": e["date"], "kind": f"paper_{e['kind']}", "symbol": e["symbol"],
                         "title": e["text"], "detail": "", "source": "paper"})
+    out += _unexplained_drops(st)
     if cfg["watchlist"]:
         from ..rules.watchlist import DAILY
         store = Store(st.data_dir)
@@ -300,6 +350,13 @@ def run(st: Settings, notify: bool = True) -> dict:
 
 def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
     """Add items to the inbox, skipping ids already there. Used by run() and by the intraday news poll."""
+    new, items = _add(st, found)
+    sent = telegram(st, new) if notify and new else 0
+    return {"new": new, "total": len(items), "unread": sum(1 for i in items if not i["read"]), "telegram_sent": sent}
+
+
+@guarded('alerts')
+def _add(st: Settings, found: list[dict]) -> tuple[list[dict], list[dict]]:
     items = inbox(st)
     seen = {i["id"] for i in items}
     now = datetime.now().isoformat(timespec="seconds")
@@ -311,10 +368,10 @@ def add_items(st: Settings, found: list[dict], notify: bool = True) -> dict:
         new.append({**f, "read": False, "created": now})
     items = (items + new)[-KEEP_ITEMS:]
     _write(_dir(st) / "inbox.json", items)
-    sent = telegram(st, new) if notify and new else 0
-    return {"new": new, "total": len(items), "unread": sum(1 for i in items if not i["read"]), "telegram_sent": sent}
+    return new, items
 
 
+@guarded('alerts')
 def mark_read(st: Settings, ids: list[str] | None = None) -> int:
     items = inbox(st)
     n = 0

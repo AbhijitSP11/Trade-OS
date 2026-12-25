@@ -90,17 +90,18 @@ def test_what_changed_rebuilds_price_numbers_without_snapshots(st):
 
 
 def walks(n_stocks=10, n=700, seed=2):
-    """Random walks where 'volume jumps 2x+ and price rises 4%+ in 5 days' is followed by +3% over 10 days."""
+    """Random walks where 'volume jumps 2x+ and price rises 4%+ in 5 days' is followed by +6% over 10 days.
+    Each stock does it on its own days: a move every stock makes together says nothing about the setup."""
     rng = np.random.default_rng(seed)
     prices, sector = {}, {}
     for i in range(n_stocks):
         c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, n)))
         v = 1e6 * np.exp(rng.normal(0, 0.2, n))
-        for t in range(40, n - 15, 37):
+        for t in range(40 + 3 * i, n - 15, 37):
             v[t] *= 4
             c[t - 4:t + 1] *= np.linspace(1.0, 1.06, 5)
             c[t + 1:] *= 1.06
-            c[t + 2:] *= 1.03
+            c[t + 2:] *= 1.06
         prices[f"S{i}"] = bars(c, start="2019-01-01", vol=v)
         sector[f"S{i}"] = "A" if i < 5 else "B"
     return History(prices=prices, sector=sector, cutoff=pd.Timestamp("2021-06-01"), synthetic=True, notes=[])

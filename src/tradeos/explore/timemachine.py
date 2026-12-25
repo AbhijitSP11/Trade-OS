@@ -31,6 +31,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.bars import adjusted_bars
+from ..research import holdout_start
 
 RUNS = 10_000
 SEED = 19
@@ -214,12 +215,17 @@ def run(st: Settings, symbol: str, entry: float | None = None, stop_pct: float |
               for r in tail.itertuples()]
     edges = np.arange(-1.5, max(3.0, target_pct / stop_pct) + 0.75, 0.5)
     counts, _ = np.histogram(np.clip(r_mult, edges[0], edges[-1] - 1e-9), bins=edges)
-    hist = history(bars.iloc[-(lookback + horizon + 1):], stop_pct, target_pct, horizon)
+    held = holdout_start(st)
+    past = bars[pd.to_datetime(bars["date"]) < held]      # the track record never uses the held-back period
+    hist = history(past.iloc[-(lookback + horizon + 1):], stop_pct, target_pct, horizon)
     notes = [
         "Replays use this stock's typical daily moves over the pool period, not today's setup. "
         "For setups like this one, use Explore.",
         "A day that touches both the stop and the target counts as the stop. Costs are not included.",
     ]
+    if len(past) < len(bars):
+        notes.append(f"The history check stops before {held.date()}: later prices are held back for testing. "
+                     "The replays above do use recent daily moves.")
     if hist.get("tries"):
         notes.append(f"History tries overlap: about {hist['independent_about']} independent trades, not {hist['tries']}.")
     return {

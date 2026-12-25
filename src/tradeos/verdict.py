@@ -29,6 +29,7 @@ import pandas as pd
 
 from .config import Settings
 from .data.store import Store
+from .files import write_text
 
 RECENT_CHART_SESSIONS = 10     # a chart pattern counts while it is this fresh
 RECENT_CANDLE_SESSIONS = 3     # a candle pattern only matters for a few days
@@ -286,8 +287,11 @@ def score_history(st: Settings, symbol: str) -> dict | None:
     range; no patterns, levels or extra indicators) did on this stock's own past: average return
     over the next 20 sessions when it said Buy, Wait or Sell."""
     from .data.bars import adjusted_bars
+    from .research import holdout_start
     from .screener.engine import snapshots_at
+    held = holdout_start(st)
     bars = adjusted_bars(st, symbols=[symbol.upper()])
+    bars = bars[bars["date"] < held]          # the track record never uses the held-back period
     if len(bars) < 260:
         return None
     bars = bars.reset_index(drop=True).tail(HISTORY_SESSIONS + HISTORY_HORIZON + 260).reset_index(drop=True)
@@ -313,7 +317,9 @@ def score_history(st: Settings, symbol: str) -> dict | None:
                 "up_pct": round(float((x > 0).mean() * 100), 1) if len(x) else None}
     return {"horizon": HISTORY_HORIZON, "step": HISTORY_STEP, "from": str(pd.Timestamp(bars["date"].iloc[positions[0]]).date()),
             "all": stats(df["fwd"]), **{k: stats(df.loc[df["verdict"] == k, "fwd"]) for k in ("buy", "wait", "sell")},
-            "note": "Core readings only, sampled every 5th session; outcomes overlap, so treat small differences as noise."}
+            "to": str(pd.Timestamp(bars["date"].iloc[-1]).date()),
+            "note": "Core readings only, sampled every 5th session; outcomes overlap, so treat small differences as noise. "
+                    f"Stops before {held.date()}: later prices are held back for testing."}
 
 
 def chart_verdict(st: Settings, symbol: str, row: dict | None = None, with_history: bool = True) -> dict:
@@ -455,7 +461,7 @@ def save_set(st: Settings, raw: dict) -> dict:
         raise RuleError("id: starter sets can't be overwritten; save under a new name")
     body = {k: s[k] for k in ("id", "label", "description", "buy_at")}
     body["rules"] = [{k: r[k] for k in ("field", "op", "value", "weight", "must", "label") if r[k] is not None} for r in s["rules"]]
-    (_dir(st) / f"{s['id']}.json").write_text(json.dumps(body, indent=2))
+    write_text((_dir(st) / f"{s['id']}.json"), json.dumps(body, indent=2))
     return {**s, "starter": False}
 
 

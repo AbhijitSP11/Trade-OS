@@ -7,6 +7,7 @@ import re
 import sys
 
 from .config import Settings
+from .files import write_text
 
 _COND = re.compile(r"^\s*([a-z0-9_]+)\s*(>=|<=|==)\s*(\S+)\s*$")
 
@@ -33,8 +34,27 @@ def cmd_paper(st: Settings, args) -> None:
                   f"{_pct(p['unrealised_pct']):>9} {p['stop']:>10,.2f} {p['target']:>10,.2f} {p['sessions_left']:>5}")
     else:
         print("No open positions.")
+    for p in v["positions"]:
+        if p.get("hold"):
+            h = p["hold"]
+            jumped = h.get("kind") == "jump"
+            what = f"opened on {h['date']} at" if jumped else f"stored close for {h['price_date']} moved"
+            print(f"ON HOLD {p['symbol']} ({p['id']}): {what} {h['stored_close']:,.2f}, from {h['recorded_close']:,.2f}; "
+                  f"{_pct(h['unadjusted_pct'])} against your entry if nothing is adjusted. Stop and target are paused.")
+            print(f"  split or bonus: tradeos paper-resolve {p['id']} split --new-per-old 2 --ex-date YYYY-MM-DD")
+            print(f"  {'a real move' if jumped else 'price correction'}: tradeos paper-resolve {p['id']} {'real' if jumped else 'correction'}")
+        if p.get("renamed_to"):
+            print(f"{p['symbol']} trades as {p['renamed_to']} now.")
+        if p.get("stopped_since"):
+            print(f"STOPPED TRADING {p['symbol']} ({p['id']}): no price since {p['stopped_since']}, still counted at it. Half of that would "
+                  f"cost Rs {-p['if_half']:,.0f}, nothing Rs {-p['if_nothing']:,.0f}. It takes up no slot.")
+            print(f"  once you know what was paid: tradeos paper-settle {p['id']} PRICE --date YYYY-MM-DD --why \"where you know it from\"")
+        elif p.get("waiting_for"):
+            print(f"WAITING {p['symbol']} ({p['id']}): no price for {p['waiting_for']}, stop not checked since. {p.get('waiting_note', '')}")
+            print(f"  fetch prices again, or if it did not trade: tradeos paper-no-trade {p['id']}")
     for o in v["pending"]:
-        print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the next open)")
+        late = ", price not here yet" if o.get("waiting_for") else ""
+        print(f"waiting: {o['side']} {o['symbol']} (order {o['id']}, fills at the open of {o['fills_on']}{late})")
     s = v["stats"]
     if s["trades"]:
         print(f"\nClosed trades: {s['trades']}, won {s['win_rate_pct']:.0f}%, average {_pct(s['expectancy_pct'])}, "
@@ -45,20 +65,20 @@ def cmd_paper_buy(st: Settings, args) -> None:
     from .paper import desk
     try:
         if args.preview:
-            pv = desk.preview_buy(st, args.symbol)
+            pv = desk.preview_buy(st, args.symbol, ignore_stale=args.ignore_stale)
             for c in pv["checks"]:
                 print(f"[{'ok' if c['ok'] else 'NO'}] {c['check']} {c['detail']}")
             if pv.get("est_qty"):
                 print(f"about {pv['est_qty']} shares at ~{pv['est_price']:,.2f}, stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f}; "
                       f"about Rs {pv['est_loss_at_stop']:,.0f} lost if the stop is hit ({pv['size_mode']} sizing)")
             return
-        o = desk.place_buy(st, args.symbol, source=args.source, note=args.note)
+        o = desk.place_buy(st, args.symbol, source=args.source, note=args.note, ignore_stale=args.ignore_stale)
     except desk.DeskError as e:
         sys.exit(str(e))
     if o["status"] == "rejected":
         sys.exit(f"Rejected: {o['reason']}")
     pv = o["preview"]
-    print(f"Paper buy {o['symbol']} queued (order {o['id']}): about {pv['est_qty']} shares, fills at the next session's open. "
+    print(f"Paper buy {o['symbol']} queued (order {o['id']}): about {pv['est_qty']} shares, fills at the open of {o['fills_on']}. "
           f"Stop {pv['est_stop']:,.2f}, target {pv['est_target']:,.2f} (reset from the fill price).")
 
 
@@ -68,7 +88,99 @@ def cmd_paper_sell(st: Settings, args) -> None:
         o = desk.place_sell(st, args.position, note=args.note)
     except desk.DeskError as e:
         sys.exit(str(e))
-    print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the next session's open.")
+    print(f"Paper sell {o['symbol']} queued (order {o['id']}); fills at the open of {o['fills_on']}.")
+
+
+def cmd_paper_resolve(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        p = desk.resolve(st, args.position, args.action, args.new_per_old, args.ex_date)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{p['symbol']}: resolved. Now {p['qty']:g} shares, stop {p['stop']:,.2f}, target {p['target']:,.2f}, {p['status']}.")
+
+
+def cmd_reconcile(st: Settings, args) -> None:
+    from .accounting import reconcile
+    from .paper import desk
+    if desk.load(st, create=False):
+        desk.update(st)
+    out = reconcile.everything(st)
+    for r in out:
+        print(f"{'OK ' if r['clean'] else '-- ' if r['clean'] is None else 'NOT EQUAL '}{r['book']}: {r['text']}")
+        for x in r["lines"]:
+            if args.all or not x["ok"] or x["explained"]:
+                print(f"    {'ok' if x['ok'] else 'DIFFERENT'}  {x['what']}: {x['old']} | {x['new']}" + (f"  ({x['explained']})" if x["explained"] else ""))
+    if any(r["clean"] is False for r in out):
+        sys.exit(1)
+
+
+def cmd_paper_dividend(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        if args.event is None:
+            due = desk.dividends_due(st, desk.update(st)["ledger"])
+            for d in due:
+                print(f"{d['event']:<6} {d['symbol']:<12} ex-date {d['ex_date']}  Rs {d['amount']:,.2f} due")
+            print("" if due else "No dividends are due.")
+            return
+        if args.amount is None or args.date is None:
+            sys.exit("Give --amount and --date as well")
+        r = desk.dividend_paid(st, args.event, args.amount, args.date)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{r['symbol']}: Rs {r['paid']:,.2f} received.")
+
+
+def cmd_actions(st: Settings, args) -> None:
+    import pandas as pd
+    from .data import actions, entered
+    a = actions.recorded(st, [args.symbol.upper()] if args.symbol else None)
+    rows = a if args.all or args.symbol else a[(a["problem"] != "") & (a["ex_date"] >= pd.Timestamp.now() - pd.Timedelta(days=365))]
+    for r in rows.itertuples():
+        what = r.problem or (f"{r.value:g} shares for 1" if r.kind == "shares" else f"Rs {r.value:g} a share")
+        print(f"{r.ex_date.date()}  {r.symbol:<12} {r.kind:<9} {what} ({r.source})")
+    if rows.empty:
+        print("Nothing listed is unclear." if not (args.all or args.symbol) else "Nothing listed.")
+    for e in entered.load(st):
+        print(f"{e['ex_date']}  {e['symbol']:<12} {e['kind']:<9} entered by you, {e['id']}: " + ", ".join(
+            f"{k} {e[k]}" for k in ("ratio", "amount", "cost_pct", "new_symbol") if k in e) + f" ({e['source']})")
+
+
+def cmd_action_add(st: Settings, args) -> None:
+    from .data import entered
+    try:
+        r = entered.add(st, {k: getattr(args, k) for k in ("symbol", "kind", "ex_date", "ratio", "amount", "cost_pct", "new_symbol", "source", "books")})
+    except entered.ActionError as e:
+        sys.exit(str(e))
+    print(f"Saved {r['kind']} for {r['symbol']} on {r['ex_date']} ({r['id']}).")
+
+
+def cmd_action_drop(st: Settings, args) -> None:
+    from .data import entered
+    try:
+        r = entered.drop(st, args.id)
+    except entered.ActionError as e:
+        sys.exit(str(e))
+    print(f"Dropped {r['kind']} for {r['symbol']} on {r['ex_date']}.")
+
+
+def cmd_paper_settle(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        p = desk.settle(st, args.position, args.price, args.date, args.why)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{p['symbol']}: closed at {p['exit_price']:,.2f} a share, P&L Rs {p['pnl']:,.0f}.")
+
+
+def cmd_paper_no_trade(st: Settings, args) -> None:
+    from .paper import desk
+    try:
+        p = desk.confirm_no_trade(st, args.position)
+    except desk.DeskError as e:
+        sys.exit(str(e))
+    print(f"{p['symbol']}: checked through {p['checked_through']}, {p['status']}.")
 
 
 def cmd_paper_cancel(st: Settings, args) -> None:
@@ -509,14 +621,74 @@ def cmd_deep_pack(st: Settings, args) -> None:
     except store.DeepError as e:
         sys.exit(str(e))
     out = Path(args.out or name)
-    out.write_text(text, encoding="utf-8")
+    write_text(out, text, encoding="utf-8")
     print(f"wrote {out} ({len(text):,} characters, about {len(text) // 4000}k tokens): attach it in Claude and send its request")
 
 
+def cmd_backup(st: Settings, args) -> None:
+    from . import backup
+    if not backup.current_files(st):
+        sys.exit(f"There is no data to back up in {st.data_dir}. Run this from your Trade OS folder.")
+    try:
+        path = backup.backup(st, args.to)
+    except (backup.BackupError, OSError) as e:
+        sys.exit(f"No backup was made: {e}")
+    print(f"Backup written and checked: {path} ({len(backup.verify(path))} files)")
+    print("It holds your holdings and trades. Keep it on your own drives, ideally a second one.")
+
+
+def cmd_restore(st: Settings, args) -> None:
+    from . import backup
+    try:
+        if args.into:
+            n = backup.restore_into(args.archive, args.into, st)
+            print(f"Restored {n} files into {args.into}. Every file matched its recorded hash.")
+        elif args.replace:
+            n, safety = backup.restore_replace(st, args.archive)
+            print(f"Restored {n} files. Your previous data is in {safety}")
+        else:
+            sys.exit("Say where to restore: --into <empty folder> to check a backup, or --replace to overwrite "
+                     "your current data (it is backed up first).")
+    except (backup.BackupError, OSError) as e:
+        sys.exit(str(e))
+
+
 def register(sub) -> dict:
+    s = sub.add_parser("backup", help="save your data, settings and reports to a checked zip file")
+    s.add_argument("--to", help="folder for the backup (default: backups/)")
+    s = sub.add_parser("restore", help="restore a backup")
+    s.add_argument("archive")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--into", help="unpack into this empty folder; your data is not touched")
+    g.add_argument("--replace", action="store_true", help="overwrite current data, after backing it up")
     s = sub.add_parser("paper", help="the paper trading desk: positions, waiting orders, results (simulation only)")
     s = sub.add_parser("paper-buy", help="queue a paper buy for the next open, gated by the risk rules")
     s.add_argument("symbol"); s.add_argument("--source", default="manual"); s.add_argument("--note", default="")
+    s.add_argument("--ignore-stale", action="store_true", help="buy even if a held stock is waiting for a price or on hold")
+    r = sub.add_parser("paper-resolve", help="say why a held stock's price changed: a split or bonus, a price correction, or a real move")
+    r.add_argument("position"); r.add_argument("action", choices=["split", "correction", "real"])
+    r.add_argument("--new-per-old", type=float, help="shares you now have for each old share (2 for a 1:1 bonus)")
+    r.add_argument("--ex-date")
+    r = sub.add_parser("reconcile", help="compare the old sums with the event list; ends with an error if they differ")
+    r.add_argument("--all", action="store_true", help="also show every line that agrees")
+    r = sub.add_parser("paper-dividend", help="list the dividends due on paper holdings, or mark one as paid")
+    r.add_argument("event", nargs="?"); r.add_argument("--amount", type=float, help="rupees received, after tax"); r.add_argument("--date")
+    r = sub.add_parser("actions", help="splits, bonuses and dividends: what is listed, what is unclear, what you entered")
+    r.add_argument("symbol", nargs="?"); r.add_argument("--all", action="store_true")
+    r = sub.add_parser("action-add", help="enter a rights issue, merger or demerger, or correct a split or dividend")
+    r.add_argument("symbol"); r.add_argument("kind", choices=["rights", "merger", "demerger", "shares", "dividend", "real"])
+    r.add_argument("--ex-date", required=True); r.add_argument("--source", required=True, help="where you know it from")
+    r.add_argument("--ratio", type=float, help="new shares for each share held (shares: shares after for each before)")
+    r.add_argument("--amount", type=float, help="rights: price of a new share; dividend or merger: rupees a share")
+    r.add_argument("--cost-pct", type=float, help="demerger: percent of your cost that goes to the new share")
+    r.add_argument("--new-symbol"); r.add_argument("--books", nargs="+", choices=["paper", "portfolio"])
+    r = sub.add_parser("action-drop", help="take back an entry that was not used yet")
+    r.add_argument("id")
+    r = sub.add_parser("paper-settle", help="close a stock that stopped trading with what was paid for it (0 writes it off)")
+    r.add_argument("position"); r.add_argument("price", type=float)
+    r.add_argument("--date", required=True); r.add_argument("--why", required=True, help="where you know it from")
+    r = sub.add_parser("paper-no-trade", help="confirm a held stock did not trade on the days with no price")
+    r.add_argument("position")
     s.add_argument("--preview", action="store_true", help="show the size and every gate without placing it")
     s = sub.add_parser("paper-sell", help="queue a paper sell of an open position (symbol or position id)")
     s.add_argument("position"); s.add_argument("--note", default="")
@@ -590,6 +762,9 @@ def register(sub) -> dict:
     s = sub.add_parser("track-schedule", help="show (or --install) the Windows Task Scheduler task for track-run on weekdays")
     s.add_argument("--install", action="store_true")
     return {
+        "backup": cmd_backup, "restore": cmd_restore,
+        "paper-resolve": cmd_paper_resolve, "paper-no-trade": cmd_paper_no_trade, "paper-settle": cmd_paper_settle,
+        "reconcile": cmd_reconcile, "paper-dividend": cmd_paper_dividend, "actions": cmd_actions, "action-add": cmd_action_add, "action-drop": cmd_action_drop,
         "track": cmd_track, "track-run": cmd_track_run, "track-schedule": cmd_track_schedule,
         "deep": cmd_deep, "deep-add": cmd_deep_add, "deep-drop": cmd_deep_drop, "deep-run": cmd_deep_run, "deep-pack": cmd_deep_pack,
         "upstox-fund": cmd_upstox_fund, "fund": cmd_fund,

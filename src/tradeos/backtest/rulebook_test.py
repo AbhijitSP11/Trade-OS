@@ -31,10 +31,12 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..files import write_csv, write_parquet, write_text
 from ..rules.rulebook import Rulebook
 from ..rules.scoring import evaluate
 from ..screener.engine import snapshots_at
 from .costs import CostModel
+from .significance import by_month, month_t
 
 HORIZONS = {"3m": 63, "6m": 126, "1y": 252}
 BANDS = [(0, 30, "0-30"), (30, 50, "30-50"), (50, 70, "50-70"), (70, 100.01, "70-100")]
@@ -140,11 +142,11 @@ def _group_stats(df: pd.DataFrame, key: str) -> list[dict]:
     return out
 
 
-def _tstat(a: pd.Series, b: pd.Series) -> float | None:
-    if len(a) < 2 or len(b) < 2:
-        return None
-    se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
-    return None if se == 0 or np.isnan(se) else float((a.mean() - b.mean()) / se)
+def _tstat(dates: pd.Series, values: pd.Series, when_true: pd.Series, when_false: pd.Series, sessions: int) -> float | None:
+    """How sure the gap between the two groups is, counted as in journal.prove: stocks in one month
+    move together, so each month gives one difference; and a result spanning several months overlaps
+    its neighbours, so the t-stat across months is shrunk by sqrt(months each result spans)."""
+    return month_t(by_month(dates[when_true], values[when_true]), by_month(dates[when_false], values[when_false]), sessions)
 
 
 def rule_stats(df: pd.DataFrame, rb: Rulebook, horizon: str = "3m") -> list[dict]:
@@ -159,7 +161,7 @@ def rule_stats(df: pd.DataFrame, rb: Rulebook, horizon: str = "3m") -> list[dict
         out.append({"id": r.id, "kind": r.kind, "label": r.label, "points": r.points, "measure": col,
                     "n_true": int(len(a)), "n_false": int(len(b)), "missing_pct": float((s == "missing").mean() * 100),
                     "avg_when_true": None if a.empty else float(a.mean()), "avg_when_false": None if b.empty else float(b.mean()),
-                    "difference": None if a.empty or b.empty else float(a.mean() - b.mean()), "t_stat": _tstat(a, b)})
+                    "difference": None if a.empty or b.empty else float(a.mean() - b.mean()), "t_stat": None if col not in df else _tstat(df["date"], y, s == ok, s == no, HORIZONS[horizon])})
     return out
 
 
@@ -277,11 +279,11 @@ def save(st: Settings, res: dict, tag: str, params: dict) -> Path:
     out = st.reports_dir / "rulebook" / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}"
     out.mkdir(parents=True, exist_ok=True)
     s = {**res["summary"], "params": params, "created": datetime.now().isoformat(timespec="seconds")}
-    (out / "summary.json").write_text(json.dumps(_no_nan(s), indent=1, default=str))
+    write_text(out / "summary.json", json.dumps(_no_nan(s), indent=1, default=str))
     if res.get("curve") is not None:
-        res["curve"].to_csv(out / "portfolio.csv", index=False)
+        write_csv(out / "portfolio.csv", res["curve"])
     if not res["panel"].empty:
-        res["panel"].to_parquet(out / "panel.parquet", index=False)
+        write_parquet(out / "panel.parquet", res["panel"])
     p = s.get("portfolio", {})
     log_variant(st, {"report": f"rulebook/{out.name}", "kind": "holdout" if params.get("used_holdout") else "rulebook",
                      "strategy": "rulebook", "params": json.dumps({"rulebook": s.get("rulebook"), "top_n": params.get("top_n")}),

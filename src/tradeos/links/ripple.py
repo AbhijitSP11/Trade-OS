@@ -37,7 +37,8 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
-from .sectors import FOLLOW, WINDOW, Z, zscores
+from .sectors import FOLLOW, WINDOW, Z, apart, zscores
+from ..files import guarded, write_text
 
 DEFAULTS = {
     "min_events": 20, "min_hit_pct": 55.0, "min_avg_pct": 0.3,
@@ -108,7 +109,7 @@ def backtest(ex: pd.DataFrame, links: list[dict], cutoff: pd.Timestamp, cfg: dic
         kind_sign = 1.0 if l["kind"] == "follows" else -1.0
         za = z[a]
         ev = za.reindex(days)
-        ev = ev[ev.abs() >= Z].dropna()
+        ev = apart(ev[ev.abs() >= Z].dropna(), ex.index)
         sign = np.sign(ev) * kind_sign
         res = (total[b].reindex(ev.index) * sign).dropna()
         late = (total[b] - per_day[0][b]).reindex(ev.index) * sign       # skipping the first session
@@ -129,7 +130,7 @@ def backtest(ex: pd.DataFrame, links: list[dict], cutoff: pd.Timestamp, cfg: dic
             reasons.append(f"average follow-through {st_all['avg'] or 0:+.2f}% is under {cfg['min_avg_pct']}%")
         # unseen period: shown, never used to choose
         uev = za.reindex(unseen_days)
-        uev = uev[uev.abs() >= Z].dropna()
+        uev = apart(uev[uev.abs() >= Z].dropna(), ex.index)
         unseen = _stats((total[b].reindex(uev.index) * np.sign(uev) * kind_sign).dropna())
         p = {"id": f"{a}>{b}", "leader": a, "follower": b, "kind": l["kind"],
              "status": "active" if not reasons else "not active", "reasons": reasons,
@@ -236,6 +237,7 @@ def read_log(st: Settings) -> list[dict]:
     return json.loads(p.read_text()) if p.exists() else []
 
 
+@guarded('links')
 def record(st: Settings, alerts: list[dict], ex: pd.DataFrame) -> list[dict]:
     """Add newly fired alerts to the log and grade those whose 5 sessions have passed."""
     log = read_log(st)
@@ -253,9 +255,7 @@ def record(st: Settings, alerts: list[dict], ex: pd.DataFrame) -> list[dict]:
         got = float(ex[r["follower"]].reindex(after[:FOLLOW]).sum())
         r["outcome_pct"] = got
         r["hit"] = bool(got > 0) if r["expect"] == "up" else bool(got < 0)
-    tmp = _log_path(st).with_suffix(".tmp")
-    tmp.write_text(json.dumps(log, indent=1))
-    tmp.replace(_log_path(st))
+    write_text(_log_path(st), json.dumps(log, indent=1))
     return log
 
 

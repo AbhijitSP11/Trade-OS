@@ -21,6 +21,7 @@ from ..config import Settings
 from ..data.store import Store
 from . import sources
 from .analysis import FinbertScorer, NameMatcher, label, lexicon_sentiment, short_name, thread_ids
+from ..files import guarded, write_csv, write_text
 
 TABLE = "news"
 DEFAULTS = {"enable_gdelt": True, "enable_business_standard": True, "enable_pulse": True, "enable_nse": True,
@@ -111,12 +112,13 @@ def aliases(st: Settings) -> dict[str, str]:
     return out
 
 
+@guarded('news')
 def add_alias(st: Settings, alias: str, symbol: str) -> None:
     p = Store(st.data_dir).manual / "news_aliases.csv"
     df = pd.read_csv(p, dtype=str) if p.exists() else pd.DataFrame(columns=["alias", "symbol"])
     df = df[df["alias"].str.lower() != alias.lower()]
     df = pd.concat([df, pd.DataFrame([{"alias": alias, "symbol": symbol.upper()}])], ignore_index=True)
-    df.to_csv(p, index=False)
+    write_csv(p, df)
 
 
 def watched_symbols(st: Settings) -> list[str]:
@@ -347,6 +349,7 @@ def _snap_path(st: Settings):
     return Store(st.data_dir).store / SNAPSHOTS
 
 
+@guarded('news')
 def snapshot_signal(st: Settings, signal: dict) -> list[dict]:
     """Freeze the headlines that were out when a journal call was locked (kept apart from the locked entry)."""
     import json
@@ -354,7 +357,7 @@ def snapshot_signal(st: Settings, signal: dict) -> list[dict]:
     p = _snap_path(st)
     data = json.loads(p.read_text()) if p.exists() else {}
     data[signal["signal_id"]] = {"taken": datetime.now(timezone.utc).isoformat(timespec="seconds"), "items": items}
-    p.write_text(json.dumps(data, indent=1, default=str))
+    write_text(p, json.dumps(data, indent=1, default=str))
     return items
 
 

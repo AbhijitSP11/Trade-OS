@@ -14,6 +14,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.bars import adjusted_bars, company_of, latest_date, sector_of
+from ..research import holdout_start
 from ..screener.sectors import BENCH_ETF
 
 PERIOD_DAYS = {"3m": 92, "6m": 183, "1y": 365, "3y": 1096, "5y": 1827, "max": None}
@@ -66,15 +67,18 @@ def seasonality(st: Settings, symbol: str | None = None, sector: str | None = No
         base = prev.iloc[-1] if len(prev) else yr.iloc[0]
         row["year_ret"] = float((yr.iloc[-1] / base - 1) * 100)
         years.append(row)
+    held_back = holdout_start(st)
     months = []
     for i, m in enumerate(MONTHS):
-        vals = rets[(rets.index.month == i + 1) & ~((rets.index.year == last.year) & (rets.index.month == last.month) & (last.day < 25))]
+        vals = rets[(rets.index.month == i + 1) & (rets.index < held_back)
+                    & ~((rets.index.year == last.year) & (rets.index.month == last.month) & (last.day < 25))]
         months.append({"month": m, "years": int(len(vals)), "avg": None if vals.empty else float(vals.mean()),
                        "median": None if vals.empty else float(vals.median()),
                        "up_pct": None if vals.empty else float((vals > 0).mean() * 100),
                        "best": None if vals.empty else float(vals.max()), "worst": None if vals.empty else float(vals.min())})
     return {"label": label, "first": str(s.index.min().date()), "last": str(last.date()), "years": years, "months": months,
-            "note": f"{len(years)} calendar years of data. With fewer than about 10 years a month's average is mostly noise."}
+            "note": f"{len(years)} calendar years of data. With fewer than about 10 years a month's average is mostly noise. "
+                    f"The averages leave out {held_back.date()} and later, the held-back period."}
 
 
 def _drawdown(s: pd.Series) -> pd.Series:

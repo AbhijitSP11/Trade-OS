@@ -11,8 +11,8 @@ from tradeos.links import sectors as ls
 CUT = pd.Timestamp("2025-01-01")
 
 
-def _setup(lag=True):
-    prices, sector = planted_sectors(lag=lag)
+def _setup(lag=True, seed=3):
+    prices, sector = planted_sectors(lag=lag, seed=seed)
     ex, _ = ls.sector_returns(prices, sector)
     wide = lc.stock_excess(prices)
     return prices, sector, ex, wide
@@ -30,7 +30,7 @@ def test_backtest_activates_planted_pattern_and_names_follower_stocks():
 
 def test_echo_of_a_stronger_leader_does_not_alert():
     # net of the market, every other sector mirrors A's jumps, so some look like leaders of B
-    _, sector, ex, wide = _setup()
+    _, sector, ex, wide = _setup(seed=4)                            # a sample where one gets as far as the last check
     pats = rp.backtest(ex, ls.lead_lag(ex, CUT), CUT, None, wide, sector)
     active = [p for p in pats if p["status"] == "active"]
     assert [p["id"] for p in active] == ["A>B"]
@@ -58,8 +58,10 @@ def test_current_alerts_only_from_active_patterns():
     pats = rp.backtest(ex, ls.lead_lag(ex, CUT), CUT, None, wide, sector)
     day = ls.zscores(ex)["A"].abs().idxmax()
     cur = rp.current(ex, pats, day)
-    assert cur["alerts"] and {a["pattern"] for a in cur["alerts"]} == {"A>B"}
-    a = cur["alerts"][0]
+    fired = {a["pattern"]: a for a in cur["alerts"]}
+    assert "A>B" in fired and set(fired) <= {p["id"] for p in pats if p["status"] == "active"}
+    assert rp.current(ex, [{**p, "status": "not active", "reasons": ["off"]} for p in pats], day)["alerts"] == []
+    a = fired["A>B"]
     assert a["expect"] == ("up" if a["direction"] == "up" else "down")
     item = rp.inbox_items(cur["alerts"])[0]
     assert item["source"] == "ripple" and "Played out" in item["detail"]

@@ -59,6 +59,17 @@ def _follow(ex: pd.DataFrame) -> pd.DataFrame:
     return ex[::-1].rolling(FOLLOW, min_periods=FOLLOW).sum()[::-1].shift(-1)
 
 
+def apart(ev: pd.Series, index: pd.DatetimeIndex, sessions: int = FOLLOW) -> pd.Series:
+    """Events whose results do not overlap: after one, the next few sessions are its result, so another
+    event inside them is the same evidence again."""
+    keep, free_from = [], -1
+    for i, pos in enumerate(index.get_indexer(ev.index)):
+        if pos > free_from:
+            keep.append(i)
+            free_from = pos + sessions - 1
+    return ev.iloc[keep]
+
+
 def lead_lag(ex: pd.DataFrame, cutoff: pd.Timestamp) -> list[dict]:
     z = zscores(ex)
     fwd = _follow(ex)
@@ -72,7 +83,7 @@ def lead_lag(ex: pd.DataFrame, cutoff: pd.Timestamp) -> list[dict]:
     rows = []
     for a in ex.columns:
         za = z[a].reindex(days)
-        ev = za[za.abs() >= Z].dropna()
+        ev = apart(za[za.abs() >= Z].dropna(), ex.index)
         if len(ev) < 10:
             continue
         sign = np.sign(ev)

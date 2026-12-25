@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..files import write_csv, write_text
+
 TRADING_DAYS = 248  # approx NSE sessions per year
 
 
@@ -141,15 +143,20 @@ def summarize(equity: pd.DataFrame, trades: pd.DataFrame, benchmark: pd.DataFram
             out["benchmark_max_drawdown_pct"] = round(_max_dd(b["tri"]) * 100, 2)
             if out.get("cagr_pct") is not None:
                 out["excess_cagr_pct"] = round(out["cagr_pct"] - out["benchmark_cagr_pct"], 2)
+            # Is the lead over the Nifty more than luck? t_stat above only tests against zero,
+            # which a rising market passes on its own.
+            both = pd.merge(eq[["date", "equity"]], b[["date", "tri"]], on="date")
+            excess = (both["equity"].pct_change() - both["tri"].pct_change()).dropna()
+            out["excess_t_stat"] = risk_stats(excess)["t_stat"]
     return out
 
 
 def write_report(out_dir: Path, result, summary: dict, notes: list[str]) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    result.equity.to_csv(out_dir / "equity.csv", index=False)
-    result.trades.to_csv(out_dir / "trades.csv", index=False)
-    result.skipped.to_csv(out_dir / "skipped.csv", index=False)
-    (out_dir / "summary.json").write_text(json.dumps({**summary, **result.config, "notes": notes}, indent=2, default=str))
+    write_csv(out_dir / "equity.csv", result.equity)
+    write_csv(out_dir / "trades.csv", result.trades)
+    write_csv(out_dir / "skipped.csv", result.skipped)
+    write_text(out_dir / "summary.json", json.dumps({**summary, **result.config, "notes": notes}, indent=2, default=str))
     lines = ["# Backtest summary", ""]
     for n in notes:
         lines.append(f"> {n}")
@@ -158,5 +165,5 @@ def write_report(out_dir: Path, result, summary: dict, notes: list[str]) -> Path
     lines.append("|---|---|")
     for k, v in summary.items():
         lines.append(f"| {k} | {v} |")
-    (out_dir / "summary.md").write_text("\n".join(lines) + "\n")
+    write_text(out_dir / "summary.md", "\n".join(lines) + "\n")
     return out_dir

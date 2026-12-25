@@ -171,6 +171,11 @@ big_move_pct = 5.0                  # a day's move at least this big gets a note
 # Leave out to use portfolio.capital_inr. Changing it later needs `tradeos paper-reset --yes`.
 # starting_capital = 1300000
 
+[accounting]
+# true: the Paper desk and Portfolio pages work from the event list (dividends, splits, mergers included).
+# false: the sums as they were before it. Nothing is lost either way; `tradeos reconcile` compares both.
+use_events = true
+
 [alerts]
 # Inbox, checked after each `tradeos daily` (or "Check now" on the Inbox tab).
 # Your own price / move / volume / screen alerts live in data/manual/alerts.json.

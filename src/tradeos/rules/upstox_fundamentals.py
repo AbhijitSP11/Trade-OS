@@ -31,7 +31,9 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
+from ..data import instruments
 from ..data.store import Store
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -210,7 +212,7 @@ def merge_facts(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
 
 
 def corporate_actions(files: list[Path]) -> pd.DataFrame:
-    """Dividends, bonuses, splits and rights from saved corporate-actions files (for reference)."""
+    """Dividends, bonuses, splits and rights from saved corporate-actions files (read by data/actions.py)."""
     rows = []
     for f in files:
         rec = json.loads(f.read_text(encoding="utf-8"))
@@ -220,7 +222,7 @@ def corporate_actions(files: list[Path]) -> pd.DataFrame:
             rows.append({"symbol": rec["symbol"], "action": a.get("name"), "date": a.get("expiry_date"),
                          "amount": num(a.get("amount")), "ratio": a.get("ratio"), "details": json.dumps(details)})
     df = pd.DataFrame(rows, columns=["symbol", "action", "date", "amount", "ratio", "details"])
-    return df.drop_duplicates(["symbol", "action", "date", "ratio"]).reset_index(drop=True)
+    return df.drop_duplicates().reset_index(drop=True)
 
 
 # ---- point-in-time rows ---------------------------------------------------------------------
@@ -355,6 +357,10 @@ def isin_map(st: Settings) -> dict[str, str]:
         pass
     for s, i in _portfolio(st):
         m.setdefault(s, i)
+    m.update(instruments.listed_now(st))     # fetched daily: a face value split gives a share a new ISIN
+    for old, new in instruments.renames(st).items():
+        if new in m:
+            m[old] = m[new]                  # what you hold or follow under the old name keeps its prices
     return m
 
 
@@ -369,13 +375,18 @@ def _portfolio(st: Settings) -> list[tuple[str, str]]:
 
 
 def default_targets(st: Settings) -> list[str]:
-    """Watchlist (active) and portfolio first, then the Nifty 500."""
+    """Watchlist (active), portfolio, paper desk and journal first, then the Nifty 500."""
     store = Store(st.data_dir)
     out: list[str] = []
     wl = store.read_table("watchlist")
     if wl is not None and not wl.empty:
         out += wl.loc[wl["status"] == "active", "symbol"].tolist()
     out += [s for s, _ in _portfolio(st)]
+    from ..journal.store import signals
+    from ..paper.desk import load
+    led = load(st, create=False) or {"positions": [], "orders": []}
+    out += [p["symbol"] for p in led["positions"] if p["status"] == "open"] + [o["symbol"] for o in led["orders"] if o["status"] == "pending"]
+    out += [s["symbol"] for s in signals(st)]
     try:
         from ..runs import load_universe
         out += load_universe(store, "current").current["symbol"].tolist()
@@ -443,6 +454,7 @@ def sync(st: Settings, symbols: list[str] | None = None, limit: int | None = Non
     return {"fetched": [s.symbol for s in snaps], "errors": errors, "no_isin": missing}
 
 
+@guarded('fundamentals')
 def update_facts(st: Settings, files: list[Path] | None = None, today: date | None = None) -> pd.DataFrame:
     """Merge saved files into the facts table and rebuild rows for the stocks they cover.
     files=None re-reads every saved file (tradeos upstox-fund --rebuild)."""
@@ -456,7 +468,14 @@ def update_facts(st: Settings, files: list[Path] | None = None, today: date | No
     store.write_table(FACTS, facts)
     ca = corporate_actions([f for f in files if f.name == "corporate_actions.json"])
     if not ca.empty:
-        store.append_table("upstox_corp_actions", ca, keys=["symbol", "action", "date", "ratio"])
+        # what Upstox says now replaces what it said before for the same stock and days, so a changed
+        # amount is not kept next to the old one; older events it no longer lists stay
+        old = store.read_table("upstox_corp_actions")
+        if old is not None:
+            first = pd.to_datetime(ca["date"], errors="coerce", dayfirst=True).groupby(ca["symbol"]).min()
+            old = old[~(pd.to_datetime(old["date"], errors="coerce", dayfirst=True) >= old["symbol"].map(first))]
+            ca = pd.concat([old, ca], ignore_index=True)
+        store.write_table("upstox_corp_actions", ca)
     touched = sorted(set(new["symbol"])) if not new.empty else []
     rows = pit_rows(facts, touched, today)
     old = load_rows(store)

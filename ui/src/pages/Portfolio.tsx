@@ -13,11 +13,12 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { api, type Holding, type Portfolio as PortfolioData, type Tracking } from '../api'
 import { Button } from '@astryxdesign/core/Button'
 import { TrackingPanel } from '../components/TrackingPanel'
+import { ActionsPanel } from '../components/ActionsPanel'
 import { Panel } from '../components/Panel'
 import { pct, rupees, signClass } from '../format'
 
 const TREND_TOKEN: Record<string, 'green' | 'red' | 'gray'> = { Uptrend: 'green', Downtrend: 'red', Mixed: 'gray', 'Not enough history': 'gray' }
-const CHANGE_LABEL = { new: 'New', sold: 'Sold', added: 'Added', reduced: 'Reduced' }
+const CHANGE_LABEL = { new: 'New', sold: 'Sold', added: 'Added', reduced: 'Reduced', 'new ISIN': 'New ISIN' }
 const ACCEPT = '.xlsx,.xls,.csv'
 
 const signedPct = (v: number | null | undefined) => <span className={`measured ${signClass(v)}`}>{pct(v, 1, true)}</span>
@@ -98,6 +99,7 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
     }
   }
 
+  const held = useMemo(() => (data?.holdings ?? []).map((h) => h.symbol).filter((s): s is string => !!s).sort(), [data])
   const rows = useMemo(() => (data?.holdings ?? []).filter((h) =>
     (only === 'all' || (only === 'flagged' && h.flags.length > 0) || (only === 'loss' && (h.pnl ?? 0) < 0)) &&
     (!q || `${h.symbol ?? ''} ${h.name}`.toLowerCase().includes(q.toLowerCase()))), [data, q, only])
@@ -147,7 +149,7 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
         <>
           <div className="panels grid-cols-2 md:grid-cols-5">
             <Reading label="Value today" value={rupees(t.value)} cls="is-cool" sub={t.statement_value != null ? `statement ${rupees(t.statement_value)}` : undefined} />
-            <Reading label="Unrealised P&L" value={rupees(t.pnl)} cls={signClass(t.pnl)} sub={`${pct(t.pnl_pct, 1, true)} on ${rupees(t.cost)} cost`} />
+            <Reading label="Unrealised P&L" value={rupees(t.pnl)} cls={signClass(t.pnl)} sub={`${pct(t.pnl_pct, 1, true)} on ${rupees(t.cost)} cost${t.dividends_since > 0 ? `, plus ${rupees(t.dividends_since)} dividends since the statement` : ''}`} />
             <Reading label="Today" value={rupees(t.day_change)} cls={signClass(t.day_change)} sub={t.market_date ?? undefined} />
             <Reading label="Unknown buy price" value={rupees(t.unknown_cost_value)} sub="left out of P&L" />
             <Reading label="Holdings with flags" value={`${t.flagged} of ${t.holdings}`} sub="see Flags column" />
@@ -165,6 +167,8 @@ export function Portfolio({ onOpenStock }: { onOpenStock: (symbol: string) => vo
             </div>
             <Table data={sortedData} columns={cols} idKey="id" density="compact" verticalAlign="middle" hasHover plugins={{ sortable }} />
           </Panel>
+
+          <ActionsPanel symbols={held} onChange={load} />
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="Where the money is" note="by Nifty 500 industry">

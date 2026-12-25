@@ -12,8 +12,10 @@ from .backtest.engine import Backtester, ExecConfig
 from .backtest.metrics import summarize, write_report
 from .backtest.strategy import ScreenConfig
 from .config import Settings
+from .data.actions import dividends_on_adjusted
 from .data.store import Store
 from .data.universe import PointInTimeUniverse, StaticUniverse, parse_changes, parse_constituents
+from .files import read_parquet, write_csv, write_text
 from .risk.rules import RiskConfig
 
 CHANGES_FILE = "nifty500_changes.csv"
@@ -75,20 +77,20 @@ def _save(st: Settings, result, benchmark: pd.DataFrame | None, notes: list[str]
     write_report(out, result, summary, notes)
     meta = {"tag": tag, "created": datetime.now().isoformat(timespec="seconds"), "params": params,
             "settings": {k: st.section(k) for k in ("portfolio", "exits", "execution", "screen", "universe", "research", "regime")}}
-    (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+    write_text(out / "meta.json", json.dumps(meta, indent=2, default=str))
     if benchmark is not None and not benchmark.empty and not result.equity.empty:
         b = benchmark.copy()
         b["date"] = pd.to_datetime(b["date"])
         eq = result.equity
         b = b[(b["date"] >= eq["date"].iloc[0]) & (b["date"] <= eq["date"].iloc[-1])]
-        b.to_csv(out / "benchmark.csv", index=False)
+        write_csv(out / "benchmark.csv", b)
     log_variant(st, {"report": out.name, "kind": "holdout" if params.get("kind") == "holdout" else "backtest",
                      "strategy": params.get("strategy", "breakout"), "params": json.dumps(params.get("strategy_params", {})),
                      "universe": params.get("universe", ""), "start": summary.get("start"), "end": summary.get("end"),
                      "synthetic": bool(params.get("synthetic")), "used_holdout": bool(params.get("used_holdout")),
                      "cagr_pct": summary.get("cagr_pct"), "sharpe": summary.get("sharpe"), "trades": summary.get("trades")})
     items = checklist(st, {**summary, "notes": notes}, result.trades, meta)
-    (out / "checklist.json").write_text(json.dumps(items, indent=2))
+    write_text(out / "checklist.json", json.dumps(items, indent=2))
     return out
 
 
@@ -119,15 +121,16 @@ def _real_inputs(st: Settings, universe_mode: str):
     bench = store.read_table("benchmark_tri")
     if bench is None:
         notes.append("No Nifty 50 TRI imported; no benchmark comparison.")
-    divs = store.read_table("corporate_actions")
-    if divs is None:
-        notes.append("No corporate actions imported; dividends not credited.")
+    divs = dividends_on_adjusted(st)
+    if divs.empty:
+        divs = None
+        notes.append("No dividends are recorded; none are credited.")
     return have, universe, divs, bench, notes
 
 
 def run_backtest(st: Settings, start: str, end: str, universe_mode: str = "pit", strategy: str = "breakout",
                  strategy_params: dict | None = None, use_holdout: bool = False) -> Path:
-    from .research import clip_to_holdout
+    from .research import clip_to_holdout, index_changes_between
     try:
         s0, e0, clip_note = clip_to_holdout(st, start, end, use_holdout)
     except ValueError as e:
@@ -142,6 +145,7 @@ def run_backtest(st: Settings, start: str, end: str, universe_mode: str = "pit",
     result = build_backtester(st, have, universe, divs, signals=signals, entry_block=block).run(s0, e0)
     return _save(st, result, bench, notes, f"{strategy}-{universe_mode}" if strategy != "breakout" else universe_mode,
                  {"start": str(s0.date()), "end": str(e0.date()), "universe": universe_mode, "strategy": strategy,
+                  "index_changes": index_changes_between(universe, s0, e0),
                   "strategy_params": params, "used_holdout": bool(use_holdout and clip_note is None and e0 >= _h(st))})
 
 
@@ -276,7 +280,7 @@ def _eod_last_date(store: Store) -> str | None:
     files = sorted(d.glob("*.parquet")) if d.exists() else []
     if not files:
         return None
-    last = pd.read_parquet(files[-1], columns=["date"])["date"].max()
+    last = read_parquet(files[-1], columns=["date"])["date"].max()
     return str(pd.Timestamp(last).date())
 
 

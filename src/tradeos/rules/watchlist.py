@@ -18,9 +18,12 @@ import json
 import pandas as pd
 
 from ..config import Settings
+from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import renames
 from ..data.store import Store
 from .rulebook import Rulebook, load_rulebook
 from .scoring import params_of, score_all, scoring_frame
+from ..files import guarded
 
 TABLE, DAILY, SNAPSHOTS = "watchlist", "watchlist_daily", "snapshots"
 COLUMNS = ["entry_id", "symbol", "source", "added_date", "added_price", "added_rulebook", "status",
@@ -43,6 +46,7 @@ def _new_entry(symbol: str, source: str, date: str, price, rb: Rulebook, note: s
             "last_seen": None, "archived_date": None, "archived_reason": None, "note": note}
 
 
+@guarded('watchlist')
 def update_watchlist(st: Settings, rb: Rulebook | None = None, screen: pd.DataFrame | None = None) -> dict:
     """Score everything, add new passes, track active entries, archive persistent failures."""
     rb = rb or load_rulebook(st)
@@ -55,6 +59,7 @@ def update_watchlist(st: Settings, rb: Rulebook | None = None, screen: pd.DataFr
     date = str(scored["date"].iloc[0])
     store = Store(st.data_dir)
     wl = _read(store)
+    wl["symbol"] = wl["symbol"].replace(renames(st))
     by_sym = scored.set_index("symbol")
     active = wl[wl["status"] == "active"]
     active_syms = set(active["symbol"])
@@ -119,6 +124,7 @@ def _record_day(st: Settings, store: Store, date: str, watched: pd.DataFrame, sc
         store.upsert_partitioned(SNAPSHOTS, snaps, ["date", "symbol"])
 
 
+@guarded('watchlist')
 def add_manual(st: Settings, symbol: str, note: str = "") -> dict:
     """Put a stock on the list by hand. It is tracked like the others but never auto-archived."""
     symbol = symbol.strip().upper()
@@ -142,6 +148,7 @@ def add_manual(st: Settings, symbol: str, note: str = "") -> dict:
     return entry
 
 
+@guarded('watchlist')
 def drop(st: Settings, symbol: str, reason: str = "Removed by you") -> bool:
     store = Store(st.data_dir)
     wl = _read(store)
@@ -187,6 +194,8 @@ def watchlist_view(st: Settings) -> dict:
         return {"date": None, "rulebook": rb.to_dict(), "benchmark": None, "active": [], "archived": []}
     daily = store.read_partitioned(DAILY, start=pd.Timestamp(wl["added_date"].min()))
     bench, bench_name = _benchmark(st, wl["added_date"].min())
+    prices = adjusted_bars(st, symbols=sorted(set(wl["symbol"])), start=wl["added_date"].min())
+    prices = {s: g for s, g in prices.groupby("symbol")}
     rows = []
     for e in wl.to_dict(orient="records"):
         d = daily[daily["entry_id"] == e["entry_id"]].sort_values("date") if not daily.empty else daily
@@ -194,12 +203,17 @@ def watchlist_view(st: Settings) -> dict:
         prev = d.iloc[-6].to_dict() if len(d) >= 6 else (d.iloc[0].to_dict() if len(d) else {})
         last_date = str(pd.Timestamp(last["date"]).date()) if last else None
         close = last.get("close")
+        # a split or bonus since moved the price scale; the price written down when it was added stays as it was
+        mine = prices.get(e["symbol"])
+        base = e["added_price"] and e["added_price"] * rebase_factor(mine, e["added_date"], e["added_price"])
+        if close and mine is not None:
+            close = close * rebase_factor(mine, last_date, close)
         row = {**e, "date": last_date, "close": close, "score": last.get("score"),
                "score_if_complete": last.get("score_if_complete"), "verdict": last.get("verdict"),
                "reason": last.get("reason"), "incomplete": last.get("incomplete"), "rulebook": last.get("rulebook"),
                "score_change_5d": None if not last or not prev else last["score"] - prev["score"],
                "days_on_list": int(len(d)),
-               "since_added_pct": None if not close or not e["added_price"] else (close / e["added_price"] - 1) * 100,
+               "added_price_now": base, "since_added_pct": None if not close or not base else (close / base - 1) * 100,
                "bench_since_added_pct": _change(bench, e["added_date"], last_date) if last_date else None}
         rows.append(row)
     df = pd.DataFrame(rows)

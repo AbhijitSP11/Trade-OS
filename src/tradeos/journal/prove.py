@@ -23,13 +23,14 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-import numpy as np
 import pandas as pd
 
+from ..backtest.significance import by_month, month_t
 from ..config import Settings
 from ..data.store import Store
 from ..screener.engine import snapshots_at
 from .changes import CARDS, PatternError, _holds, cards
+from ..files import guarded
 
 FORWARD = {"20d": 20, "63d": 63}
 MIN_MATCHES = 30
@@ -70,13 +71,7 @@ def _tstat(matches: pd.DataFrame, base: pd.DataFrame, col: str, sessions: int) -
     month's average day; a t-stat across months; then shrunk by sqrt(months each result spans)."""
     if matches.empty or base.empty:
         return None
-    mm = matches.groupby(matches["date"].dt.to_period("M"))[col].mean()
-    bm = base.groupby(base["date"].dt.to_period("M"))[col].mean()
-    d = (mm - bm.reindex(mm.index)).dropna()
-    if len(d) < 3 or d.std(ddof=1) == 0:
-        return None
-    t = d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))
-    return float(t / np.sqrt(max(1.0, sessions / 21)))
+    return month_t(by_month(matches["date"], matches[col]), by_month(base["date"], base[col]), sessions)
 
 
 def replay_card(card: dict, prices: dict[str, pd.DataFrame], bench: pd.Series | None, start, end,
@@ -205,6 +200,7 @@ def prove(st: Settings, card_id: str, start: str = "2016-01-01", end: str | None
     return res
 
 
+@guarded('cards')
 def _save_proof(st: Settings, card_id: str, res: dict) -> None:
     store = Store(st.data_dir)
     df = store.read_table(CARDS)

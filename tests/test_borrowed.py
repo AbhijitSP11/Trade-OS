@@ -16,7 +16,7 @@ def frame(sym, closes, end=END, vol=3e6, start=None):
     c = np.asarray(closes, float)
     dates = pd.bdate_range(start=start, periods=len(c)) if start else pd.bdate_range(end=end, periods=len(c))
     return pd.DataFrame({"date": dates, "symbol": sym, "open": c, "high": c * 1.01, "low": c * 0.99, "close": c,
-                         "volume": np.full(len(c), vol)})
+                         "volume": np.full(len(c), vol), "source": "UPSTOX"})
 
 
 @pytest.fixture()
@@ -42,11 +42,11 @@ def st(tmp_path):
     return st
 
 
-def add_days(st, rows):
+def add_days(st, rows, source="UPSTOX"):
     """rows: list of (symbol, date, open, high, low, close)."""
     df = pd.DataFrame(rows, columns=["symbol", "date", "open", "high", "low", "close"])
     df["date"] = pd.to_datetime(df["date"])
-    df["volume"] = 3e6
+    df["volume"], df["source"] = 3e6, source
     Store(st.data_dir).upsert_partitioned("eod", df, ["symbol", "date"])
 
 
@@ -164,7 +164,7 @@ def test_explore_counts_events_with_baseline_and_cooldown(st):
     assert sum(r["first_hit"][k] for k in ("target", "stop", "neither", "open")) <= r["events"]
     st.raw["research"]["holdout_start"] = "2024-01-01"
     clipped = explore(st, [{"field": "day_pct", "op": "<=", "value": -1.5}], cooldown=0)
-    assert clipped["end"] == "2023-12-31" and clipped["events"] < r["events"]
+    assert clipped["end"] == "2023-12-29" and clipped["events"] < r["events"]
     assert (st.reports_dir / "variants.csv").read_text().count("explore") >= 3
 
 

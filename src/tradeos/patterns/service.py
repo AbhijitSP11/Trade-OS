@@ -7,7 +7,7 @@ from ..config import Settings
 from . import candles, lookalike
 from .history import History, cached, load_history, stamp
 
-VERSION = "p5.2"
+VERSION = "p5.3"
 
 
 def _hist(st: Settings, demo: bool) -> History:
@@ -25,7 +25,7 @@ def patterns_overview(st: Settings, demo: bool = False, horizon: int = 10) -> di
                 "notes": h.notes + [
                     f"Track records use outcomes before {h.cutoff.date()} only (held-back period).",
                     "Edge = average move after the pattern minus the average move after any day. "
-                    "Same-stock events overlap, so t values are a little optimistic."]}
+                    "t counts each month once: stocks that move together on the same days are not separate proof."]}
     return cached(st, f"patterns-{'demo' if demo else 'real'}-{horizon}", stamp(st, demo, f"{VERSION}|{horizon}"), build)
 
 
@@ -101,7 +101,7 @@ def lookalike_candles(st: Settings, text: str, bars: int = 20, demo: bool = Fals
     return {**res, "query": {"symbol": "your candles", "end_date": end}, "synthetic": h.synthetic, "notes": h.notes}
 
 
-LINKS_VERSION = "l2.0"
+LINKS_VERSION = "l2.1"
 
 
 def _links_inputs(st: Settings, demo: bool):

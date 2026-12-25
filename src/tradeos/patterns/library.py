@@ -8,6 +8,7 @@ from pathlib import Path
 from ..config import Settings
 from ..data.store import Store
 from .spec import SpecError, parse_spec, run
+from ..files import write_text
 
 
 def _dir(st: Settings) -> Path:
@@ -19,7 +20,7 @@ def _dir(st: Settings) -> Path:
 def save(st: Settings, raw) -> dict:
     spec = parse_spec(raw)
     spec["saved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    (_dir(st) / f"{spec['slug']}.json").write_text(json.dumps(spec, indent=1))
+    write_text((_dir(st) / f"{spec['slug']}.json"), json.dumps(spec, indent=1))
     return spec
 
 

@@ -56,12 +56,18 @@ export type Levels = { symbol: string; date: string | null; close: number | null
 export type PaperOrder = {
   id: string; side: 'buy' | 'sell'; symbol: string; placed: string; placed_at: string; source: string; note: string
   status: 'pending' | 'filled' | 'rejected' | 'cancelled'; reason: string; fill_date?: string; fill_price?: number; qty?: number
-  position_id?: string; est_qty?: number
+  position_id?: string; est_qty?: number; fills_on?: string; waiting_for?: string
 }
+export type PaperHold = { date: string; price_date: string; recorded_close: number; stored_close: number; factor: number; unadjusted_pct: number; kind?: 'jump' }
+export type ActionListed = { symbol: string; ex_date: string; kind: string; value: number | null; source: string; problem: string }
+export type ActionEntry = { id: string; symbol: string; kind: string; ex_date: string; books: string[]; source: string; ratio?: number; amount?: number; cost_pct?: number; new_symbol?: string }
+export type ActionsData = { listed: ActionListed[]; entered: ActionEntry[] }
+export type DividendDue = { event: string; symbol: string; ex_date: string; per_share: number; amount: number; source: string }
+export type Accounting = { source: 'events' | 'desk'; clean: boolean | null; text: string; dividends: number | null; receivable: number | null; due: DividendDue[] }
 export type PaperPosition = {
   id: string; symbol: string; company: string; sector: string; source: string; note: string; qty: number
   entry_date: string; entry_price: number; buy_cost: number; stop: number; target: number; days_held: number; last_close: number
-  status: 'open' | 'closed'; value?: number; unrealised?: number; unrealised_pct?: number; to_stop_pct?: number; to_target_pct?: number
+  status: 'open' | 'closed'; value?: number; hold?: PaperHold; waiting_for?: string; waiting_note?: string; stopped_since?: string; renamed_to?: string; if_half?: number; if_nothing?: number; recorded_late?: boolean; unrealised?: number; unrealised_pct?: number; to_stop_pct?: number; to_target_pct?: number
   sessions_left?: number; weight_pct?: number | null; exit_date?: string; exit_price?: number; exit_reason?: string; pnl?: number; pnl_pct?: number
 }
 export type DeskStats = {
@@ -72,7 +78,7 @@ export type Desk = {
   as_of: string; started: string; capital: number; cash: number; equity: number; invested: number; total_return_pct: number
   benchmark_return_pct: number | null; max_drawdown_pct: number
   rules: { max_positions: number; stop_pct: number; target_pct: number; max_sector_weight: number; time_exit_days: number; slippage_bps: number }
-  positions: PaperPosition[]; pending: PaperOrder[]; orders: PaperOrder[]; closed: PaperPosition[]; stats: DeskStats
+  accounting?: Accounting; positions: PaperPosition[]; pending: PaperOrder[]; orders: PaperOrder[]; closed: PaperPosition[]; stats: DeskStats
   sectors: { sector: string; value: number; weight_pct: number }[]
   equity_curve: { date: string; equity: number; cash: number; invested: number; benchmark?: number | null; drawdown_pct: number }[]
   events: { id: string; date: string; kind: string; symbol: string; text: string }[]
@@ -170,7 +176,16 @@ export const api2 = {
   levels: (symbol: string) => get<Levels>(`/api/levels/${encodeURIComponent(symbol)}`),
   timeMachine: (req: TimeMachineReq) => post<TimeMachine>('/api/time-machine', req),
   previewBuy: (symbol: string) => get<BuyPreview>(`/api/paper/preview/${encodeURIComponent(symbol)}`),
-  paperBuy: (symbol: string, source = 'manual', note = '') => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note }),
+  paperBuy: (symbol: string, source = 'manual', note = '', ignore_stale = false) => post<PaperOrder & { preview: BuyPreview }>('/api/paper/buy', { symbol, source, note, ignore_stale }),
+  paperResolve: (id: string, body: { action: 'split' | 'correction' | 'real'; shares_per_share?: number; ex_date?: string }) =>
+    post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/resolve`, body),
+  actions: (symbols: string[]) => get<ActionsData>(`/api/actions?symbols=${encodeURIComponent(symbols.join(','))}`),
+  addAction: (body: Record<string, unknown>) => post<ActionEntry>('/api/actions', body),
+  dropAction: (id: string) => post<ActionEntry>(`/api/actions/${encodeURIComponent(id)}/drop`, {}),
+  paperDividendPaid: (event: string, body: { amount: number; date: string }) => post<DividendDue>(`/api/paper/dividends/${encodeURIComponent(event)}/paid`, body),
+  paperSettle: (id: string, body: { price: number; date: string; why: string }) =>
+    post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/settle`, body),
+  paperNoTrade: (id: string) => post<PaperPosition>(`/api/paper/positions/${encodeURIComponent(id)}/no-trade`, {}),
   paperSell: (position: string, note = '') => post<PaperOrder>('/api/paper/sell', { position, note }),
   paperCancel: (id: string) => post<PaperOrder>(`/api/paper/orders/${encodeURIComponent(id)}/cancel`, {}),
   alerts: () => get<AlertsData>('/api/alerts'),

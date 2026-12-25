@@ -16,6 +16,7 @@ from .config import Settings, load_settings
 from .data.ratelimit import RateLimiter
 from .data.store import Store
 from .data.universe import parse_constituents
+from .files import LockTimeout, write_text
 
 log = logging.getLogger("tradeos")
 
@@ -66,7 +67,7 @@ def cmd_import_constituents(st: Settings, args) -> None:
     store = _store(st)
     text = Path(args.file).read_text()
     df = parse_constituents(text)
-    (store.manual / CONSTITUENTS_FILE).write_text(text)
+    write_text((store.manual / CONSTITUENTS_FILE), text)
     print(f"imported {len(df)} constituents, {df['industry'].nunique()} industries")
 
 
@@ -133,7 +134,7 @@ def cmd_nse_masters(st: Settings, args) -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"{name}: download failed ({e}). Save {url} in a browser and pass it with --file.")
                 continue
-        (raw / f"{name}-{date.today():%Y%m%d}.csv").write_text(text)
+        write_text((raw / f"{name}-{date.today():%Y%m%d}.csv"), text)
         try:
             df = parse(text)
         except Exception as e:  # noqa: BLE001
@@ -1218,6 +1219,8 @@ def _run_api_with_reload(args, log_level: str = "info") -> None:
 
 
 def cmd_serve(st: Settings, args) -> None:
+    import os
+    os.environ["TRADEOS_HOST"] = args.host   # the API refuses other Host names (see local_only)
     if args.reload:
         print(f"Trade OS dashboard: http://{args.host}:{args.port} (API restarts on code or settings changes)")
         _run_api_with_reload(args, "warning")
@@ -1263,6 +1266,7 @@ def cmd_dev(st: Settings, args) -> None:
         except subprocess.CalledProcessError:
             sys.exit("npm install failed in the ui folder. Run `cd ui; npm install` to see the error, "
                      "or use `tradeos serve --reload` (no hot reload, needs no Node packages).")
+    os.environ["TRADEOS_HOST"] = args.host
     env = {**os.environ, "TRADEOS_API_PORT": str(args.port)}
     vite = subprocess.Popen([npm, "run", "dev", "--", "--port", str(args.ui_port), "--strictPort"], cwd=ui, env=env)
     print(f"\nOpen http://localhost:{args.ui_port}  (UI hot-reloads; API on port {args.port} restarts on changes)")
@@ -1449,7 +1453,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     st = load_settings(args.config)
-    {
+    run = {
         "init": cmd_init, "import-constituents": cmd_import_constituents, "universe": cmd_universe,
         "providers": cmd_providers, "portfolio-import": cmd_portfolio_import, "portfolio": cmd_portfolio,
         "daily": cmd_daily, "screen": cmd_screen, "sectors": cmd_sectors, "radar": cmd_radar, "rules": cmd_rules, "score": cmd_score, "watchlist": cmd_watchlist,
@@ -1461,7 +1465,11 @@ def main(argv: list[str] | None = None) -> None:
         "lookalike": cmd_lookalike, "setup": cmd_setup, "links": cmd_links,
         "yt-channel": cmd_yt_channel, "yt-add": cmd_yt_add, "yt-video": cmd_yt_video, "chart-pattern": cmd_chart_pattern, "yt-run": cmd_yt_run, "yt-calls": cmd_yt_calls,
         "yt-alias": cmd_yt_alias, "yt-strategy": cmd_yt_strategy, "variants": cmd_variants, "serve": cmd_serve, "dev": cmd_dev, **extra,
-    }[args.cmd](st, args)
+    }[args.cmd]
+    try:
+        run(st, args)
+    except LockTimeout as e:  # another run is writing, or a restore was cut off
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

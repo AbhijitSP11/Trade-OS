@@ -28,8 +28,11 @@ import pandas as pd
 
 from ..config import Settings
 from .providers import ProviderDisabled, build_providers
+from . import instruments
 from .store import Store
 from .validate import ValidationConfig, summarize_quality, usable_ohlcv, validate
+from ..files import write_text
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +75,7 @@ class RunLog:
     def save(self, **extra) -> Path:
         self.data.update(extra, finished=datetime.now().isoformat(timespec="seconds"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2, default=str))
+        write_text(self.path, json.dumps(self.data, indent=2, default=str))
         return self.path
 
 
@@ -82,6 +85,7 @@ def latest_log(store: Store) -> dict | None:
     return json.loads(files[-1].read_text()) if files else None
 
 
+@guarded('market')
 def run_eod(st: Settings, start: date | None = None, end: date | None = None, backfill: bool = False,
             symbols: list[str] | None = None, use_yahoo: bool = True, echo=print) -> dict:
     store = Store(st.data_dir)
@@ -107,6 +111,9 @@ def run_eod(st: Settings, start: date | None = None, end: date | None = None, ba
         from .upstox_eod import fetch_eod, targets
         if end == market_today(st) and datetime.now(ZoneInfo(st.data("MARKET_TIMEZONE"))).hour < 16:
             end = end - timedelta(days=1)  # today's candle is not final before the close
+        listed = instruments.refresh(st)
+        runlog.step("instruments", result=listed)
+        echo(f"Upstox list of shares: {listed}")
         syms = [s.upper() for s in symbols] if symbols else targets(st, store, tracked)
         full_start = parse_range(st.data("HISTORICAL_DATA_RANGE"), end)
         echo(f"Upstox daily candles for {len(syms)} stocks up to {end} (1 request each, about {len(syms) // 60 + 1} min; "
@@ -183,6 +190,7 @@ def _nse_fetch(st: Settings, store: Store, providers: dict, start: date, end: da
     echo(f"  stored {written} NSE rows")
 
 
+@guarded('market')
 def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog | None = None, echo=print) -> dict:
     store = Store(st.data_dir)
     own_log = runlog is None
@@ -194,17 +202,26 @@ def run_validate(st: Settings, symbols: list[str] | None = None, runlog: RunLog 
     yahoo_on = build_providers(st)["YAHOO"].enabled
     cfg = ValidationConfig.from_settings(st.validation(), secondary_enabled=yahoo_on)
     v = validate(nse, yahoo, actions, cfg)
-    store.write_partitioned(VALIDATED, v)
+    # Replace only the stocks checked in this run; everyone else's rows stay as they were.
+    before = store.read_partitioned(VALIDATED)
+    if not before.empty and not v.empty:
+        before = before[~before["symbol"].isin(set(v["symbol"]))]
+    if not v.empty:
+        store.write_partitioned(VALIDATED, v if before.empty else pd.concat([before, v], ignore_index=True))
     usable = st.validation()["usable_statuses"]
     published = usable_ohlcv(v, usable)
     for sym, df in published.items():
         store.write_ohlcv(sym, df, merge=False)  # the NSE history is the source of truth
+    withdrawn = sorted(set() if v.empty else {s for s in set(v["symbol"]) - set(published) if store.ohlcv_path(s).exists()})
+    for sym in withdrawn:
+        store.drop_ohlcv(sym)  # none of its prices pass any more, so backtests must not keep the old ones
     summary = summarize_quality(v)
-    runlog.step("validate", rows=summary["rows"], counts=summary["counts"], published_symbols=len(published),
+    runlog.step("validate", rows=summary["rows"], counts=summary["counts"], published_symbols=len(published), withdrawn=withdrawn[:50],
                 usable_statuses=usable, scope="tracked universe" if symbols else "all NSE symbols")
     c = summary["counts"]
     echo(f"validated {summary['rows']} rows: {c['VERIFIED']} VERIFIED, {c['UNVERIFIED']} UNVERIFIED, "
-         f"{c['INVALID']} INVALID; {len(published)} symbols published for backtests ({', '.join(usable)} rows only)")
+         f"{c['INVALID']} INVALID; {len(published)} symbols published for backtests ({', '.join(usable)} rows only)"
+         + (f"; {len(withdrawn)} taken out, because none of their prices pass any more" if withdrawn else ""))
     if own_log:
         runlog.save(summary={k: summary[k] for k in ("rows", "symbols", "counts", "last_date")})
     return summary

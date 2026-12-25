@@ -11,14 +11,14 @@ import { Skeleton } from '@astryxdesign/core/Skeleton'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { TextInput } from '@astryxdesign/core/TextInput'
-import { api2, type Desk, type PaperOrder, type PaperPosition } from '../api2'
+import { api2, type Desk, type PaperOrder, type PaperPosition, type DividendDue } from '../api2'
 import { Panel } from '../components/Panel'
 import { TimeMachineButton } from '../components/TimeMachine'
 import { PaperBuyButton, Signed, axis, tooltip } from '../components/Bits'
 import { EXIT_LABELS, lakhs, pct, rupees, signClass } from '../format'
 
 const STATUS: Record<string, 'green' | 'red' | 'yellow' | 'gray'> = { filled: 'green', rejected: 'red', pending: 'yellow', cancelled: 'gray' }
-const EXITS: Record<string, string> = { ...EXIT_LABELS, manual: 'Your sell', time: 'Time exit' }
+const EXITS: Record<string, string> = { ...EXIT_LABELS, manual: 'Your sell', time: 'Time exit', settlement: 'Settled or written off' }
 const price = (v: number | null | undefined) => <span className="measured">{v == null ? '–' : v.toFixed(2)}</span>
 
 export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: string) => void; initialSymbol?: string }) {
@@ -42,6 +42,14 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
                   facts={[['Equity', lakhs(d.equity)], ['Return', pct(d.total_return_pct, 2, true)], ['Nifty 50, same money', pct(d.benchmark_return_pct, 2, true)],
                           ['Worst fall', pct(d.max_drawdown_pct)], ['Open positions', `${d.positions.length} of ${r.max_positions}`], ['Closed trades', String(d.stats.trades)],
                           ['Win rate', d.stats.trades ? pct(d.stats.win_rate_pct, 0) : '–']]} />
+
+      {d.positions.some((p) => p.hold || p.waiting_for) && (
+        <Panel title="Needs your answer" note="These stops and targets are not being checked">
+          <div className="space-y-4">
+            {d.positions.filter((p) => p.hold || p.waiting_for || p.stopped_since).map((p) => <Attention key={p.id} p={p} onDone={load} />)}
+          </div>
+        </Panel>
+      )}
 
       <StatGrid label="Paper desk summary">
         <Stat label="Equity" value={lakhs(d.equity)} large sub={`from ${lakhs(d.capital)}`} />
@@ -82,6 +90,15 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
           : <Positions rows={d.positions} onOpenStock={onOpenStock} onSell={async (id) => { await api2.paperSell(id); load() }} />}
       </Panel>
 
+      {d.accounting && (d.accounting.clean === false || d.accounting.due.length > 0 || !!d.accounting.dividends) && (
+        <Panel title="Dividends and the books" note={d.accounting.text}>
+          {d.accounting.clean === false && <p className="text-sm is-bad">The two ways of adding up do not agree, so this page shows the older sums, without dividends. Run <code>tradeos reconcile</code> to see each difference.</p>}
+          {d.accounting.due.length > 0 && (
+            <ul className="space-y-2 text-sm">{d.accounting.due.map((x) => <Due key={x.event} x={x} onDone={load} />)}</ul>
+          )}
+        </Panel>
+      )}
+
       {d.pending.length > 0 && (
         <Panel title="Waiting for the next open" bodyClassName="p-2">
           <ul className="px-2 py-1 space-y-2 text-sm">
@@ -89,7 +106,7 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
               <li key={o.id} className="flex flex-wrap items-center gap-3">
                 <Token label={o.side === 'buy' ? 'Buy' : 'Sell'} size="sm" color={o.side === 'buy' ? 'blue' : 'gray'} />
                 <span className="font-medium">{o.symbol}</span>
-                <span className="is-muted">placed after the close of {o.placed}{o.est_qty ? `, about ${o.est_qty} shares` : ''}</span>
+                <span className="is-muted">fills at the open of {fmtDate(o.fills_on ?? o.placed)}{o.est_qty ? `, about ${o.est_qty} shares` : ''}{o.waiting_for ? '. That price has not arrived yet' : ''}{o.reason ? `. It ${o.reason}` : ''}</span>
                 <Button label="Cancel" size="sm" variant="secondary" onClick={async () => { await api2.paperCancel(o.id); load() }} />
               </li>
             ))}
@@ -107,9 +124,84 @@ export function Paper({ onOpenStock, initialSymbol = '' }: { onOpenStock: (s: st
       </div>
 
       <p className="footnote">
-        The desk uses the backtester's rules on end-of-day NSE data, so paper results and backtests compare like for like. It advances
+        The desk uses the backtester's rules on Upstox's end-of-day prices, so paper results and backtests compare like for like. It advances
         with <span className="measured">tradeos daily</span>. It never sends an order anywhere.
       </p>
+    </div>
+  )
+}
+
+function Due({ x, onDone }: { x: DividendDue; onDone: () => void }) {
+  const [amount, setAmount] = useState(x.amount.toFixed(2))
+  const [date, setDate] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const save = async () => {
+    setMsg(null)
+    try { await api2.paperDividendPaid(x.event, { amount: Number(amount), date: date.trim() }); onDone() } catch (e) { setMsg(String(e).replace(/^Error: /, '')) }
+  }
+  return (
+    <li className="flex flex-wrap items-end gap-3">
+      <span><span className="font-medium">{x.symbol}</span> {rupees(x.amount)} due, ex-date {fmtDate(x.ex_date)}</span>
+      <TextInput label="Received, after tax" value={amount} onChange={setAmount} width={150} size="sm" />
+      <TextInput label="Paid on" value={date} onChange={setDate} placeholder="YYYY-MM-DD" width={130} size="sm" />
+      <Button label="Mark as paid" size="sm" variant="secondary" isDisabled={!(Number(amount) > 0) || !date} onClick={save} />
+      {msg && <span className="is-bad">{msg}</span>}
+    </li>
+  )
+}
+
+function Attention({ p, onDone }: { p: PaperPosition; onDone: () => void }) {
+  const [shares, setShares] = useState('')
+  const [exDate, setExDate] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg(null)
+    try { await fn(); onDone() } catch (e) { setMsg(String(e)) } finally { setBusy(false) }
+  }
+  const [paid, setPaid] = useState('')
+  const [why, setWhy] = useState('')
+  const h = p.hold
+  if (p.stopped_since && !h) return (
+    <div className="space-y-2 text-sm">
+      <div className="font-medium">{p.symbol} stopped trading</div>
+      <p>There is no price since {fmtDate(p.stopped_since)}. It is still counted at that price and takes up no slot. If you got half of it you would
+        lose {rupees(-(p.if_half ?? 0))}, if nothing {rupees(-(p.if_nothing ?? 0))}. Enter what was really paid once you know it.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <TextInput label="Paid per share, 0 for nothing" value={paid} onChange={setPaid} width={200} size="sm" />
+        <TextInput label="Date" value={exDate} onChange={setExDate} placeholder="YYYY-MM-DD" width={140} size="sm" />
+        <TextInput label="Where you know it from" value={why} onChange={setWhy} placeholder="e.g. delisting offer letter" width={240} size="sm" />
+        <Button label="Close it at this price" size="sm" variant="primary" isDisabled={busy || paid === '' || !(Number(paid) >= 0) || !exDate || why.trim().length < 3}
+                onClick={() => run(() => api2.paperSettle(p.id, { price: Number(paid), date: exDate.trim(), why: why.trim() }))} />
+      </div>
+      {msg && <p className="is-bad">{msg}</p>}
+    </div>
+  )
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="font-medium">{p.symbol} {h ? 'is on hold' : `has no price for ${fmtDate(p.waiting_for)}`}</div>
+      {h ? (
+        <>
+          <p>{h.kind === 'jump'
+            ? `It opened at ${h.stored_close.toFixed(2)} on ${fmtDate(h.date)}, after a close of ${h.recorded_close.toFixed(2)}. A split, bonus or demerger does this, and so does a real move. A demerger or rights issue is entered on the Portfolio page.`
+            : `The stored close for ${fmtDate(h.price_date)} changed from ${h.recorded_close.toFixed(2)} to ${h.stored_close.toFixed(2)}.`}
+            {' '}With nothing adjusted you are at {pct(h.unadjusted_pct, 1, true)}. Say what happened, and the missed days are then checked.</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <TextInput label="New shares per old share" value={shares} onChange={setShares} placeholder="2 for a 1:1 bonus" width={200} size="sm" />
+            <TextInput label="Ex-date" value={exDate} onChange={setExDate} placeholder="YYYY-MM-DD" width={140} size="sm" />
+            <Button label="Confirm split or bonus" size="sm" variant="primary" isDisabled={busy || !(Number(shares) > 0) || !exDate}
+                    onClick={() => run(() => api2.paperResolve(p.id, { action: 'split', shares_per_share: Number(shares), ex_date: exDate.trim() }))} />
+            <Button label={h.kind === 'jump' ? 'It was a real move' : 'It was a price correction'} size="sm" variant="secondary" isDisabled={busy}
+                    onClick={() => run(() => api2.paperResolve(p.id, { action: h.kind === 'jump' ? 'real' : 'correction' }))} />
+          </div>
+        </>
+      ) : (
+        <>
+          <p>{p.waiting_note ?? 'Fetch prices again.'} If the stock did not trade that day, say so and the checks continue.</p>
+          <Button label="It did not trade" size="sm" variant="secondary" isDisabled={busy} onClick={() => run(() => api2.paperNoTrade(p.id))} />
+        </>
+      )}
+      {msg && <p className="is-bad">{msg}</p>}
     </div>
   )
 }
@@ -147,7 +239,7 @@ function Positions({ rows, onOpenStock, onSell }: { rows: PaperPosition[]; onOpe
   const cols = useMemo<TableColumn<PaperPosition>[]>(() => [
     { key: 'symbol', header: 'Stock', width: proportional(1.4, { minWidth: 160 }), renderCell: (p) => (
       <button type="button" className="text-left hover:underline" onClick={() => onOpenStock(p.symbol)}>
-        <span className="font-medium">{p.symbol}</span> <span className="is-muted text-sm">{p.sector}</span></button>) },
+        <span className="font-medium">{p.symbol}</span> <span className="is-muted text-sm">{p.renamed_to ? `now ${p.renamed_to}, ` : ''}{p.sector}</span></button>) },
     { key: 'qty', header: 'Qty', width: pixel(70), align: 'end', renderCell: (p) => <span className="measured">{p.qty}</span> },
     { key: 'entry_price', header: 'Entry', width: pixel(90), align: 'end', renderCell: (p) => price(p.entry_price) },
     { key: 'last_close', header: 'Last', width: pixel(90), align: 'end', renderCell: (p) => price(p.last_close) },

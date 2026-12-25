@@ -28,6 +28,7 @@ import pandas as pd
 from ..config import Settings
 from . import upstox
 from .store import Store
+from ..files import write_text
 
 log = logging.getLogger(__name__)
 
@@ -64,16 +65,7 @@ def targets(st: Settings, store: Store, tracked: list[str] | None) -> list[str]:
 
 def replace_symbol(store: Store, name: str, symbol: str, df: pd.DataFrame) -> int:
     """Drop every stored row of one symbol from a partitioned table, then write df for it."""
-    d = store.store / name
-    for path in sorted(d.glob("*.parquet")) if d.exists() else []:
-        old = pd.read_parquet(path)
-        if (old["symbol"] == symbol).any():
-            old = old[old["symbol"] != symbol]
-            if old.empty:
-                path.unlink()
-            else:
-                old.reset_index(drop=True).to_parquet(path, index=False)
-    return store.upsert_partitioned(name, df, ["symbol", "date"])
+    return store.replace_symbol(name, symbol, df)
 
 
 def _matches(stored: pd.DataFrame, new: pd.DataFrame) -> bool:
@@ -82,6 +74,18 @@ def _matches(stored: pd.DataFrame, new: pd.DataFrame) -> bool:
         return True
     diff = (both["close_old"] / both["close_new"] - 1).abs() * 100
     return bool(np.nanmedian(diff) <= MISMATCH_PCT)
+
+
+def _keep_earlier(store: Store, eod_table: str, sym: str, df: pd.DataFrame) -> pd.DataFrame:
+    """The new days with the older stored ones in front, on the new price scale where both have a price."""
+    have = store.read_partitioned(eod_table, symbols=[sym])
+    both = have.merge(df[["date", "close"]], on="date", suffixes=("", "_new"))
+    f = float((both["close_new"] / both["close"]).median()) if len(both) else 1.0
+    earlier = have[have["date"] < df["date"].min()].copy()
+    for k in ("open", "high", "low", "close"):
+        earlier[k] = earlier[k] * f
+    earlier["volume"] = earlier["volume"] / f
+    return pd.concat([earlier, df], ignore_index=True)
 
 
 def fetch_eod(st: Settings, store: Store, symbols: list[str], start: date, end: date, full_start: date,
@@ -122,7 +126,9 @@ def fetch_eod(st: Settings, store: Store, symbols: list[str], start: date, end: 
                 continue
             df, whole = candles_frame(sym, candles), True
             readjusted.append(sym)
-        (raw / f"{sym.replace('/', '_')}_{end:%Y%m%d}.json").write_text(
+        if whole and upstox_only and not df.empty and old["date"].min() < df["date"].min() - timedelta(days=30):
+            df = _keep_earlier(store, eod_table, sym, df)   # a new ISIN starts a new, short history
+        write_text((raw / f"{sym.replace('/', '_')}_{end:%Y%m%d}.json"), 
             json.dumps({"symbol": sym, "isin": isin, "from": str(lo), "to": str(end), "candles": candles}))
         if df.empty:
             continue

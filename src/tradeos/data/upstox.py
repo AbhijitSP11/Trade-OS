@@ -28,6 +28,7 @@ from pathlib import Path
 import requests
 
 from .ratelimit import MinInterval
+from ..files import write_text
 
 log = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ def fetch_snapshot(client: UpstoxClient, symbol: str, isin: str, raw_root: Path,
                 break
         record = {"symbol": symbol, "isin": isin, "endpoint": name, "path": path, "basis": used,
                   "fetched_at": f"{day}T{datetime.now():%H:%M:%S}", "status": status, "body": body}
-        (folder / f"{name}.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        write_text((folder / f"{name}.json"), json.dumps(record, ensure_ascii=False), encoding="utf-8")
         if status == 200:
             snap.ok.append(name)
         else:

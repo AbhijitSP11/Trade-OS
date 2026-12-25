@@ -38,8 +38,15 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from ..accounting.portfolio import since_statement
 from ..config import Settings
+from ..data import entered
+from ..data.actions import recorded
+from ..data.bars import adjusted_bars, rebase_factor
+from ..data.instruments import issuer
 from ..data.store import Store
+from ..files import write_text
+from ..files import guarded
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +83,7 @@ def tracked(st: Settings) -> dict[str, dict]:
         return {}
 
 
+@guarded('tracked')
 def set_tracking(st: Settings, symbol: str, on: bool, isin: str | None = None, name: str | None = None,
                  today: date | None = None) -> dict[str, dict]:
     store = Store(st.data_dir)
@@ -96,7 +104,7 @@ def set_tracking(st: Settings, symbol: str, on: bool, isin: str | None = None, n
         stocks.pop(sym, None)
     p = _track_path(store)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"stocks": stocks}, indent=2))
+    write_text(p, json.dumps({"stocks": stocks}, indent=2))
     return stocks
 
 
@@ -113,7 +121,7 @@ def last_run(st: Settings) -> dict:
 def _save_run(st: Settings, info: dict) -> None:
     p = Store(st.data_dir).store / RUN_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(info, indent=2, default=str))
+    write_text(p, json.dumps(info, indent=2, default=str))
 
 
 def due(st: Settings, now: datetime | None = None) -> tuple[bool, str]:
@@ -204,17 +212,27 @@ def _holdings(st: Settings) -> dict[str, dict]:
     if not snaps:
         return {}
     h, _ = load_snapshot(store, snaps[-1])
+    syms = [s for s in h["symbol"] if isinstance(s, str)]
+    if not syms:
+        return {}
+    yours = entered.load(st, "portfolio")
+    bars, listed = adjusted_bars(st, symbols=syms, start=pd.Timestamp(snaps[-1]) - pd.Timedelta(days=10)), recorded(st, syms)
     out = {}
     for _, r in h.iterrows():
         if isinstance(r["symbol"], str):
-            out[r["symbol"]] = {"qty": float(r["qty"] or 0),
-                                "avg_price": float(r["avg_price"]) if r.get("cost_known") and r["avg_price"] else None}
+            cost = float(r["buy_value"] or 0) if r.get("cost_known") else None
+            now = since_statement(r["symbol"], float(r["qty"] or 0), cost, r["close"], snaps[-1], bars[bars["symbol"] == r["symbol"]],
+                                  listed, yours, None if bars.empty else bars["date"].max())
+            for x in now["lots"]:
+                out[x["symbol"]] = {"qty": None if now["unsure"] else x["qty"],
+                                    "avg_price": x["cost"] / x["qty"] if x["cost"] and x["qty"] and not now["unsure"] else None}
     return out
 
 
 _run_lock = threading.Lock()
 
 
+@guarded('market')
 def run(st: Settings, now: datetime | None = None, client=None, history_client=None, force: bool = False,
         echo=print) -> dict:
     """Record today's close for every tracked stock. Returns what happened (also saved as the last run).
@@ -227,6 +245,7 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
     from ..data import upstox
     from ..data.pipeline import EOD, parse_range
     from ..data.upstox_eod import candles_frame, fetch_eod
+    from ..rules.upstox_fundamentals import isin_map
     tz = _tz(st)
     now = now or datetime.now(tz)
     today = now.date()
@@ -262,11 +281,14 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
                       client=history_client or client, echo=None)
         info["errors"].update({s: f"history: {e}" for s, e in h["failures"].items()})
         # 2) today's candle per stock
-        rows, no_candle = [], []
-        hold = _holdings(st)
+        rows, no_candle, candles = [], [], {}
         old = store.read_table(TABLE)
+        isins = isin_map(st)
         for sym in syms:
             meta = stocks[sym]
+            now_isin = isins.get(sym, meta["isin"])
+            if issuer(now_isin) == issuer(meta["isin"]):   # a split gave the share a new ISIN
+                meta = {**meta, "isin": now_isin}
             candle, err = today_candle(client, meta["isin"], today)
             if candle is None:
                 if err == "no candle for today":
@@ -274,9 +296,12 @@ def _run(st: Settings, now: datetime | None, client, history_client, force: bool
                 else:
                     info["errors"][sym] = err
                 continue
-            df = candles_frame(sym, [candle])
-            store.upsert_partitioned(EOD, df, ["symbol", "date"])
-            bars = store.read_partitioned(EOD, symbols=[sym])
+            candles[sym] = candle
+            store.upsert_partitioned(EOD, candles_frame(sym, [candle]), ["symbol", "date"])
+        hold = _holdings(st)   # after today's prices are in, so a split today is seen
+        for sym in candles:
+            meta = stocks[sym]
+            bars = adjusted_bars(st, symbols=[sym])
             since_close = _since_close(old, bars, sym, meta["since"])
             hq = hold.get(sym, {})
             m = _metrics(bars, cfg, since_close, hq.get("avg_price"), hq.get("qty"))
@@ -311,7 +336,8 @@ def _since_close(old: pd.DataFrame | None, bars: pd.DataFrame, sym: str, since: 
     if old is not None and not old.empty:
         mine = old[old["symbol"] == sym].sort_values("date")
         if not mine.empty:
-            return float(mine["close"].iloc[0])
+            first = float(mine["close"].iloc[0])
+            return first * rebase_factor(bars, mine["date"].iloc[0], first)   # a split since then moved the scale
     b = bars.sort_values("date")
     before = b[b["date"] < pd.Timestamp(since)]
     if not before.empty:

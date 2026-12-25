@@ -21,6 +21,7 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import guarded
 
 TABLE = "journal"
 SOURCES = ("claude", "youtube", "pattern", "manual")
@@ -134,6 +135,7 @@ def _read(store: Store) -> pd.DataFrame:
     return df if df is not None else pd.DataFrame(columns=["signal_id", "created_at", "date", "source", "symbol", "call", "hash", "payload"])
 
 
+@guarded('journal')
 def log_signal(st: Settings, raw: dict, context: Context | None = None) -> dict:
     """Check, stamp and lock one signal. Returns the stored entry."""
     sig = normalise(raw)

@@ -89,6 +89,13 @@ def _outcome_stats(x: pd.DataFrame) -> dict:
             "too_few": len(x) < MIN_SAMPLE}
 
 
+def with_rule_verdicts(st: Settings, grades: pd.DataFrame) -> pd.DataFrame:
+    """Journal grades plus the graded monthly rule verdicts of watched stocks, for the score bands."""
+    from .grading import grade_rule_verdicts
+    both = [x for x in (grades, grade_rule_verdicts(st)) if x is not None and not x.empty]
+    return pd.concat(both, ignore_index=True) if both else pd.DataFrame()
+
+
 def score_bands(grades: pd.DataFrame, source: str | None = None) -> dict:
     """Graded results grouped by the rule score and verdict each signal had on its day.
     One signal counts once per horizon. Default: every source, since the rule score is the same
@@ -166,6 +173,10 @@ def latest_signals(st: Settings, source: str = "claude") -> dict[str, dict]:
                 r = pick.iloc[0 if not open_.empty else -1]
                 hit = mine["first_hit"].dropna() if "first_hit" in mine else pd.Series(dtype=object)
                 hit = [h for h in hit if h in ("target", "stop")]
+                f = r.get("price_factor")
+                if pd.notna(f) and f != 1:          # split or bonus since the signal: show today's scale
+                    row.update({k: None if row[k] is None else round(row[k] * float(f), 2)
+                                for k in ("price", "entry", "stop", "target")})
                 row.update({"status": r["status"], "horizon": r["horizon"],
                             "return_pct": None if pd.isna(r.get("return_pct")) else float(r["return_pct"]),
                             "excess_pct": None if pd.isna(r.get("excess_pct")) else float(r["excess_pct"]),
@@ -183,7 +194,7 @@ def quarterly_review(st: Settings) -> dict:
     graded = 0 if g.empty else int((g["status"] == "graded").sum())
     return {"signals": 0 if g.empty else int(g["signal_id"].nunique()), "graded": graded,
             "scorecard": scorecard(g, "source") if not g.empty else [],
-            "calibration": calibration(g), "score_bands": score_bands(g), "agreement": agreement(g),
+            "calibration": calibration(g), "score_bands": score_bands(with_rule_verdicts(st, g)), "agreement": agreement(g),
             "events": review_events(st) if not g.empty else [],
             "cards": cards(st), "matches_today": match_patterns(st),
             "note": "Under 10 graded forecasts in a group is too few to trust; the rulebook backtest "

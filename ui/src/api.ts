@@ -46,6 +46,7 @@ export type Summary = {
   annual_vol_pct?: number | null
   sortino?: number | null
   t_stat?: number | null
+  excess_t_stat?: number | null
   trade_t_stat?: number | null
   max_dd_sessions?: number
   max_dd_days?: number
@@ -266,12 +267,13 @@ export type Portfolio = {
     pnl_pct: number | null
     unknown_cost_value: number
     day_change: number
+    dividends_since: number
     holdings: number
     flagged: number
     market_date: string | null
   }
   sectors?: { sector: string; value: number; weight_pct: number }[]
-  changes?: { isin: string; name: string; kind: 'new' | 'sold' | 'added' | 'reduced'; qty_before: number; qty_after: number }[]
+  changes?: { isin: string; name: string; kind: 'new' | 'sold' | 'added' | 'reduced' | 'new ISIN'; qty_before: number; qty_after: number }[]
   holdings?: Holding[]
 }
 

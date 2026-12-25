@@ -19,6 +19,8 @@ import pandas as pd
 
 from ..config import Settings
 from ..data.store import Store
+from ..files import write_text
+from ..files import guarded
 
 OPS = (">=", "<=", ">", "<", "==", "!=", "between")
 KINDS = ("filter", "score", "disqualifier")
@@ -154,6 +156,7 @@ def parse_rulebook(text: str, source: str = "<text>") -> Rulebook:
                     warnings=tuple(warnings))
 
 
+@guarded('rulebook')
 def register(st: Settings, rb: Rulebook) -> Rulebook:
     """Give the rulebook its version number, registering it if its rules are new.
 
@@ -188,5 +191,5 @@ def versions(st: Settings) -> list[dict]:
 def save_rulebook(st: Settings, text: str) -> Rulebook:
     """Check the text, then write it to config/rules.toml and register it."""
     rb = parse_rulebook(text, source="config/rules.toml")
-    (st.root / "config" / "rules.toml").write_text(text, encoding="utf-8")
+    write_text((st.root / "config" / "rules.toml"), text, encoding="utf-8")
     return register(st, rb)

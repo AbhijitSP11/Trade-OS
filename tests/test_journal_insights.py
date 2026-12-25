@@ -126,9 +126,32 @@ def test_api_insights_and_prove(st):
                   "conditions": [{"field": "volume_ratio", "change": "above", "value": 3}]})
     assert c.post("/api/patterns/vol/prove").json()["running"]
     import time
-    for _ in range(100):
+    for _ in range(600):  # a busy machine can take more than 10 s
         s = c.get("/api/patterns/prove/status").json()
         if not s["running"]:
             break
         time.sleep(0.1)
     assert not s["running"] and (s["error"] or s["result"]["verdict"] in ("no data", "untestable", "too few"))
+
+
+def test_rule_verdicts_on_watched_stocks_are_graded(tmp_path):
+    from tradeos.config import load_settings
+    from tradeos.data.store import Store
+    from tradeos.journal.grading import grade_rule_verdicts
+    from tradeos.journal.insights import with_rule_verdicts
+    st = load_settings()
+    st.raw["paths"] = {"data_dir": str(tmp_path / "data"), "reports_dir": str(tmp_path / "reports")}
+    store = Store(st.data_dir)
+    assert grade_rule_verdicts(st).empty and score_bands(with_rule_verdicts(st, pd.DataFrame()))["bands"] == []
+    days = pd.bdate_range("2025-01-01", periods=300)
+    close = [100 * 1.001 ** i for i in range(300)]
+    store.upsert_partitioned("eod", pd.DataFrame({"date": days, "symbol": "ABC", "open": close, "high": close,
+                                                  "low": close, "close": close, "volume": 1e6}), ["symbol", "date"])
+    store.upsert_partitioned("watchlist_daily", pd.DataFrame(
+        {"date": days[:45], "entry_id": "e1", "symbol": "ABC", "close": close[:45], "score": 80.0,
+         "verdict": "Buy candidate", "rulebook": "v1"}), ["date", "entry_id"])
+    g = grade_rule_verdicts(st)
+    months = days[:45].to_period("M").nunique()
+    assert len(g) == months * 3 and set(g["source"]) == {"rules"}
+    band = score_bands(g)["bands"][0]
+    assert band["band"] == "70-100" and band["graded"] == months

@@ -15,6 +15,36 @@ class PaperBuy(BaseModel):
     symbol: str = Field(..., pattern=SYMBOL)
     source: str = Field("manual", max_length=20)
     note: str = Field("", max_length=500)
+    ignore_stale: bool = False
+
+
+class DividendPaid(BaseModel):
+    amount: float = Field(..., gt=0, le=1e9)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ActionEntry(BaseModel):
+    symbol: str = Field(..., max_length=30)
+    kind: str
+    ex_date: str
+    source: str = Field(..., max_length=300)
+    ratio: float | None = None
+    amount: float | None = None
+    cost_pct: float | None = None
+    new_symbol: str | None = Field(None, max_length=30)
+    books: list[str] | None = None
+
+
+class PaperSettle(BaseModel):
+    price: float = Field(..., ge=0, le=1_000_000)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    why: str = Field(..., min_length=3, max_length=300)
+
+
+class PaperResolve(BaseModel):
+    action: str = Field(..., pattern="^(split|correction|real)$")
+    shares_per_share: float | None = Field(None, gt=0, le=1000)
+    ex_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class PaperSell(BaseModel):
@@ -130,6 +160,41 @@ def register(app: FastAPI, st: Settings, records) -> None:
         except desk.DeskError as e:
             raise HTTPException(400, str(e)) from None
 
+    @app.get("/api/reconcile")
+    def reconcile_all():
+        from .accounting import reconcile
+        return reconcile.everything(st)
+
+    @app.post("/api/paper/dividends/{event}/paid")
+    def paper_dividend_paid(event: str, req: DividendPaid):
+        return _desk(desk.dividend_paid, st, event, req.amount, req.date)
+
+    @app.get("/api/actions")
+    def actions_list(symbols: str = ""):
+        from .data import actions, entered
+        want = [s for s in symbols.upper().split(",") if s]
+        a = actions.recorded(st, want or None)
+        if not want:
+            a = a[a["problem"] != ""]
+        return {"listed": [{**r, "ex_date": str(r["ex_date"].date()), "value": None if r["value"] != r["value"] else r["value"]}
+                           for r in a.sort_values("ex_date", ascending=False).head(100).to_dict("records")], "entered": entered.load(st)[::-1]}
+
+    @app.post("/api/actions")
+    def actions_add(req: ActionEntry):
+        from .data import entered
+        try:
+            return entered.add(st, req.model_dump())
+        except entered.ActionError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/actions/{entry_id}/drop")
+    def actions_drop(entry_id: str):
+        from .data import entered
+        try:
+            return entered.drop(st, entry_id)
+        except entered.ActionError as e:
+            raise HTTPException(400, str(e)) from None
+
     @app.get("/api/paper")
     def paper():
         return _desk(desk.view, st)
@@ -140,7 +205,19 @@ def register(app: FastAPI, st: Settings, records) -> None:
 
     @app.post("/api/paper/buy")
     def paper_buy(req: PaperBuy):
-        return _desk(desk.place_buy, st, req.symbol, req.source, req.note)
+        return _desk(desk.place_buy, st, req.symbol, req.source, req.note, req.ignore_stale)
+
+    @app.post("/api/paper/positions/{position_id}/resolve")
+    def paper_resolve(position_id: str, req: PaperResolve):
+        return _desk(desk.resolve, st, position_id, req.action, req.shares_per_share, req.ex_date)
+
+    @app.post("/api/paper/positions/{position_id}/settle")
+    def paper_settle(position_id: str, req: PaperSettle):
+        return _desk(desk.settle, st, position_id, req.price, req.date, req.why)
+
+    @app.post("/api/paper/positions/{position_id}/no-trade")
+    def paper_no_trade(position_id: str):
+        return _desk(desk.confirm_no_trade, st, position_id)
 
     @app.post("/api/paper/sell")
     def paper_sell(req: PaperSell):
